@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<!-- M0 test rig (PRD 10, 12): one generic action that only logs event_data. -->
+
+<Actions>
+    <Action id="runAutomation">
+        <Name>Run automation</Name>
+        <CallbackMethod>run_automation</CallbackMethod>
+    </Action>
+</Actions>

@@ -1,0 +1,20 @@
+# Project metadata and test configuration for Majordomo.
+#
+# The plugin is stdlib only and is not a Python package that gets built or
+# installed: it ships as an Indigo bundle. There is deliberately no
+# [build-system] table.
+
+[project]
+name = "indigo-majordomo"
+version = "0.0.0"
+description = "Automations for Indigo as text specs an AI agent can write, validate, run and explain"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+xfail_strict = true
+addopts = "-ra"

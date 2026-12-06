@@ -1,0 +1,12 @@
+# Architecture Decision Records
+
+Format: [MADR 4.0.0](https://adr.github.io/madr/). Template: [0000-template.md](0000-template.md).
+An Accepted ADR is never edited; a new ADR supersedes it.
+
+<!-- adrlog -->
+
+* [ADR-0001](0001-record-architecture-decisions.md) - Record architecture decisions in this repository (accepted)
+* [ADR-0002](0002-automations-are-text-specs-owned-by-the-plugin.md) - Automations are text specs owned and run by the plugin (accepted)
+* [ADR-0003](0003-no-llm-inside-the-plugin.md) - The plugin makes no LLM calls; the user's own AI client authors (accepted)
+
+<!-- adrlogstop -->

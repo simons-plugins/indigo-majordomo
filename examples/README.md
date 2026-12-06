@@ -1,0 +1,27 @@
+# Example automations (draft format)
+
+These files are a **proposal for the spec format**, not something the plugin
+runs yet. Device and variable ids are made up. React to them in an issue.
+
+Conventions being proposed:
+
+- One JSON file per automation. The file name is the automation's `id`.
+- A device or variable is named by `id` **and** `name`. The id is what runs.
+  The name is checked once, when a spec is applied, to catch an author who
+  picked the wrong device. After that a rename in Indigo never breaks
+  anything: the automation keeps running on the id and the plugin refreshes
+  the name in the file.
+- `when`: any one of these fires the automation. A `when` fires on the
+  change, once: `at_least: 70` fires when the value crosses to 70 or more,
+  and not again until it has dropped below and crossed again. Comparisons:
+  `becomes`, `above`, `below`, `at_least`, `at_most`.
+- `if`: all of these must hold, checked at the moment it fires. An item may
+  also be `{"any": [...]}`, `{"all": [...]}` or `{"not": {...}}`, nested as needed.
+- `then`: steps run in order.
+- Durations are strings: `"90s"`, `"10m"`, `"2h"`. Times are `"23:00"` or
+  sun-relative: `"sunset-20m"`, `"sunrise+1h"`.
+- No branching inside `then`, as with a native Indigo trigger. Two outcomes
+  are two automations. No embedded scripts.
+- `{"log": "text"}` writes a line to the Indigo event log. `notify` sends
+  to the route chosen in the plugin's settings, which can itself be the log;
+  `via` names a specific route, such as `domio`.
