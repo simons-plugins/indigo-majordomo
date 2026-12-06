@@ -1,7 +1,9 @@
 # Example automations (draft format)
 
+The full format is in [`docs/spec-reference.md`](../docs/spec-reference.md). The test suite validates every file here.
+
 These files are a **proposal for the spec format**, not something the plugin
-runs yet. Device and variable ids are made up. React to them in an issue.
+runs yet (the format can be validated; nothing executes it). Device and variable ids are made up. React to them in an issue.
 
 Conventions being proposed:
 
