@@ -1,7 +1,9 @@
 # Example automations (draft format)
 
+The full format is in [`docs/spec-reference.md`](../docs/spec-reference.md). The test suite validates every file here.
+
 These files are a **proposal for the spec format**, not something the plugin
-runs yet. Device and variable ids are made up. React to them in an issue.
+runs yet (the format can be validated; nothing executes it). Device and variable ids are made up. React to them in an issue.
 
 Conventions being proposed:
 
@@ -14,7 +16,7 @@ Conventions being proposed:
 - `when`: any one of these fires the automation. A `when` fires on the
   change, once: `at_least: 70` fires when the value crosses to 70 or more,
   and not again until it has dropped below and crossed again. Comparisons:
-  `becomes`, `above`, `below`, `at_least`, `at_most`.
+  `becomes`, `above`, `below`, `at_least`, `at_most`, `changes`.
 - `if`: all of these must hold, checked at the moment it fires. An item may
   also be `{"any": [...]}`, `{"all": [...]}` or `{"not": {...}}`, nested as needed.
 - `then`: steps run in order.

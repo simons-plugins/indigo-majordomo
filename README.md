@@ -21,6 +21,7 @@ over MCP; the plugin validates, runs and explains.
 ## Read more
 
 - [PRD](docs/plans/PRD-indigo-majordomo.md): goals, the automation spec, safety, milestones.
+- [Spec reference](docs/spec-reference.md): the automation file format, as validated.
 - [Decisions](docs/adr/INDEX.md): what has been decided and why.
 - [Contributing](CONTRIBUTING.md): how to help, and the code guidance reviews are held to.
 

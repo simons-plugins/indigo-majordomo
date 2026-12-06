@@ -76,8 +76,9 @@ no embedded code in v1.
   - variable changes / becomes
   - time of day, sun-relative time, interval
 - `if` (all must hold): device state, variable value, time window, sun up/down,
-  another automation's state. `any` / `all` / `not` nest to any depth; nested
-  conditions are common in real setups, so this is in v1.
+  another automation's state (planned, not in the first engine release).
+  `any` / `all` / `not` nest up to 16 levels; nested conditions are common in
+  real setups, so this is in v1.
 - Devices and variables are referenced by `id` and `name`. The id is
   authoritative. The name is checked only when a spec is applied; a later
   rename in Indigo never fails an automation, and the plugin refreshes the
