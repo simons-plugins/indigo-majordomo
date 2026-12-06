@@ -5,6 +5,11 @@ first, so an authoring agent can fix a spec in one round. Each problem carries
 a path into the document and a plain-English reason naming the allowed values.
 A spec with no problems is structurally valid; references are checked
 separately by `reference_validation.check_references`.
+
+An item whose kind is ambiguous (for example one with both `device` and
+`variable`) is reported once, and its other fields are not checked until that
+is fixed. `if` groups (`any` / `all` / `not`) nest at most `MAX_IF_DEPTH`
+levels; the first group past the limit is reported and not descended into.
 """
 
 import json
@@ -22,10 +27,16 @@ NUMERIC_COMPARISONS = ("above", "below", "at_least", "at_most")
 TURN_VALUES = ("on", "off", "toggle")
 SUN_VALUES = ("up", "down")
 
-_ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-_DURATION_RE = re.compile(r"^([1-9][0-9]*)([smh])$")
-_CLOCK_RE = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
-_SUN_TIME_RE = re.compile(r"^(sunrise|sunset)(?:([+-])([1-9][0-9]*[smh]))?$")
+MAX_IF_DEPTH = 16
+MAX_DURATION_SECONDS = 7 * 24 * 3600
+MAX_SUN_OFFSET_SECONDS = 12 * 3600
+_ECHO_LIMIT = 80
+
+# Always used with fullmatch: `$` would also accept a trailing newline.
+_ID_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+_DURATION_RE = re.compile(r"([1-9][0-9]*)([smh])")
+_CLOCK_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+_SUN_TIME_RE = re.compile(r"(sunrise|sunset)(?:([+-])([1-9][0-9]*[smh]))?")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
 
 
@@ -41,34 +52,68 @@ class Problem:
         return f"{self.path}: {self.message}"
 
 
+@dataclass(frozen=True)
+class TimeOfDay:
+    """A parsed time. `anchor` is "clock", "sunrise" or "sunset".
+
+    For a clock time `hour` and `minute` are set and `offset_seconds` is 0.
+    For a sun time `hour` and `minute` are None and `offset_seconds` is signed
+    (negative before the sun event, 0 when there is no offset).
+    """
+
+    anchor: str
+    hour: Optional[int] = None
+    minute: Optional[int] = None
+    offset_seconds: int = 0
+
+
 def parse_duration(text: Any) -> int:
     """Return a duration such as "90s", "10m" or "2h" as seconds.
 
     Raises ValueError for anything else (zero, negative, other units, spaces).
+    It does not cap the size; `validate_spec` enforces the 7 day limit.
     """
-    match = _DURATION_RE.match(text) if isinstance(text, str) else None
+    match = _DURATION_RE.fullmatch(text) if isinstance(text, str) else None
     if not match:
-        raise ValueError(f"{text!r} is not a duration; use a positive whole number then s, m or h, e.g. \"90s\", \"10m\", \"2h\"")
+        raise ValueError(f"{_echo(text)} is not a duration; use a positive whole number then s, m or h, "
+                         "e.g. \"90s\", \"10m\", \"2h\"")
     return int(match.group(1)) * _UNIT_SECONDS[match.group(2)]
 
 
-def _time_error(value: Any) -> Optional[str]:
-    """Return why `value` is not a valid time, or None if it is."""
-    if isinstance(value, str):
-        if _CLOCK_RE.match(value):
-            return None
-        if _SUN_TIME_RE.match(value):
-            return None
-    return (f"{value!r} is not a time; use \"HH:MM\" (24-hour, e.g. \"23:00\"), or \"sunrise\" / \"sunset\" "
-            "with an optional offset such as \"sunset-20m\" or \"sunrise+1h\" (offset units s, m or h)")
+def parse_time(text: Any) -> TimeOfDay:
+    """Parse "HH:MM", "sunrise" or "sunset" with an optional "+20m" / "-1h" offset.
+
+    Raises ValueError for anything else. It does not cap the offset; `validate_spec`
+    enforces the 12h limit.
+    """
+    if isinstance(text, str):
+        clock = _CLOCK_RE.fullmatch(text)
+        if clock:
+            return TimeOfDay("clock", int(clock.group(1)), int(clock.group(2)))
+        sun = _SUN_TIME_RE.fullmatch(text)
+        if sun:
+            offset = parse_duration(sun.group(3)) if sun.group(3) else 0
+            return TimeOfDay(sun.group(1), None, None, -offset if sun.group(2) == "-" else offset)
+    raise ValueError(f"{_echo(text)} is not a time; use \"HH:MM\" (24-hour, e.g. \"23:00\"), or \"sunrise\" / "
+                     "\"sunset\" with an optional offset such as \"sunset-20m\" or \"sunrise+1h\" "
+                     "(offset units s, m or h)")
+
+
+def _is_numeric_type(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not _is_numeric_type(value):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int too large for a float
+        return False
 
 
 def _is_scalar(value: Any) -> bool:
-    return isinstance(value, str) or isinstance(value, bool) or _is_number(value)
+    return isinstance(value, (str, bool)) or _is_number(value)
 
 
 def _type_name(value: Any) -> str:
@@ -76,6 +121,29 @@ def _type_name(value: Any) -> str:
         return "null"
     return {bool: "a boolean", int: "a number", float: "a number", str: "a string",
             list: "a list", dict: "an object"}.get(type(value), type(value).__name__)
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= _ECHO_LIMIT else text[:_ECHO_LIMIT] + "..."
+
+
+def _echo(value: Any) -> str:
+    """Show a value in a message: bounded in length, and never raises."""
+    try:
+        return _clip(json.dumps(value, default=str))
+    except Exception:  # noqa: BLE001 - odd values (cycles, deep nesting, failing __str__) must not break reporting
+        try:
+            return _clip(repr(value))
+        except Exception:  # noqa: BLE001
+            return f"<{type(value).__name__}>"
+
+
+def _describe(value: Any) -> str:
+    return f"{_echo(value)} ({_type_name(value)})"
+
+
+_REF_HINT = "a reference is {\"id\": <positive whole number>, \"name\": \"<name>\"}"
+_GROUPS = ("any", "all", "not")
 
 
 class _Checker:
@@ -96,37 +164,52 @@ class _Checker:
     def unknown_keys(self, value: dict, path: str, allowed) -> None:
         for key in value:
             if key not in allowed:
-                self.add(_join(path, key), f"unknown key {key!r}; allowed keys here: {', '.join(sorted(allowed))}")
+                self.add(_join(path, key),
+                         f"unknown key {_clip(repr(key))}; allowed keys here: {', '.join(sorted(allowed))}")
 
     def string(self, value: Any, path: str, what: str, non_empty: bool = True) -> None:
         if not isinstance(value, str) or (non_empty and not value.strip()):
             self.add(path, f"{what} must be a {'non-empty ' if non_empty else ''}string, got {_describe(value)}")
 
     def number(self, value: Any, path: str, what: str) -> None:
-        if not _is_number(value):
+        if _is_number(value):
+            return
+        if _is_numeric_type(value):
+            self.add(path, f"{what} must be a finite number, got {_echo(value)}")
+        else:
             self.add(path, f"{what} must be a number, got {_describe(value)}")
 
     def duration(self, value: Any, path: str) -> None:
         try:
-            parse_duration(value)
+            seconds = parse_duration(value)
         except ValueError as exc:
             self.add(path, str(exc))
+            return
+        if seconds > MAX_DURATION_SECONDS:
+            self.add(path, f"{_echo(value)} is too long; a duration may be at most 7 days (168h)")
 
-    def time(self, value: Any, path: str) -> None:
-        message = _time_error(value)
-        if message:
-            self.add(path, message)
+    def time(self, value: Any, path: str) -> bool:
+        """Check a time; return True when it is valid."""
+        try:
+            parsed = parse_time(value)
+        except ValueError as exc:
+            self.add(path, str(exc))
+            return False
+        if abs(parsed.offset_seconds) > MAX_SUN_OFFSET_SECONDS:
+            self.add(path, f"{_echo(value)} has too large an offset; a sunrise/sunset offset may be at most 12h")
+            return False
+        return True
 
     def ref(self, value: Any, path: str, what: str) -> None:
         if not self.obj(value, path, f"{what} reference"):
             return
         self.unknown_keys(value, path, ("id", "name"))
         if "id" not in value:
-            self.add(_join(path, "id"), "missing \"id\"; a reference is {\"id\": <positive whole number>, \"name\": \"<name>\"}")
+            self.add(_join(path, "id"), f"missing \"id\"; {_REF_HINT}")
         elif not isinstance(value["id"], int) or isinstance(value["id"], bool) or value["id"] <= 0:
             self.add(_join(path, "id"), f"id must be a positive whole number, got {_describe(value['id'])}")
         if "name" not in value:
-            self.add(_join(path, "name"), "missing \"name\"; a reference is {\"id\": <positive whole number>, \"name\": \"<name>\"}")
+            self.add(_join(path, "name"), f"missing \"name\"; {_REF_HINT}")
         else:
             self.string(value["name"], _join(path, "name"), "name")
 
@@ -151,7 +234,7 @@ class _Checker:
             self.add(path, f"{what} must have exactly one of: {options}; found {len(present)} ({', '.join(present)})")
         return None
 
-    def comparison(self, item: dict, path: str, allowed: tuple) -> None:
+    def comparison(self, item: dict, path: str, allowed: tuple, variable: bool = False) -> None:
         present = [k for k in allowed if k in item]
         if len(present) != 1:
             found = f"; found {len(present)} ({', '.join(present)})" if present else ""
@@ -162,9 +245,16 @@ class _Checker:
         here = _join(path, key)
         if key == "changes":
             if value is not True:
-                self.add(here, "changes must be true (\"changes\": true); to compare a value use becomes, above, below, at_least or at_most")
+                self.add(here, "changes must be true (\"changes\": true); "
+                               "to compare a value use becomes, above, below, at_least or at_most")
         elif key in NUMERIC_COMPARISONS:
             self.number(value, here, f"{key} value")
+        elif variable:
+            if not isinstance(value, str):
+                self.add(here, f"{key} value on a variable must be a string, because Indigo variables hold text; "
+                               f"quote it, e.g. \"true\" or \"5\", got {_describe(value)}")
+        elif _is_numeric_type(value) and not _is_number(value):
+            self.add(here, f"{key} value must be a finite number, got {_echo(value)}")
         elif not _is_scalar(value):
             self.add(here, f"{key} value must be a string, number or true/false, got {_describe(value)}")
 
@@ -187,7 +277,7 @@ class _Checker:
         if "mode" in data and data["mode"] not in MODES:
             self.add("mode", f"mode must be one of: {', '.join(MODES)}; got {_describe(data['mode'])}")
         self.section(data, "when", True, self.when_item)
-        self.section(data, "if", False, self.condition)
+        self.section(data, "if", False, lambda item, path: self.condition(item, path, 0))
         self.section(data, "then", True, self.step)
 
     def section(self, data: dict, key: str, required: bool, check) -> None:
@@ -201,13 +291,16 @@ class _Checker:
 
     def spec_id(self, data: dict, file_stem: Optional[str]) -> None:
         if "id" not in data:
-            self.add("id", "missing \"id\"; use lowercase letters, digits and single dashes, e.g. \"porch-light-evening\"")
+            self.add("id", "missing \"id\"; use lowercase letters, digits and single dashes, "
+                           "e.g. \"porch-light-evening\"")
             return
         value = data["id"]
-        if not isinstance(value, str) or not _ID_RE.match(value):
-            self.add("id", f"id must be lowercase letters, digits and single dashes (no leading, trailing or doubled dash), got {_describe(value)}")
+        if not isinstance(value, str) or not _ID_RE.fullmatch(value):
+            self.add("id", "id must be lowercase letters, digits and single dashes "
+                           f"(no leading, trailing or doubled dash), got {_describe(value)}")
         elif file_stem is not None and value != file_stem:
-            self.add("id", f"id {value!r} must equal the file name without .json ({file_stem!r}); rename the file or change the id")
+            self.add("id", f"id {value!r} must equal the file name without .json ({file_stem!r}); "
+                           "rename the file or change the id")
 
     # ---- when ------------------------------------------------------------
 
@@ -221,7 +314,7 @@ class _Checker:
         elif kind == "variable":
             self.unknown_keys(item, path, ("variable", "for") + WHEN_COMPARISONS)
             self.ref(item["variable"], _join(path, "variable"), "variable")
-            self.comparison(item, path, WHEN_COMPARISONS)
+            self.comparison(item, path, WHEN_COMPARISONS, variable=True)
             self.optional_for(item, path)
         elif kind == "time":
             self.unknown_keys(item, path, ("time",))
@@ -246,36 +339,46 @@ class _Checker:
 
     # ---- if --------------------------------------------------------------
 
-    def condition(self, item: Any, path: str) -> None:
+    def condition(self, item: Any, path: str, depth: int) -> None:
         if not self.obj(item, path, "an \"if\" item"):
             return
-        kind = self.kind_of(item, path, ("device", "variable", "after", "before", "sun", "any", "all", "not"),
-                            "an \"if\" item") if not ("after" in item and "before" in item) else "window"
+        if "after" in item and "before" in item:
+            kind = "window"
+        else:
+            kind = self.kind_of(item, path, ("device", "variable", "after", "before", "sun") + _GROUPS,
+                                "an \"if\" item")
+        if kind in _GROUPS and depth >= MAX_IF_DEPTH:
+            self.add(path, f"conditions are nested too deeply; any / all / not may nest at most {MAX_IF_DEPTH} "
+                           "levels. Flatten the conditions or split this into two automations")
+            return
         if kind == "device":
             self.unknown_keys(item, path, ("device", "state") + IF_COMPARISONS)
             self.device_state(item, path, IF_COMPARISONS, with_for=False)
         elif kind == "variable":
             self.unknown_keys(item, path, ("variable",) + IF_COMPARISONS)
             self.ref(item["variable"], _join(path, "variable"), "variable")
-            self.comparison(item, path, IF_COMPARISONS)
+            self.comparison(item, path, IF_COMPARISONS, variable=True)
         elif kind in ("after", "before", "window"):
             self.unknown_keys(item, path, ("after", "before"))
-            for key in ("after", "before"):
-                if key in item:
-                    self.time(item[key], _join(path, key))
+            valid = [self.time(item[key], _join(path, key)) for key in ("after", "before") if key in item]
+            if kind == "window" and all(valid) and item["after"] == item["before"]:
+                self.add(path, f"after and before are both {_echo(item['after'])}, so the window would be empty; "
+                               "use different times (a window whose after is later than its before wraps "
+                               "past midnight)")
         elif kind == "sun":
             self.unknown_keys(item, path, ("sun",))
             if item["sun"] not in SUN_VALUES:
-                self.add(_join(path, "sun"), f"sun must be one of: {', '.join(SUN_VALUES)}; got {_describe(item['sun'])}")
+                self.add(_join(path, "sun"),
+                         f"sun must be one of: {', '.join(SUN_VALUES)}; got {_describe(item['sun'])}")
         elif kind in ("any", "all"):
             self.unknown_keys(item, path, (kind,))
             here = _join(path, kind)
             if self.list_of(item[kind], here, f"\"{kind}\"", non_empty=True):
                 for i, sub in enumerate(item[kind]):
-                    self.condition(sub, f"{here}[{i}]")
+                    self.condition(sub, f"{here}[{i}]", depth + 1)
         elif kind == "not":
             self.unknown_keys(item, path, ("not",))
-            self.condition(item["not"], _join(path, "not"))
+            self.condition(item["not"], _join(path, "not"), depth + 1)
 
     # ---- then ------------------------------------------------------------
 
@@ -290,9 +393,11 @@ class _Checker:
             self.unknown_keys(item, path, ("variable", "set"))
             self.ref(item["variable"], _join(path, "variable"), "variable")
             if "set" not in item:
-                self.add(_join(path, "set"), "a variable step needs \"set\": a string, e.g. {\"variable\": {...}, \"set\": \"true\"}")
+                self.add(_join(path, "set"),
+                         "a variable step needs \"set\": a string, e.g. {\"variable\": {...}, \"set\": \"true\"}")
             elif not isinstance(item["set"], str):
-                self.add(_join(path, "set"), f"set must be a string (Indigo variables hold text), got {_describe(item['set'])}")
+                self.add(_join(path, "set"),
+                         f"set must be a string (Indigo variables hold text), got {_describe(item['set'])}")
         elif kind == "action_group":
             self.unknown_keys(item, path, ("action_group",))
             self.ref(item["action_group"], _join(path, "action_group"), "action group")
@@ -358,7 +463,8 @@ class _Checker:
             via, here = value["via"], _join(path, "via")
             if isinstance(via, list):
                 if not via:
-                    self.add(here, "via must not be an empty list; name one or more routes, or leave via out for the default")
+                    self.add(here, "via must not be an empty list; name one or more routes, "
+                                   "or leave via out for the default")
                 for i, route in enumerate(via):
                     self.string(route, f"{here}[{i}]", "route name")
             else:
@@ -367,10 +473,6 @@ class _Checker:
 
 def _join(path: str, key: str) -> str:
     return f"{path}.{key}" if path else key
-
-
-def _describe(value: Any) -> str:
-    return f"{json.dumps(value, default=str)} ({_type_name(value)})"
 
 
 def validate_spec(data: Any, file_stem: Optional[str] = None) -> list:
@@ -384,8 +486,14 @@ def validate_spec(data: Any, file_stem: Optional[str] = None) -> list:
     return checker.problems
 
 
-def validate_spec_text(text: str, file_stem: Optional[str] = None) -> list:
-    """Parse JSON text and validate it; bad JSON is reported as a problem."""
+def validate_spec_text(text: Any, file_stem: Optional[str] = None) -> list:
+    """Parse JSON text and validate it; bad JSON (or non-text input) is reported as a problem.
+
+    A duplicate key anywhere in the document is reported at document level, not
+    at the path of the object that holds it.
+    """
+    if not isinstance(text, str):
+        return [Problem(ROOT, f"a spec must be given as JSON text, got {_type_name(text)}", "invalid_json")]
     duplicates: list = []
 
     def pairs(items):
@@ -398,8 +506,11 @@ def validate_spec_text(text: str, file_stem: Optional[str] = None) -> list:
 
     try:
         data = json.loads(text, object_pairs_hook=pairs)
+    except RecursionError:
+        return [Problem(ROOT, "not valid JSON: it is nested too deeply to read", "invalid_json")]
     except ValueError as exc:  # json.JSONDecodeError is a ValueError
-        return [Problem(ROOT, f"not valid JSON: {exc}", "invalid_json")]
-    problems = [Problem(ROOT, f"duplicate key {key!r} in a JSON object; the later value would silently win, so remove one")
+        return [Problem(ROOT, f"not valid JSON: {_clip(str(exc))}", "invalid_json")]
+    problems = [Problem(ROOT, f"duplicate key {_clip(repr(key))} in a JSON object; "
+                              "the later value would silently win, so remove one")
                 for key in duplicates]
     return problems + validate_spec(data, file_stem)
