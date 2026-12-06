@@ -7,6 +7,8 @@ Rules that apply everywhere:
 
 - An unknown key is an error (a typo such as `"becoms"` is reported, never ignored).
 - Every problem is reported at once, each with a path (`if[1].any[0].variable.id`) and a reason.
+  A duplicate JSON key (even deep inside the document) is reported at document level, not at the object that holds it.
+- Numbers must be finite: `NaN`, `Infinity` and numbers too large to represent are errors.
 - A key holds exactly the type shown. `true` is not a number; `"5"` is not a number.
 - No branching, no scripts, no expressions. Two outcomes are two automations.
 
@@ -28,8 +30,8 @@ Rules that apply everywhere:
 | Name | Form |
 |---|---|
 | reference | `{"id": 123, "name": "Porch light"}`. `id` is a positive whole number and is what runs; `name` is a non-empty string, checked only when a spec is applied (a wrong name catches a wrong pick) |
-| duration | positive whole number then `s`, `m` or `h`: `"90s"`, `"10m"`, `"2h"` |
-| time | `"HH:MM"` (24-hour), or `"sunrise"` / `"sunset"` with an optional offset: `"sunset-20m"`, `"sunrise+1h"` (offset uses the duration units) |
+| duration | positive whole number then `s`, `m` or `h`: `"90s"`, `"10m"`, `"2h"`. At most 7 days (`"168h"`); this applies to `for`, `every` and `delay` |
+| time | `"HH:MM"` (24-hour), or `"sunrise"` / `"sunset"` with an optional offset: `"sunset-20m"`, `"sunrise+1h"` (offset uses the duration units, at most `12h` either way) |
 
 ## `when` items (exactly one kind per item)
 
@@ -44,23 +46,34 @@ Comparisons in `when` (exactly one):
 
 | Key | Value |
 |---|---|
-| `becomes` | a string, number or `true`/`false` |
+| `becomes` | a string, number or `true`/`false` on a device state; a **string** on a variable |
 | `above`, `below`, `at_least`, `at_most` | a number |
 | `changes` | `true` |
+
+Indigo variables hold text, so `becomes` and `equals` on a variable must be a
+string: write `"true"` or `"5"`, not `true` or `5`. `above`, `below`,
+`at_least` and `at_most` are still allowed on a variable: the engine reads the
+variable's text as a number, and if it is not a number the comparison is
+"unknown", so the automation does not act.
 
 ## `if` items (exactly one kind per item)
 
 | Kind | Keys |
 |---|---|
 | device state | `device`, `state`, exactly one of `equals` (string, number or boolean), `above`, `below`, `at_least`, `at_most` |
-| variable | `variable`, exactly one of the same comparisons |
+| variable | `variable`, exactly one of `equals` (a string), `above`, `below`, `at_least`, `at_most` |
 | time window | `after` and/or `before` (times); at least one |
 | sun | `sun`: `"up"` or `"down"` |
 | any | `any`: non-empty list of `if` items; true if one holds |
 | all | `all`: non-empty list of `if` items; true if every one holds |
 | not | `not`: one `if` item (not a list) |
 
-`any`, `all` and `not` nest to any depth. `for` is not allowed in `if`.
+`any`, `all` and `not` nest at most 16 levels deep; a deeper group is one
+error at the path where the limit is passed. `for` is not allowed in `if`.
+
+A window with both `after` and `before` where `after` is later than `before`
+wraps past midnight (`"after": "22:00", "before": "06:00"` is the night).
+Identical `after` and `before` is an error: the window would be empty.
 
 ## `then` steps (exactly one kind per step)
 
@@ -88,3 +101,14 @@ reference checks ask Indigo about each device, variable and action group:
 | name differs | the id exists but is named differently in Indigo (apply time only; both names are shown) |
 | no such state | the device exists but has no state of that name (the available states are listed) |
 | could not be checked | the lookup itself failed; this says nothing about whether the object exists, and the spec is not accepted until it can be checked |
+
+Checked: devices, variables, action groups, plugin actions (`plugin_id` plus
+`action_id`) and the notify routes named in `via` (a notify with no `via` uses
+the default route and is not checked).
+
+Not checked yet:
+
+- Whether a device supports a step. A `heat_setpoint` step on a device with no
+  heating validates.
+- A condition on another automation's state. It is not implemented; the spec
+  has no way to write one yet.

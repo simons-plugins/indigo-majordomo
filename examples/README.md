@@ -16,7 +16,7 @@ Conventions being proposed:
 - `when`: any one of these fires the automation. A `when` fires on the
   change, once: `at_least: 70` fires when the value crosses to 70 or more,
   and not again until it has dropped below and crossed again. Comparisons:
-  `becomes`, `above`, `below`, `at_least`, `at_most`.
+  `becomes`, `above`, `below`, `at_least`, `at_most`, `changes`.
 - `if`: all of these must hold, checked at the moment it fires. An item may
   also be `{"any": [...]}`, `{"all": [...]}` or `{"not": {...}}`, nested as needed.
 - `then`: steps run in order.
