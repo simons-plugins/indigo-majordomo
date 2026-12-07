@@ -135,8 +135,8 @@ lookup of its own device fails, the device list cannot be read, the step that de
 off and a persistent problem names the cause; it is tried again. The only rule that runs without a device is one that was
 present the first time this version started.
 
-**What on means.** A spec with `enabled: false` never runs, whatever the device says; the device shows "on (disabled in
-its spec)" so a person switching it on is not misled. A rule cannot switch a Majordomo automation device, its own or
+**What on means.** A spec with `enabled: false` never runs, whatever the device says; the device shows "disabled"
+(not "on") so a person switching it on is not misled. A rule cannot switch a Majordomo automation device, its own or
 another's, with a step (see "What a rule cannot do to the gate" below).
 
 **Status** (the display state): `on`, `off`, `waiting to be switched on`, `problem`. The relay's own display text, which a phone tile cuts at about 18 characters, is one short word: `on`, `off`, `waiting`, `problem`, or `disabled` for a device that is on whose spec says `enabled: false` (the rule is not running, so the text does not say `on`). Waiting is an off device that the
