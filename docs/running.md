@@ -316,7 +316,6 @@ restart. See [dashboard.md](dashboard.md).
 
 ## Not built yet
 
-
 - Actions an AI agent can call to write, delete or enable an automation (the read-only ones, including the
   `explain` dry run, exist: see [agent-actions.md](agent-actions.md)).
 - A hard approval gate (a code the agent cannot read); the device switch is a soft gate.

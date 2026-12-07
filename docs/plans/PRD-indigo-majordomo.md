@@ -198,7 +198,6 @@ what is waiting to be switched on, and recent runs with their detail, and keeps 
 Approval is the device switch of §7 (ADR-0004); the page shows it. Pending approvals with a diff against the previous
 version wait for the write actions (M4).
 
-
 ## 12. Milestones
 
 - **M0** Skeleton plugin that installs and loads, with tests and repo docs.
