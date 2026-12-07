@@ -41,7 +41,7 @@ KIND_OF = {"ran": "ran", "conditions_false": "nothing", "failed": "failed", "eng
 OUTCOME_WORDS = {
     "conditions_unknown": "checked, could not decide", "skipped_busy": "skipped, still busy with the last run",
     "abandoned": "stopped part-way", "trigger_unknown": "could not tell whether to start",
-    "missed": "missed (the plugin was not running then)", "engine_error": "stopped by an internal error",
+    "engine_error": "stopped by an internal error",
     "tripped": "stopped: too many runs in a minute", "failed": "failed",
 }
 
@@ -145,7 +145,9 @@ def compact_trace(trace: dict, name: str, spec: Optional[dict] = None, when: Opt
 
 
 def same_group(older: dict, newer: dict) -> bool:
-    return older["rule_id"] == newer["rule_id"] and older["outcome"] == newer["outcome"]
+    """Two records of one rule and outcome are one row, except "missed": each has a due time of its own."""
+    return older["outcome"] != "missed" and older["rule_id"] == newer["rule_id"] \
+        and older["outcome"] == newer["outcome"]
 
 
 def merge_pair(older: dict, newer: dict) -> dict:
@@ -168,8 +170,28 @@ def merge_adjacent(records: list) -> list:
 # -- wording a record as a row -------------------------------------------------------------------------------------
 
 
+def _clock_text(text) -> str:
+    """HH:MM of a stored time, as it was written (the server's own clock), or empty."""
+    try:
+        return datetime.fromisoformat(text).strftime("%H:%M")
+    except (TypeError, ValueError):
+        return ""
+
+
+def missed_text(record: dict) -> str:
+    """The wording of a missed firing, from the decision made when it was recorded (see run_history.py). Only a
+    history that covers the due time may say the plugin was stopped; anything else says it may have run."""
+    info = record.get("missed") or {}
+    due = _clock_text(info.get("due"))
+    if info.get("kind") == "stopped" and due:
+        return f"due {due} while Majordomo was stopped; no run is recorded"
+    return f"due {due or 'earlier'}, before run history began; it may have run"
+
+
 def outcome_text(record: dict) -> str:
     outcome, count = record["outcome"], record["count"]
+    if outcome == "missed":
+        return missed_text(record)
     if outcome == "ran":
         steps = record["step_count"]
         return f"ran · {steps} step{'' if steps == 1 else 's'}" if count == 1 else f"ran {count} times"
@@ -184,10 +206,15 @@ def outcome_text(record: dict) -> str:
 
 
 def make_row(record: dict) -> dict:
+    kind = KIND_OF.get(record["outcome"], "attention")
+    row_id = f"{record['rule_id']}|{record['first_when']}|{record['outcome']}"
+    if record["outcome"] == "missed":  # a missed firing that may well have run is not a warning
+        kind = "attention" if (record.get("missed") or {}).get("kind") == "stopped" else "nothing"
+        row_id += "|" + str((record.get("missed") or {}).get("due", ""))
     return {
-        "id": f"{record['rule_id']}|{record['first_when']}|{record['outcome']}",
+        "id": row_id,
         "rule_id": record["rule_id"], "rule_name": record["rule_name"], "outcome": record["outcome"],
-        "kind": KIND_OF.get(record["outcome"], "attention"), "text": outcome_text(record),
+        "kind": kind, "text": outcome_text(record),
         "when": record["last_when"], "first_when": record["first_when"], "count": record["count"],
         "trigger": record["trigger"], "conditions": record["conditions"], "steps": record["steps"],
         "detail": record["detail"],

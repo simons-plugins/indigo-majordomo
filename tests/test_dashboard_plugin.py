@@ -483,3 +483,55 @@ def test_a_failed_data_write_leaves_no_temp_file_in_web_assets(indigo, tmp_path,
     fire(p, clock)
     advance(p, clock, 3, 3)
     assert not [f for f in os.listdir(pages(tmp_path)) if f.endswith(".tmp")]
+
+
+# -- a "missed" outcome after a real restart --------------------------------------------------------------------------
+
+BASE_UTC = datetime(2026, 12, 7, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def timed_rule():
+    return {"id": "t", "name": "Timed", "when": [{"time": "12:01"}], "then": [{"log": "tick"}]}
+
+
+@pytest.fixture
+def steady(monkeypatch, clock):
+    """The aware clock follows the test's clock, so both sessions agree about when things happened."""
+    monkeypatch.setattr(plugin_module.Plugin, "_utc_now", lambda self: BASE_UTC + (clock.now - clock.t0))
+    clock.t0 = clock.now
+    return clock
+
+
+def recent_texts(tmp_path):
+    return [(r["rule_id"], r["text"], r["kind"]) for r in data(tmp_path)["recent"]]
+
+
+def test_a_rule_that_ran_at_its_time_gets_no_missed_row_when_the_plugin_restarts(indigo, tmp_path, steady):
+    p = started(indigo, tmp_path, steady, files={"t": timed_rule()})
+    advance(p, steady, 1, 70)  # past 12:01: it runs
+    assert ran(p, "t")
+    p.shutdown()
+    steady.move(12 * 60)  # restarted at about 12:14
+    p2 = restart(indigo, tmp_path, steady)
+    assert any(t.outcome == "missed" for t in p2.engine.traces("t"))  # the engine says missed, as it always does
+    advance(p2, steady, 3)
+    assert recent_texts(tmp_path) == [("t", "ran · 1 step", "ran")]
+
+
+def test_a_rule_whose_time_passed_while_the_plugin_was_stopped_says_so_once(indigo, tmp_path, steady):
+    p = started(indigo, tmp_path, steady, files={"t": timed_rule()})
+    advance(p, steady, 1, 5)
+    p.shutdown()  # stopped at about 12:00:15, before it was due
+    steady.move(14 * 60)
+    p2 = restart(indigo, tmp_path, steady)
+    advance(p2, steady, 3)
+    assert recent_texts(tmp_path) == [("t", "due 12:01 while Majordomo was stopped; no run is recorded", "attention")]
+
+
+def test_a_first_ever_start_after_the_due_time_does_not_claim_the_plugin_was_stopped(indigo, tmp_path, steady):
+    steady.move(14 * 60)
+    p = started(indigo, tmp_path, steady, files={"t": timed_rule()})  # the engine loads at about 12:14; it was due at 12:01
+    advance(p, steady, 3)
+    texts = recent_texts(tmp_path)
+    assert texts and all("stopped" not in t[1] for t in texts)
+    assert texts[0][1].endswith("before run history began; it may have run") and texts[0][2] == "nothing"

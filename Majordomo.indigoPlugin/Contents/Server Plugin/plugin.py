@@ -580,7 +580,7 @@ class Plugin(indigo.PluginBase):
             live.update(id(t) for t in traces)
             batch.append((auto_id, info.get("name") or auto_id, traces, texts.get(auto_id)))
         self._history.observe(loaded, utc)
-        self._history.ingest_all(batch, lambda trace: self._aware_when(trace.when, now, utc))
+        self._history.ingest_all(batch, lambda when: self._aware_when(when, now, utc))
         self._history.forget_except(live, set(loaded))
         if self.store.first_scan_complete:  # before then the rules are not all known, and none may be forgotten
             self._history.prune_facts(set(loaded) | set(self._devices.rules))
@@ -592,7 +592,7 @@ class Plugin(indigo.PluginBase):
         try:
             utc = self._utc_now()
             self._history.ingest(auto_id, name or auto_id, traces, None,
-                                 lambda trace: self._aware_when(trace.when, now, utc))
+                                 lambda when: self._aware_when(when, now, utc))
         except Exception as exc:
             self.problems.failed("recording run history", f"recording run history failed: "
                                  f"{type(exc).__name__}: {exc}", now, exc)

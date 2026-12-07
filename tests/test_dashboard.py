@@ -559,8 +559,9 @@ def test_the_page_carries_the_tags_apps_that_list_pages_read():
 # -- review round: per-rule facts outside the cap --------------------------------------------------------------------
 
 
-def aware_for(t):
-    return t.when.replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
+def aware_for(when):
+    """A naive time as text with a UTC offset (the tests' clock is UTC)."""
+    return when.replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
 
 
 def test_a_rules_last_run_does_not_depend_on_the_capped_list(tmp_path, monkeypatch):
@@ -790,3 +791,193 @@ def test_the_tab_bar_is_sticky_and_both_panels_show_side_by_side_on_a_wide_scree
 def test_the_banner_switches_to_the_rules_tab_and_highlights_the_rule():
     html = page_text()
     assert "function goToRule" in html and 'setTab("rules"' in html and "flash" in html
+
+
+# -- a "missed" outcome is judged from the persisted history ---------------------------------------------------------
+
+DUE = datetime(2026, 12, 7, 12, 0, 30)  # a time trigger due at 12:00:30
+LOADED = datetime(2026, 12, 7, 12, 14, 0)  # the engine loaded 13.5 minutes later
+
+
+def fired(rule="r", when=DUE, outcome="ran"):
+    t = Trace(rule, when, {"when_index": 0, "kind": "time", "time": "12:00", "occurrence": DUE.isoformat()}, SPEC["then"])
+    t.outcome = outcome
+    return t
+
+
+def missed(rule="r", due=DUE, loaded=LOADED):
+    fired_by = {"when_index": 0, "kind": "time", "time": "12:00"}
+    if due is not None:
+        fired_by["occurrence"] = due.isoformat()
+    t = Trace(rule, loaded, fired_by, SPEC["then"])
+    t.outcome = "missed"
+    t.detail = f"due {due}, before the engine loaded at {loaded}; it may already have run, so it was not fired"
+    return t
+
+
+def at_utc(*args):
+    return datetime(*args, tzinfo=timezone.utc)
+
+
+def session(path, now, batch=None, save=True):
+    """One run of the plugin: load the history, note the rule, ingest what the engine reports, save."""
+    h = RunHistory(str(path))
+    problem = h.load(now)
+    h.observe(["r"], now)
+    if batch:
+        h.ingest_all(batch, aware_for)
+    if save:
+        h.save(now)
+    return h, problem
+
+
+def rows_of(h):
+    return build([entry("r")], h.records, facts=h.facts, began=h.began)["recent"]
+
+
+def test_a_rule_that_ran_at_the_due_time_gets_no_missed_row_after_a_restart(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired()], None)])  # ran at 12:00:30 ... saved
+    h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
+    assert [r["outcome"] for r in h.records] == ["ran"] and h.facts["r"]["total"] == 1  # nothing added, nothing counted
+
+
+@pytest.mark.parametrize("offset, handled", [(-1, False), (0, True), (30, True), (60, True), (61, False)])
+def test_the_tolerance_runs_from_the_due_time_to_a_minute_after_it(tmp_path, offset, handled):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired(when=DUE + timedelta(seconds=offset))], None)])
+    h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
+    assert (len(h.records) == 1) is handled
+
+
+@pytest.mark.parametrize("outcome", ["ran", "failed", "conditions_false", "conditions_unknown", "skipped_busy",
+                                     "tripped", "abandoned", "engine_error"])
+def test_any_outcome_that_means_the_trigger_was_handled_counts(tmp_path, outcome):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired(outcome=outcome)], None)])
+    h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
+    assert [r["outcome"] for r in h.records] == [outcome]
+
+
+def test_a_trigger_that_could_not_be_read_does_not_count_as_handled(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired(outcome="trigger_unknown")], None)])
+    h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
+    assert [r["outcome"] for r in h.records] == ["trigger_unknown", "missed"]
+
+
+def test_history_that_covers_the_due_time_with_no_record_says_it_was_stopped(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0))  # the plugin ran from 11:00 and stopped before 12:00:30
+    h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
+    row = rows_of(h)[0]
+    assert row["text"] == "due 12:00 while Majordomo was stopped; no run is recorded" and row["kind"] == "attention"
+    assert row["outcome"] == "missed" and h.facts["r"]["total"] == 0
+
+
+def test_history_that_began_after_the_due_time_says_it_may_have_run(tmp_path):
+    h, _ = session(tmp_path / "h.json", at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])  # first ever start
+    row = rows_of(h)[0]
+    assert row["text"] == "due 12:00, before run history began; it may have run" and row["kind"] == "nothing"
+    assert "stopped" not in row["text"] and "not running" not in row["text"]
+
+
+def test_lost_history_never_claims_the_plugin_was_stopped(tmp_path):
+    path = tmp_path / "h.json"
+    path.write_text("{garbage")
+    h, problem = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)], save=False)
+    assert "could not be used" in problem and h.lost
+    assert rows_of(h)[0]["text"] == "due 12:00, before run history began; it may have run"
+
+
+def test_a_rule_first_seen_after_the_due_time_may_have_run_whatever_the_history_covers(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0))  # the history is old, but "r" was not in it
+    h = RunHistory(str(path))
+    h.load(at_utc(2026, 12, 7, 12, 14))
+    h.facts.pop("r")  # as if the rule's facts had been dropped and it came back
+    h.observe(["r"], at_utc(2026, 12, 7, 12, 14))
+    h.ingest_all([("r", "R", [missed()], None)], aware_for)
+    assert rows_of(h)[0]["text"].startswith("due 12:00, before run history began")
+
+
+def test_a_missed_trace_without_a_due_time_is_worded_without_one(tmp_path):
+    h, _ = session(tmp_path / "h.json", at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed(due=None)], None)])
+    assert rows_of(h)[0]["text"] == "due earlier, before run history began; it may have run"
+
+
+def test_with_two_time_triggers_only_the_missed_one_is_judged_missed(tmp_path):
+    path = tmp_path / "h.json"
+    evening = datetime(2026, 12, 7, 18, 0, 30)
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired()], None)])  # the 12:00 trigger ran
+    h, _ = session(path, at_utc(2026, 12, 7, 18, 14), [("r", "R", [missed(due=evening, loaded=evening.replace(minute=14))],
+                                                         None)])
+    assert [r["outcome"] for r in h.records] == ["ran", "missed"]
+    assert rows_of(h)[0]["text"] == "due 18:00 while Majordomo was stopped; no run is recorded"
+
+
+def test_several_missed_due_times_at_one_load_are_separate_rows_with_distinct_ids(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0))
+    later = datetime(2026, 12, 7, 12, 5, 0)
+    h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed(), missed(due=later)], None)])
+    rows = rows_of(h)
+    assert len(rows) == 2 and len({r["id"] for r in rows}) == 2
+    assert {r["text"] for r in rows} == {"due 12:00 while Majordomo was stopped; no run is recorded",
+                                         "due 12:05 while Majordomo was stopped; no run is recorded"}
+
+
+def test_a_missed_row_does_not_count_as_a_run_or_a_check_and_the_last_line_is_unchanged(tmp_path):
+    h, _ = session(tmp_path / "h.json", at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
+    rule = build([entry("r")], h.records, facts=h.facts, began=h.began)["rules"][0]
+    assert rule["last_run"] is None and rule["last_check"] is None and rule["last_failure"] is None
+    assert h.facts["r"]["acted"] is None and h.facts["r"]["checked"] is None
+
+
+def test_the_wording_is_decided_once_and_stored_with_the_record(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0))
+    h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
+    first = rows_of(h)[0]["text"]
+    later = RunHistory(str(path))
+    assert later.load(at_utc(2027, 1, 1, 0, 0)) == ""
+    later.began = "2027-01-01T00:00:00+00:00"  # even a history that now says it began later does not reword the row
+    assert rows_of(later)[0]["text"] == first and later.records[0]["missed"] == {"kind": "stopped",
+                                                                                 "due": "2026-12-07T12:00:30+00:00"}
+
+
+def test_missed_records_of_one_rule_are_never_merged(tmp_path):
+    h, _ = session(tmp_path / "h.json", at_utc(2026, 12, 7, 12, 14),
+                   [("r", "R", [missed(), missed(loaded=LOADED + timedelta(seconds=1))], None)])
+    assert len(h.records) == 2 and all(r["count"] == 1 for r in h.records)
+
+
+def test_a_stored_missed_record_with_a_malformed_decision_is_lost_history(tmp_path):
+    h, _ = session(tmp_path / "h.json", at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
+    bad = dict(h.records[0], missed={"kind": 3})
+    path = tmp_path / "bad.json"
+    path.write_text(good_file(records=[bad]))
+    assert "could not be used" in RunHistory(str(path)).load(NOW)
+
+
+def test_a_missed_record_from_before_the_decision_existed_is_not_called_stopped():
+    old = dict(record("r", "ran"), outcome="missed")  # no decision stored
+    assert "stopped" not in build([entry("r")], [old])["recent"][0]["text"]
+
+
+def test_the_comparison_uses_instants_so_the_repeated_hour_of_a_clock_change_is_not_confused(tmp_path):
+    first_130, second_130 = at_utc(2026, 10, 25, 0, 30), at_utc(2026, 10, 25, 1, 30)  # London: BST then GMT
+
+    def aware_of(when):
+        return (second_130 if when.second == 1 else first_130).isoformat(timespec="seconds")
+
+    ran_in_second = Trace("r", datetime(2026, 10, 25, 1, 30, 1), {"when_index": 0, "kind": "time"}, SPEC["then"])
+    ran_in_second.outcome = "ran"
+    miss = missed(due=datetime(2026, 10, 25, 1, 30, 0), loaded=datetime(2026, 10, 25, 1, 44, 0))  # due: first 01:30
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.load(at_utc(2026, 10, 24, 12, 0))
+    h.observe(["r"], at_utc(2026, 10, 24, 12, 0))
+    h.ingest_all([("r", "R", [ran_in_second], None)], aware_of)
+    h.ingest_all([("r", "R", [miss], None)], lambda d: aware_of(d) if d.second == 1 else first_130.isoformat(
+        timespec="seconds"))
+    assert [r["outcome"] for r in h.records] == ["ran", "missed"]  # the run an hour later is not the due time's run

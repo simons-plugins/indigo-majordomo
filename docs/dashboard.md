@@ -45,6 +45,16 @@ One column on a phone, the same page wider on a desktop.
   or unknown, with the reason), and each step with what it did or its error. Consecutive runs of the same rule with the
   same outcome are one row ("ran 12 times", with the first and last time). A row that only checked its conditions and
   found them false is greyed: "checked, did nothing". "Show earlier" lists more.
+  A time trigger that was due before the plugin loaded is reported by the engine as "missed" (it cannot know whether the
+  rule already ran). The dashboard judges it from the saved run history, once, when it is recorded, and keeps that wording:
+  - a firing of the rule is recorded from the due time to a minute after it: no row at all, the existing row tells the story;
+  - no such record, and the history (and the rule in it) began at or before the due time: **"due 12:00 while Majordomo was
+    stopped; no run is recorded"**, shown with a warning;
+  - the history began after the due time, or was lost: **"due 12:00, before run history began; it may have run"**, shown
+    muted like "checked, did nothing"; if the due time is not known, "due earlier, before run history began; it may have
+    run".
+  The time is the Indigo server's clock. Each missed time is its own row (never merged), and a missed row does not count
+  as a run or a check, so a rule's last line ignores it.
 - **Rules**: those that are not running first (problem, waiting, off, disabled), then those that are running, the one
   that ran most recently first. Each ends with a last line: "Last ran 16:00 today · ✓" (or ✗), or, for a rule that has
   only been checked, "Checked 17:38 today · did nothing", or, for one that has never acted, "Has not run since <when it
@@ -130,8 +140,8 @@ record is saved within about 5 seconds; a change that only moves counts and time
 the history is always saved at shutdown. The engine and its trace ring are not changed.
 
 Outside that bound the file also keeps a few facts for each rule, so a rule's last line never depends on the capped
-list: its last run that acted, its last check that did nothing, its last failure, how many firings it has had, and since
-when it has been tracked. The facts of a rule are dropped once the rule no longer exists (no file, no device, no problem
+list: its last run that acted, its last check that did nothing, its last failure, how many firings it has had, since
+when it has been tracked, and the times of its last 50 firings (which is how a "missed" report is recognised as handled). The facts of a rule are dropped once the rule no longer exists (no file, no device, no problem
 entry still showing it), and never before the first scan of the automations folder has finished.
 
 Times are stamped from an aware clock (with a UTC offset) at the moment they are written, so the repeated hour of an
