@@ -12,6 +12,7 @@ outermost call's own work; an event that arrives from inside a step is simply ap
 import copy
 import functools
 import threading
+from collections import deque
 from datetime import timedelta
 from typing import Any
 
@@ -338,9 +339,9 @@ class Engine:
 
     def _runaway(self, auto: Automation, trace: Trace, now) -> bool:
         """Count a run start. More than RUNAWAY_LIMIT in RUNAWAY_WINDOW_SECONDS trips the automation."""
+        # Half-open: exactly 60 s old is out. A start from the future (the clock was set back) is out too.
+        auto.starts = deque(t for t in auto.starts if 0 <= (now - t).total_seconds() < RUNAWAY_WINDOW_SECONDS)
         auto.starts.append(now)
-        while (now - auto.starts[0]).total_seconds() >= RUNAWAY_WINDOW_SECONDS:  # half-open: exactly 60 s old is out
-            auto.starts.popleft()
         if len(auto.starts) <= RUNAWAY_LIMIT:
             return False
         auto.tripped = True

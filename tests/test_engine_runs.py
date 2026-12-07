@@ -713,3 +713,39 @@ def test_every_matching_item_still_updates_its_own_state_when_one_firing_is_reco
     engine.on_device_states(1, {"on": True, "level": 60}, at(12, 1))
     engine.on_device_states(1, {"on": True, "level": 70}, at(12, 2))  # neither crosses again
     assert logs(world) == ["came on"]
+
+
+# -- a clock set back, and overflow on device events ----------------------------------------------------------------
+
+
+def test_a_clock_set_back_does_not_trip_the_runaway_breaker():
+    engine, world = engine_with(spec([{"variable": VAR, "changes": True}]), world=FakeWorld(var="0"))
+    now = at(12, 0)
+    engine.on_variable(2, "first", now)
+    now -= timedelta(hours=1)  # the clock is set back one hour
+    for i in range(31):  # 31 runs spread over 31 minutes: nowhere near 30 in a minute
+        now += timedelta(minutes=1)
+        engine.on_variable(2, f"v{i}", now)
+    assert "tripped" not in outcomes(engine) and len(world.executed) == 32
+    assert engine.summary("t")["tripped"] is False
+
+
+def test_an_overflow_of_device_events_is_recorded_only_on_automations_watching_that_state():
+    world = FakeWorld()
+    world.devices[(1, "s")] = 0
+    world.devices[(1, "other")] = 0
+    engine = Engine(world)
+    engine.load_automation(spec([{"device": DEV, "state": "s", "changes": True}], [{"log": "burst"}], id="loop"),
+                           at(12))
+    engine.load_automation(spec([{"device": DEV, "state": "other", "changes": True}], id="bystander"), at(12))
+    engine.load_automation(spec([{"variable": VAR, "changes": True}], id="vars"), at(12))
+    world.variables[2] = "x"
+
+    def burst(step):
+        for i in range(250):
+            engine.on_device_states(1, {"s": 1000 + i}, at(12, 0, 0))
+
+    world.on_execute = burst
+    engine.on_device_states(1, {"s": 1}, at(12, 0, 1))
+    assert [t.outcome for t in engine.traces("loop")].count("engine_error") == 1
+    assert "engine_error" not in outcomes(engine, "bystander") and "engine_error" not in outcomes(engine, "vars")
