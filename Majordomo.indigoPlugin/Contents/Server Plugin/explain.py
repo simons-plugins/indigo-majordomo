@@ -70,9 +70,10 @@ class Assumed(NamedTuple):
     devices: dict  # (device id, state) -> value
     variables: dict  # variable id -> text
     count: int
+    paths: dict  # ("device", id, state) or ("variable", id) -> "assume.devices[0]", for messages
 
 
-NOTHING_ASSUMED = Assumed({}, {}, 0)
+NOTHING_ASSUMED = Assumed({}, {}, 0, {})
 
 
 def _ref_id(ref: Any, path: str) -> int:
@@ -110,6 +111,7 @@ def parse_assume(text: str) -> Assumed:
     _only_keys(data, "assume", {"devices", "variables"})
     devices: dict = {}
     variables: dict = {}
+    paths: dict = {}
     for i, entry in enumerate(_listed(data, "devices")):
         path = f"assume.devices[{i}]"
         _only_keys(entry, path, {"device", "state", "value"})
@@ -127,6 +129,7 @@ def parse_assume(text: str) -> Assumed:
         if (ident, state) in devices:
             raise ValueError(f"{path} assumes device {ident} state {state!r} a second time")
         devices[(ident, state)] = value
+        paths[("device", ident, state)] = path
     for i, entry in enumerate(_listed(data, "variables")):
         path = f"assume.variables[{i}]"
         _only_keys(entry, path, {"variable", "value"})
@@ -139,11 +142,12 @@ def parse_assume(text: str) -> Assumed:
         if ident in variables:
             raise ValueError(f"{path} assumes variable {ident} a second time")
         variables[ident] = entry["value"]
+        paths[("variable", ident)] = path
     if not devices and not variables:
         raise ValueError("prop 'assume' lists no values; leave the prop out to use live values only")
     if len(devices) + len(variables) > MAX_ASSUME_ENTRIES:
         raise ValueError(f"prop 'assume' lists more than {MAX_ASSUME_ENTRIES} values")
-    return Assumed(devices, variables, len(devices) + len(variables))
+    return Assumed(devices, variables, len(devices) + len(variables), paths)
 
 
 def _listed(data: dict, key: str) -> list:
@@ -179,15 +183,31 @@ class ExplainWorld:
         self._assumed = assumed
         self.reads: dict = {}  # ("device", id, state) or ("variable", id) -> (source, value, reason)
         self.sun: dict = {}  # date -> (source, (sunrise, sunset) or None, reason)
+        self.kind_problems: list = []  # assumed values of another kind than the live value, as sentences
+        self.untyped: list = []  # (path, why) assumed values whose kind could not be checked
+
+    def _check_kind(self, key: tuple, value, live_read) -> None:
+        """An assumed value must be of the kind (boolean, number, text) the live value is, or a comparison on it
+        would be a confident answer about a value the device never has."""
+        path = self._assumed.paths[key]
+        try:
+            live = live_read()
+        except Exception as exc:  # cannot be compared: accepted, and the reply says its kind went unchecked
+            self.untyped.append((path, reason_of(exc)))
+            return
+        if _kind(live) != _kind(value):
+            self.kind_problems.append(f"{path}: assumed {_kind(value)} {json.dumps(value)} but {_what(key)} reads as "
+                                      f"{_kind(live)} now; give a value of the same kind")
 
     def _read(self, key: tuple, assumed: dict, assumed_key, live_read):
         if assumed_key in assumed:
             value = assumed[assumed_key]
             self.reads[key] = (ASSUMED, value, "")
+            self._check_kind(key, value, live_read)
             return value
         try:
             value = live_read()
-        except Exception as exc:  # the engine's evaluation turns this into "unknown"; here it is also recorded
+        except Exception as exc:  # recorded and re-raised: the engine's evaluation turns it into "unknown"
             self.reads[key] = (UNREADABLE, None, reason_of(exc))
             raise
         self.reads[key] = (LIVE, value, "")
@@ -214,12 +234,33 @@ class ExplainWorld:
         """What the caller assumed that nothing read, as text lines: usually a wrong id or state name."""
         out = []
         for (device_id, state) in self._assumed.devices:
-            if self.reads.get(("device", device_id, state), (None,))[0] != ASSUMED:
-                out.append(f"device {device_id} state {state!r} was assumed, but this automation never reads it")
+            key = ("device", device_id, state)
+            if self.reads.get(key, (None,))[0] != ASSUMED:
+                out.append(f"{self._assumed.paths[key]}: device {device_id} state {state!r} was assumed, but this "
+                           "automation never reads it")
         for variable_id in self._assumed.variables:
-            if self.reads.get(("variable", variable_id), (None,))[0] != ASSUMED:
-                out.append(f"variable {variable_id} was assumed, but this automation never reads it")
+            key = ("variable", variable_id)
+            if self.reads.get(key, (None,))[0] != ASSUMED:
+                out.append(f"{self._assumed.paths[key]}: variable {variable_id} was assumed, but this automation "
+                           "never reads it")
         return out
+
+
+def _kind(value) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    return "text" if isinstance(value, str) else type(value).__name__
+
+
+def _what(key: tuple) -> str:
+    return f"device {key[1]} state {key[2]!r}" if key[0] == "device" else f"variable {key[1]}"
+
+
+def live_values_used(world: ExplainWorld) -> bool:
+    """True when a device or variable value in this explanation was read now, not assumed."""
+    return any(source == LIVE for source, _, _ in world.reads.values())
 
 
 # -- describing -------------------------------------------------------------------------------------------------
@@ -389,7 +430,8 @@ def _tree(node: dict, item: dict, path: str, world: ExplainWorld, names: dict, t
         key = ("variable", item["variable"]["id"])
         names[key] = item["variable"]["name"]
     else:
-        out["source"] = "clock"
+        sun = "sun" in item or any(str(item.get(k, "")).startswith(("sunrise", "sunset")) for k in ("after", "before"))
+        out["source"] = ("unreadable" if node["verdict"] == UNKNOWN else "sun_times") if sun else "clock"
         return out
     out["source"] = world.reads[key][0] if key in world.reads else UNREADABLE
     return out

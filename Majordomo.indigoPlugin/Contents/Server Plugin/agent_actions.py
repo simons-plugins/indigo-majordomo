@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Callable, Optional
 
 from engine import TRACE_LIMIT
-from explain import ExplainWorld, NOTHING_ASSUMED, explain, parse_assume, parse_at
+from explain import ExplainWorld, NOTHING_ASSUMED, explain, live_values_used, parse_assume, parse_at
 from reference_validation import LOOKUP_FAILED, check_references
 from spec_validation import ROOT, Problem, validate_spec_text
 
@@ -358,6 +358,20 @@ class AgentActions:
                             {"problemCount": len(problems), "problems": [_problem(p) for p in problems]})
         world = ExplainWorld(self._reader_factory(), assumed)
         payload = explain(data, world, at, enabled, tripped)
+        unused = payload["unusedAssumptions"]
+        if unused or world.kind_problems:
+            raise CallError("the assumptions cannot be used: " + "; ".join(unused + world.kind_problems)
+                            + ". Fix or remove them and call explain again", {"unusedAssumptions": unused})
+        skipped += [{"path": path, "reason": f"its type could not be checked against the live value: {why}"}
+                    for path, why in world.untyped]
+        if at_text is not None and live_values_used(world):
+            payload["summary"] += (f" Device and variable values are as read now, not as they will be at "
+                                   f"{at.isoformat()}; use assume to set them.")
+            skipped.append({"path": "at", "reason": "device and variable values not given in assume are as read "
+                                                    "now, not as they will be at the time asked about"})
+        if meta.get("stale"):
+            payload["summary"] += (" The enabled and tripped state comes from a snapshot more than 30 seconds old, "
+                                   "so the plugin's loop may have stopped and it may be out of date.")
         skipped += [{"path": "when", "reason": "each when item's engine state: the baseline value it compares against "
                                                "(none if it could not be read at load), a hold already being timed, "
                                                "and the time occurrences already handled. Whether a change would "

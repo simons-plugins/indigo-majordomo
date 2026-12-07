@@ -187,15 +187,6 @@ def test_an_assumption_stands_in_for_a_live_value_that_could_not_be_read(world, 
     assert all(i["source"] == "assumed" for i in assumed["inputs"] if i["kind"] == "device")
 
 
-def test_an_assumption_nothing_reads_is_reported_not_silently_ignored(world, indigo):
-    reply = ok(world, indigo, spec=full_spec(),
-               assume={"devices": [{"device": LAMP, "state": "onStat", "value": True}],
-                       "variables": [{"variable": {"id": 77}, "value": "q"}]})
-    assert len(reply["unusedAssumptions"]) == 2
-    assert "device 5 state 'onStat'" in reply["unusedAssumptions"][0] and "variable 77" in reply["unusedAssumptions"][1]
-    assert ok(world, indigo, spec=full_spec())["unusedAssumptions"] == []
-
-
 # -- unreadable is unknown ----------------------------------------------------------------------------------------------
 
 
@@ -508,7 +499,7 @@ def test_every_reply_passes_the_bridge_check_and_has_the_same_keys(world, indigo
     load_full(world, clock)
     good = [explain(world, indigo, id="full"), explain(world, indigo, spec=json.dumps(full_spec("s"))),
             explain(world, indigo, id="full", at="23:00", assume=json.dumps(
-                {"devices": [{"device": LAMP, "state": "onState", "value": 1.5}]}))]
+                {"devices": [{"device": LAMP, "state": "onState", "value": True}]}))]
     bad = [explain(world, indigo), explain(world, indigo, id="zz"), explain(world, indigo, id="a", at="x"),
            explain(world, indigo, spec=json.dumps({"id": "x"}))]
     for reply in good:
@@ -599,3 +590,74 @@ def test_a_day_that_could_still_matter_and_cannot_be_read_stops_the_search(world
     spec["when"] = [{"time": "sunset-20m"}]
     item = whens(ok(world, indigo, spec=spec, at="2026-12-07T12:00"))[0]
     assert item["nextFire"] == "" and "2026-12-07" in item["reason"]
+
+
+# == review round, group B: hypothetical inputs ==============================================================
+
+
+def test_a_supplied_at_with_live_values_says_they_are_as_read_now(world, indigo):
+    live = ok(world, indigo, spec=full_spec(), at="2026-12-07T23:00")
+    assert "as read now, not as they will be at 2026-12-07T23:00" in live["summary"]
+    assert "assume" in live["summary"]
+    note = {n["path"]: n["reason"] for n in live["notChecked"]}["at"]
+    assert "as read now" in note and "assume" in note
+    everything = {"devices": [{"device": LAMP, "state": s, "value": v}
+                              for s, v in (("onState", False), ("brightnessLevel", 30))],
+                  "variables": [{"variable": VAR, "value": "x"}]}
+    assumed = ok(world, indigo, spec=full_spec(), at="2026-12-07T23:00", assume=everything)
+    assert "as read now" not in assumed["summary"] and "at" not in {n["path"] for n in assumed["notChecked"]}
+    default = ok(world, indigo, spec=full_spec())
+    assert "as read now" not in default["summary"] and "at" not in {n["path"] for n in default["notChecked"]}
+
+
+def test_an_assumption_nothing_reads_is_a_failed_call_naming_each_one(world, indigo):
+    reply = fails(world, indigo, "the assumptions cannot be used", spec=full_spec(),
+                  assume={"devices": [{"device": LAMP, "state": "onStat", "value": True}],
+                          "variables": [{"variable": {"id": 77}, "value": "q"}]})
+    assert "assume.devices[0]" in reply["error"] and "device 5 state 'onStat'" in reply["error"]
+    assert "assume.variables[0]" in reply["error"] and "variable 77" in reply["error"]
+    assert len(reply["unusedAssumptions"]) == 2 and reply["verdict"] == "" and reply["stepsJson"] == "[]"
+    assert ok(world, indigo, spec=full_spec())["unusedAssumptions"] == []
+
+
+def test_an_assumed_value_of_another_kind_than_the_live_one_is_refused(world, indigo):
+    reply = fails(world, indigo, "assume.devices[0]", spec=full_spec(),
+                  assume={"devices": [{"device": LAMP, "state": "onState", "value": "false"}]})
+    assert "assumed text" in reply["error"] and "boolean" in reply["error"] and reply["verdict"] == ""
+    fails(world, indigo, "assume.devices[1]", spec=full_spec(),
+          assume={"devices": [{"device": LAMP, "state": "onState", "value": False},
+                              {"device": LAMP, "state": "brightnessLevel", "value": "10"}]})
+    fails(world, indigo, "assume.devices[0]", spec=full_spec(),
+          assume={"devices": [{"device": LAMP, "state": "onState", "value": 1}]})
+    good = ok(world, indigo, spec=full_spec(),
+              assume={"devices": [{"device": LAMP, "state": "brightnessLevel", "value": 99.5}]})  # number for number
+    assert good["inputs"]
+
+
+def test_an_assumption_whose_live_value_is_unreadable_is_accepted_with_a_note(world, indigo, clock):
+    load_full(world, clock)
+    del indigo.devices[5]
+    reply = ok(world, indigo, id="full", at="2026-12-07T23:00",
+               assume={"devices": [{"device": LAMP, "state": "onState", "value": "whatever"},
+                                   {"device": LAMP, "state": "brightnessLevel", "value": 1}]})
+    notes = {n["path"]: n["reason"] for n in reply["notChecked"]}
+    assert "type could not be checked" in notes["assume.devices[0]"] and "assume.devices[1]" in notes
+    assert "does not exist" in notes["assume.devices[0]"]
+
+
+def test_sun_and_sun_anchored_windows_are_labelled_as_sun_times_and_unreadable_when_they_fail(world, indigo):
+    spec = variable_spec("fresh")
+    spec["if"] = [{"sun": "up"}, {"after": "sunset", "before": "23:00"}, {"after": "10:00", "before": "11:00"}]
+    sources = [c["source"] for c in tree(ok(world, indigo, spec=spec))["children"]]
+    assert sources == ["sun_times", "sun_times", "clock"]
+    indigo.server.sun_error = RuntimeError("down")
+    sources = [c["source"] for c in tree(ok(world, indigo, spec=spec))["children"]]
+    assert sources == ["unreadable", "unreadable", "clock"]
+
+
+def test_a_stale_snapshot_is_said_in_the_summary(world, indigo, clock):
+    assert "snapshot" not in ok(world, indigo, id="a")["summary"]
+    clock.mono += 31
+    stale = ok(world, indigo, id="a")
+    assert stale["stale"] is True and "snapshot more than 30 seconds old" in stale["summary"]
+    assert "snapshot" not in ok(world, indigo, spec=variable_spec("fresh"))["summary"]

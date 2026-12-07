@@ -208,13 +208,17 @@ Props, all text. Exactly one of `id` and `spec`:
 |---|---|
 | `id` | a loaded automation, as listed by `list` |
 | `spec` | the JSON text of a spec that is not loaded, with the same 256 KB limit and the same checks as `validate` (structure, then every reference). A spec with a problem is `ok: false` with `problemCount` and `problems` filled in and nothing else: there is never a partial explanation |
-| `at` | optional hypothetical local time: `YYYY-MM-DDTHH:MM[:SS]` (a space may replace the `T`; an offset or `Z` is converted to local time), or `HH:MM` for that time today. Default: the plugin's clock now. A date alone, or anything else, is refused |
+| `at` | optional hypothetical local time: `YYYY-MM-DDTHH:MM[:SS]` (a space may replace the `T`; an offset or `Z` is converted to local time), or `HH:MM` for that time today. Default: the plugin's clock now. A date alone, or anything else, is refused. **`at` moves only the clock.** Device and variable values not given in `assume` are still read now, not as they will be at `at`: when `at` is given and any such value was used, `summary` and a `notChecked` entry (path `at`) say so |
 | `assume` | optional JSON text of values that replace live reads (below) |
 
 `assume` mirrors how a spec names things. The id is authoritative; a `name` is accepted but never checked.
 Device values are text, a finite number or true/false; variable values must be text, because Indigo variables
 hold text (write `"5"`, not `5`). At most 64 KB and 200 values; an unknown key, a duplicate or a bad value is
-refused with its path:
+refused with its path. Two more refusals, both `ok: false` naming each assumption by its path (`assume.devices[0]`):
+an assumption the automation never reads (usually a wrong id or state name; `unusedAssumptions` lists them in the
+failed reply and is empty otherwise), and a value of another kind (boolean, number or text) than the value the
+device reads now, which would give a confident answer about a value the device never has. If the live value cannot
+be read the assumption is accepted and `notChecked` says its kind could not be checked:
 
 ```json
 {"devices": [{"device": {"id": 5, "name": "Porch light"}, "state": "onState", "value": true}],
@@ -232,12 +236,12 @@ Keys of the reply, after `ok` and `error` (all always present):
 | `verdict` | the `if` tree as the engine evaluates it: `true`, `false` or `unknown` |
 | `wouldAct` | true only when the verdict is `true` and the automation is enabled and not tripped. Unknown is never true |
 | `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `disabled` or `tripped`, the engine's own words |
-| `summary` | the answer as a sentence |
+| `summary` | the answer as a sentence. It also says when device and variable values are as read now while `at` was given, and when the snapshot that `enabled` and `tripped` came from is stale |
 | `whenJson` | JSON text, a list with one object per `when` item (below) |
-| `conditionsJson` | JSON text, the `if` tree: each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable` or `clock`); groups have `children`. An empty `if` is true |
+| `conditionsJson` | JSON text, the `if` tree: each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
 | `stepsJson` | JSON text, the `then` steps in order: `index`, `kind`, `description` and `wouldRun`. They are described, never run |
-| `inputs` | every value read: `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name`, `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
-| `unusedAssumptions` | assumptions nothing read, usually a wrong id or state name |
+| `inputs` | every value read: `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name` (for `sun`, the date the times are for), `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
+| `unusedAssumptions` | always empty when `ok`: an assumption nothing reads fails the call, and the failed reply lists them here |
 | `problemCount`, `problems` | only when a `spec` is refused: `path`, `kind`, `message` |
 | `notChecked` | what explain did not look at, each `path` and `reason`: whether a run is already in progress (what `mode` would do), whether a step would succeed in Indigo, whether a spec that is not loaded is tripped, and what `validate` skips. Always present: path `when` (each `when` item's engine state: its baseline, a hold being timed, time occurrences already handled; explain does not read it, so whether a change would fire a trigger depends on it) and path `runaway` (the breaker could stop a run that `wouldAct` reports) |
 
