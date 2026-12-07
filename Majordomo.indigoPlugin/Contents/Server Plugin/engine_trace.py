@@ -89,6 +89,7 @@ class Ring:
         self.items: list = []
         self.dropped: dict = {}
         self.last_problem: Optional[Trace] = None
+        self.ran = 0  # runs that finished with outcome `ran`, counted beyond what the ring keeps
 
     def add(self, trace: Trace) -> None:
         self.items.append(trace)
@@ -100,9 +101,11 @@ class Ring:
 
     def note(self, trace: Trace) -> None:
         """Call whenever a trace reaches its final outcome."""
+        if trace.outcome == "ran":
+            self.ran += 1
         if trace.outcome in PROBLEM_OUTCOMES:
             self.last_problem = trace
 
     def summary(self) -> dict:
-        return {"kept": len(self.items), "dropped": dict(self.dropped),
+        return {"kept": len(self.items), "dropped": dict(self.dropped), "runs": self.ran,
                 "last_problem": self.last_problem.to_dict() if self.last_problem else None}

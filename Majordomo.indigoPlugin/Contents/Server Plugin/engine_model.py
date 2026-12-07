@@ -33,6 +33,7 @@ class Automation:
         self.spec = spec
         self.id = spec["id"]
         self.enabled = spec.get("enabled", True)
+        self.switched = True  # the rule's Indigo device is on (set by the engine from `switch_of` or `set_switch`)
         self.mode = spec.get("mode", "skip")
         self.triggers = [make_trigger(i, item, now) for i, item in enumerate(spec["when"])]
         self.current: Optional[Run] = None

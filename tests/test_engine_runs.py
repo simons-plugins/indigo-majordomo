@@ -512,7 +512,8 @@ def test_trace_ring_keeps_the_last_fifty_and_counts_what_it_dropped_by_outcome()
 
 def test_summary_of_a_quiet_automation_and_of_an_unknown_one():
     engine, _ = engine_with(spec([{"every": "1m"}]))
-    assert engine.summary("t") == {"kept": 0, "dropped": {}, "last_problem": None, "tripped": False}
+    assert engine.summary("t") == {"kept": 0, "dropped": {}, "runs": 0, "last_problem": None, "tripped": False,
+                                  "switched": True}
     with pytest.raises(KeyError):
         engine.summary("nope")
 
