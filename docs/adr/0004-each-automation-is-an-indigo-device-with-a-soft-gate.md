@@ -59,13 +59,29 @@ to the phone) is a later option once notify routes exist (PRD section 8).
 * **The upgrade rule.** Rules already present the first time this version runs get devices that start **on**, whatever
   the settings say, so nothing a user relies on stops. The settings apply to rules added or changed afterwards. This needs
   a durable way to tell three cases apart, so the plugin keeps a ledger file in its preferences folder
-  (`automation-devices.json`, atomic writes): `upgradeComplete`, and per rule the id of the device it was given, whether it
-  came from the upgrade or is new, and how it should start. A rule's entry is written **before** its device is created,
-  so a crash half-way leaves the rule known as an upgrade and the creation is retried, on. Cases: no entry and the upgrade
-  not complete is the upgrade (create on); no entry and the upgrade complete is a new spec (create per the settings); an
-  entry that holds a device id with no such device is a deleted device (report, do not recreate). The upgrade is complete
-  after the first scan that has loaded every file present at start. If the ledger is lost or unreadable while devices
-  exist, the upgrade is taken as done (devices exist, so this version has run here).
+  (`automation-devices.json`, atomic writes). It records the **names of the spec files present the first time this
+  version starts** (those rules are upgrades whenever they load: not "when no file is pending", which a transient lookup
+  failure can make true early), and per rule the id of the device it was given, how it started and whether on. A rule's
+  entry is written **before** its device is created, and a found device's id is written into an entry that lacks it, so a
+  crash at any point leaves the rule known and the creation is retried. Cases: a recorded name with no entry is the
+  upgrade (create on); no entry and not a recorded name is a new spec (create per the settings); an entry that holds a
+  device id with no such device is a deleted device (report, do not recreate).
+* **A lost, unreadable, corrupt or newer-version ledger** is kept aside (`.bad`) and never silently overwritten. Devices that
+  exist are used as they are (their on/off and waiting state are in Indigo). A rule with no device and no entry is **not**
+  given one, because without the ledger the plugin cannot tell a deleted device from a new rule: it loads off and reported,
+  and the menu item makes its device. The two guarantees, that a deleted device does not come back and that a waiting rule
+  is not switched on, cannot both hold without the ledger unless the plugin fails closed, so it does.
+* **One answer.** Whether a rule runs is worked out in one place from three facts (the spec: loaded, being checked,
+  failing or absent; the device: present, missing, unknown or not made yet; the intent: on, off or waiting), and the engine,
+  the device, `status.json` and `list`, `get` and `explain` are all built from it. A lookup that fails is neither "exists"
+  nor "deleted": it switches the rule off with a reported problem. The one rule that runs without a device is an upgrade
+  rule whose device could not be made yet, and every surface says so (`on_no_device`).
+* **Deciding is pure; creating follows acceptance.** A rule's switch is decided from what is already known before the
+  engine loads it; the device, the ledger entry and the stored hash are written only after the engine accepted the spec. A
+  decision that fails switches the rule off and says why.
+* **The gate cannot be bypassed from inside.** A rule may not switch a Majordomo automation device with a step (validation
+  refuses it), and may not watch its own device. An action group or another plugin's action that does it is out of sight and
+  not prevented.
 * **A changed rule** is told apart from an unchanged one by a hash of its text kept in the device's props, so an edit made
   while the plugin was down is a change when it comes back, and a restart with the same text is not.
 * **A deleted device**: the rule stops, the plugin reports the mismatch as a persistent problem (the log and `status.json`),

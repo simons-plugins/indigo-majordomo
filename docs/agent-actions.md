@@ -103,13 +103,17 @@ the others are still listed), and the summary: `tripped` (the runaway breaker st
 kept), `dropped` (a list of `outcome`, `count` for traces that fell off), `lastProblem` and `lastTrace`, each an
 object with `outcome`, `detail`, `when` (all empty when there is none; `when` is naive local time).
 
-Each automation also carries what its Indigo device says (see [running.md](running.md#automation-devices)): `switch`
-(`on`: the device is on and the rule may run; `off`: a person switched it off; `waiting`: the plugin switched it off, or
-made it off, and nobody has switched it on since; `problem`: the spec file is gone or no longer loads, or the device was
-deleted; `none`: the rule has no device, for example one that could not be created), `deviceId` (0 when there is none) and
-`summaryLine`, one plain-English line made by fixed code (at most 200 characters, ending in `...` when cut), such as
-`At 09:00 on weekdays: turn off Kitchen lights and Hall lights.` A rule runs only when `enabled` is true **and** `switch`
-is `on`; `enabled: false` in the spec wins over the device. (In `get` the object called `summary` is the trace summary, so
+Each automation also carries the one answer to "is this rule running", which is what the engine is doing (see
+[running.md](running.md#the-model)): `switch` is `on` (the device is on and the rule runs), `off` (a person switched it
+off), `waiting` (the plugin switched it off, or made it off, and nobody has switched it on since), `problem` (the spec file
+is gone or does not load or could not be checked, the device is missing, disabled or could not be looked up, or the
+runaway breaker stopped the rule), `on_no_device` (the rule **runs** but has no device yet, because it was running when
+devices arrived and making its device is being retried) or `none` (it has no device and does not run). `deviceId` is
+0 when there is none. `summaryLine` is one plain-English line made by fixed code, such as
+`At 09:00 on weekdays: turn off Kitchen lights and Hall lights.` It is at most 200 characters; when a rule is too long it
+is the part that says when that is cut (ending in `...`), and the steps, which are what a person approves, are kept
+(only a list of steps too long for the whole line is itself cut, also ending in `...`). A rule runs only when `enabled` is
+true **and** `switch` is `on` or `on_no_device`; `enabled: false` in the spec wins over the device. (In `get` the object called `summary` is the trace summary, so
 the line has its own key, `summaryLine`.)
 
 ```json
@@ -245,7 +249,7 @@ Keys of the reply, after `ok` and `error` (all always present):
 | `at`, `atAssumed` | the time used, and whether it came from the `at` prop |
 | `verdict` | the `if` tree as the engine evaluates it: `true`, `false` or `unknown` |
 | `wouldAct` | true only when the verdict is `true` and the automation is enabled, not tripped, and (for a loaded one) its device is on. Unknown is never true |
-| `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `disabled`, `tripped`, or for a loaded rule whose device is not on `switched_off`, `waiting`, `problem` or `no_device`. The conditions are still evaluated and `verdict` says what they would be; a rule that is not on does not run whatever they say, and its time clauses give no `nextFire` |
+| `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `disabled`, `tripped`, or for a loaded rule whose device is not on `switched_off`, `waiting`, `problem` or `no_device` (no device and not running; a rule with `switch` `on_no_device` is running, so its outcome is the conditions' and the summary says it has no device yet). The conditions are still evaluated and `verdict` says what they would be; a rule that is not on does not run whatever they say, and its time clauses give no `nextFire` |
 | `summary` | the answer as a sentence. It also says when device and variable values are as read now while `at` was given, and when the snapshot that `enabled` and `tripped` came from is stale |
 | `whenJson` | JSON text, a list with one object per `when` item (below) |
 | `conditionsJson` | JSON text, the `if` tree (calendar nodes: see below the table): each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
