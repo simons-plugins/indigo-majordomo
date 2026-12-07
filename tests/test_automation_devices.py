@@ -764,3 +764,59 @@ def test_two_devices_for_one_automation_are_reported_and_only_the_first_is_used(
     p2 = new_plugin(indigo, tmp_path, clock, {})
     assert p2._devices.rules["r"].dev_id == first.id
     assert any(r["key"] == "device:duplicate:r" for r in p2.problems.current())
+
+
+# == review of the tests themselves: behaviour nothing pinned ====================================================
+
+
+def test_switching_a_rule_to_the_state_it_is_already_in_does_nothing(indigo, tmp_path, clock, caplog):
+    caplog.set_level("INFO")
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    advance(p, clock, 1, 3)
+    writes, lines = len(indigo.state_writes), caplog.text.count("switched on")
+    switch(p, clock, indigo, "r", "TurnOn")
+    advance(p, clock, 1, 3)
+    assert len(indigo.state_writes) == writes and caplog.text.count("switched on") == lines
+
+
+def test_a_lost_ledger_makes_a_spec_added_while_the_plugin_was_down_new_not_an_upgrade(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a")})
+    os.remove(p._devices.ledger.path)
+    (folder_of(tmp_path) / "c.json").write_text(json.dumps(device_rule("c")))
+    p2 = new_plugin(indigo, tmp_path, clock, {})
+    settle(p2, clock)
+    assert status(indigo, "c") == "waiting" and status(indigo, "a") == "on"
+
+
+def test_the_menu_does_not_recreate_a_device_for_a_rule_whose_spec_is_gone(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    dev = device_of(indigo, "r")
+    os.remove(folder_of(tmp_path) / "r.json")
+    advance(p, clock, 5, 3)
+    del indigo.devices[dev.id]
+    p.deviceDeleted(dev)
+    p.menuRecreateDevices()
+    advance(p, clock, 1, 2)
+    assert device_of(indigo, "r") is None
+
+
+def test_a_device_of_another_plugin_with_the_same_type_id_is_ignored_by_the_delete_callback(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {})
+    foreign = types.SimpleNamespace(id=1, pluginId="com.someone.else", deviceTypeId="automation")
+    p.deviceDeleted(foreign)
+    assert p._queue.empty()
+
+
+def test_the_menu_removal_does_not_report_its_own_deletion_as_a_mismatch(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    dev = device_of(indigo, "r")
+    os.remove(folder_of(tmp_path) / "r.json")
+    advance(p, clock, 5, 3)
+    p.menuRemoveGoneDevices()
+    advance(p, clock, 1)
+    p.deviceDeleted(dev)  # Indigo calls back for the device the plugin just deleted
+    advance(p, clock, 1)
+    assert p.problems.current() == []

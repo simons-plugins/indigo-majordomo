@@ -141,3 +141,19 @@ def test_runs_are_counted_in_the_summary_beyond_the_trace_ring():
         now += timedelta(minutes=1)
         engine.tick(now)
     assert engine.summary("t")["runs"] == 70 and len(engine.traces("t")) == 50
+
+
+def test_a_rule_loaded_switched_off_reads_no_baseline_and_is_seeded_when_switched_on():
+    reads = []
+
+    class Counting(FakeWorld):
+        def read_device_state(self, device_id, state):
+            reads.append((device_id, state))
+            return super().read_device_state(device_id, state)
+
+    state = {"t": False}
+    engine = Engine(Counting(temp=20), switch_of=lambda auto_id: state[auto_id])
+    engine.load_automation(device_spec(), at(12))
+    assert reads == []
+    engine.set_switch("t", True, at(12, 1))
+    assert reads == [(1, "temp")]
