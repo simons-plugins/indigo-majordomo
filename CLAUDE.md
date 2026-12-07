@@ -5,7 +5,7 @@
 ## Project Identity
 
 - **Name**: Majordomo
-- **Type**: Indigo plugin (milestone M0: skeleton only, no engine)
+- **Type**: Indigo plugin (milestone M1, slice 3: the engine runs specs from a folder; no agent actions, approval or safety policy yet)
 - **Shortcut**: `majordomo`
 - **Plugin id**: `com.simons-plugins.indigo-majordomo`
 - **GitHub**: [simons-plugins/indigo-majordomo](https://github.com/simons-plugins/indigo-majordomo) (public, MIT). No release workflow until M1 works.

@@ -157,9 +157,17 @@ reference checks ask Indigo about each device, variable and action group:
 | no such state | the device exists but has no state of that name (the available states are listed) |
 | could not be checked | the lookup itself failed; this says nothing about whether the object exists, and the spec is not accepted until it can be checked |
 
-Checked: devices, variables, action groups, plugin actions (`plugin_id` plus
-`action_id`) and the notify routes named in `via` (a notify with no `via` uses
-the default route and is not checked).
+Checked: devices (and the states named), variables, action groups, plugin actions
+and the notify routes named in `via` (a notify with no `via` uses the default
+route and is not checked). Names are not checked when the plugin loads a file
+from its folder: a rename in Indigo never stops an automation.
+
+- A plugin action is checked by its plugin only: the plugin must be installed
+  and enabled. Indigo gives no way to list another plugin's action ids, so a
+  wrong `action_id` is found only when the step runs. A plugin that is installed
+  but not enabled is reported as "could not be checked" (it may not have started
+  yet) and the file is tried again.
+- The only notify route is `log`. Any other name is reported as not found.
 
 Not checked yet:
 
