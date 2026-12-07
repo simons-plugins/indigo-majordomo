@@ -20,13 +20,23 @@ PLUGIN_ID = "com.simons-plugins.indigo-majordomo"
 
 
 class Clock:
+    """The wall clock (`now`, which a test may set back) and the monotonic clock (`mono`, which only moves on)."""
+
     def __init__(self):
         self.now = T0
+        self.mono = 1000.0
         self.reads = 0
 
     def __call__(self):
         self.reads += 1
         return self.now
+
+    def monotonic(self):
+        return self.mono
+
+    def move(self, seconds):
+        self.now += timedelta(seconds=seconds)
+        self.mono += seconds
 
 
 class FakeEngine:
@@ -73,7 +83,7 @@ def clock():
 def plugin(indigo, tmp_path, clock):
     indigo.server.install_folder = str(tmp_path)
     p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.1.0", {})
-    p._clock = clock
+    p._clock, p._mono = clock, clock.monotonic
     assert p.startup() is None
     return p
 
@@ -94,7 +104,7 @@ def with_fake_engine(plugin, watched=None):
 
 def advance(plugin, clock, seconds=0.2, cycles=1):
     for _ in range(cycles):
-        clock.now += timedelta(seconds=seconds)
+        clock.move(seconds)
         plugin._cycle()
 
 
@@ -144,15 +154,15 @@ def test_startup_returns_a_message_when_the_folder_cannot_be_made(indigo, tmp_pa
 # -- callbacks: filter and queue, never the engine ------------------------------------------------------------
 
 
-def test_callbacks_never_call_the_engine_and_the_loop_delivers_with_its_own_now(plugin, clock):
+def test_callbacks_never_call_the_engine_and_the_loop_delivers_with_the_arrival_time(plugin, clock):
     engine = with_fake_engine(plugin)
     plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
     plugin.variableUpdated(var(9, "x"), var(9, "y"))
     assert engine.calls == [] and plugin._queue.qsize() == 2
-    clock.now = T0 + timedelta(seconds=7)  # the time the loop comes round, not the time of the callback
+    clock.move(7)  # the loop comes round later than the callbacks ran
     plugin._cycle()
-    assert engine.device_events == [(5, {"a": 2}, clock.now)]
-    assert engine.variable_events == [(9, "y", clock.now)]
+    assert engine.device_events == [(5, {"a": 2}, T0)]  # an event keeps the time it arrived
+    assert engine.variable_events == [(9, "y", T0)]
 
 
 def test_a_pass_reads_the_clock_once_so_everything_in_it_shares_one_now(plugin, clock):
@@ -217,7 +227,7 @@ def test_callbacks_before_the_first_scan_do_nothing_and_log_nothing(indigo, capl
     assert p._queue.qsize() == 0 and error_records(caplog) == [] and p.problems.current() == []
 
 
-def test_a_callback_that_fails_does_not_raise_and_logs_one_traceback_not_one_per_call(plugin, caplog):
+def test_a_callback_that_fails_does_not_raise_and_logs_one_traceback_not_one_per_call(plugin, caplog, clock):
     caplog.set_level(logging.INFO)
     with_fake_engine(plugin)
     broken = types.SimpleNamespace(id=5, name="d", states=None)  # `in None` raises TypeError
@@ -226,7 +236,10 @@ def test_a_callback_that_fails_does_not_raise_and_logs_one_traceback_not_one_per
     assert len([r for r in caplog.records if r.exc_info]) == 1
     current = plugin.problems.current()[0]
     assert current["key"] == "callback deviceUpdated" and current["count"] == 5
-    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))  # a good call clears it
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))  # a good call does not clear it at once: it must stay clear
+    assert plugin.problems.current() and not any("cleared" in r.getMessage() for r in caplog.records)
+    clock.move(11 * 60)
+    plugin.deviceUpdated(dev(5, a=2), dev(5, a=3))
     assert plugin.problems.current() == [] and any("cleared" in r.getMessage() for r in caplog.records)
 
 
@@ -251,7 +264,9 @@ def test_more_than_the_queue_limit_drops_the_oldest_and_is_reported(plugin, cloc
     assert [e[1]["a"] for e in engine.device_events] == [12, 13, 14]  # the two oldest were dropped
     assert plugin.problems.current()[0]["key"] == "event queue overflow" and "2 device" in \
         plugin.problems.current()[0]["message"]
-    advance(plugin, clock)  # no more drops: it clears
+    advance(plugin, clock)  # no more drops, but the problem stays current for ten minutes
+    assert plugin.problems.current()[0]["key"] == "event queue overflow"
+    advance(plugin, clock, 11 * 60, 2)
     assert plugin.problems.current() == []
 
 
@@ -278,7 +293,7 @@ def test_the_engine_ticks_once_a_second_and_the_folder_is_rescanned_every_five(p
     plugin.store.rescan = lambda now: scans.append(now)
     for _ in range(51):
         plugin._cycle()
-        clock.now += timedelta(seconds=0.2)
+        clock.move(0.2)
     assert len(engine.ticks) == 11 and [(t - T0).total_seconds() for t in engine.ticks][:3] == [0, 1.0, 2.0]
     assert [(t - T0).total_seconds() for t in scans] == [5.0, 10.0]  # the startup scan was the one at 0
 
@@ -294,6 +309,8 @@ def test_a_failing_tick_logs_one_traceback_not_one_per_pass_and_stops_nothing_el
     assert current and current[0]["count"] == 6 and "tick failed" in current[0]["message"]
     engine.explode = None
     advance(plugin, clock, 1)
+    assert [p["key"] for p in plugin.problems.current()] == ["engine tick"]  # clear, but still current
+    advance(plugin, clock, 11 * 60, 2)
     assert plugin.problems.current() == []
 
 
@@ -357,7 +374,7 @@ def test_a_reporter_failure_during_a_load_leaves_the_automation_loaded_and_liste
     assert list(plugin.store.loaded()) == ["ghost"] and list(plugin.engine._autos) == ["ghost"]
     assert plugin.store.failed_files() == []
     os.remove(os.path.join(plugin.store.folder, "ghost.json"))
-    advance(plugin, clock, 5)
+    advance(plugin, clock, 5, 2)  # missing on two consecutive scans
     assert plugin.engine._autos == {} and plugin.store.loaded() == {}
 
 
@@ -407,7 +424,7 @@ def test_a_run_abandoned_by_a_removal_gets_its_abandoned_line_and_the_removal_li
     advance(plugin, clock)
     os.remove(os.path.join(plugin.store.folder, "slow.json"))
     caplog.set_level(logging.INFO)
-    advance(plugin, clock, 5)
+    advance(plugin, clock, 5, 2)
     lines = [r.getMessage() for r in caplog.records]
     assert any("'Slow' (slow): abandoned: automation removed" in line for line in lines)
     assert any("abandoned after step 1 of 3" in line for line in lines)
@@ -583,6 +600,10 @@ def test_traces_of_a_removed_automation_are_reported_once(reporter, caplog):
 # -- status.json ---------------------------------------------------------------------------------------------------
 
 
+def aware(moment):
+    return moment.astimezone().isoformat(timespec="seconds")
+
+
 def status_path(plugin):
     return os.path.join(plugin._prefs_folder, "status.json")
 
@@ -614,7 +635,7 @@ def test_status_json_describes_a_loaded_automation_failed_and_ignored_files_and_
     settle(plugin, clock)
     data = read_status(plugin)
     assert data["running"] is True and data["plugin_version"] == "2026.1.0"
-    assert data["started_at"] == T0.isoformat() and data["written_at"] == clock.now.isoformat()
+    assert data["started_at"] == aware(T0) and data["written_at"] == aware(clock.now)
     assert data["folder"] == plugin.store.folder and data["folder_error"] is None and data["problems"] == []
     calm = data["automations"]["calm"]
     assert calm["file"] == "calm.json" and calm["enabled"] is False
@@ -660,16 +681,16 @@ def test_status_is_checked_every_five_seconds_written_on_change_and_as_a_heartbe
     assert len(writes) == 2
     advance(plugin, clock, 5, 4)  # past 60 seconds since the last write: a heartbeat
     assert len(writes) == 3
-    assert read_status(plugin)["written_at"] == clock.now.isoformat()
+    assert read_status(plugin)["written_at"] == aware(clock.now)
 
 
 def test_shutdown_writes_the_status_once_more_with_running_false(plugin, clock):
     advance(plugin, clock, 5)
     assert read_status(plugin)["running"] is True
-    clock.now += timedelta(seconds=1)
+    clock.move(1)
     plugin.shutdown()
     data = read_status(plugin)
-    assert data["running"] is False and data["written_at"] == clock.now.isoformat()
+    assert data["running"] is False and data["written_at"] == aware(clock.now)
 
 
 def test_one_bad_automation_entry_becomes_an_error_and_the_rest_are_still_written(plugin, indigo, clock):
@@ -745,3 +766,170 @@ def test_coffee_examples_end_to_end(plugin, indigo, clock):
     status = read_status(plugin)
     assert status["automations"]["coffee-tank-low"]["traces"][-1]["outcome"] == "ran"
     assert status["automations"]["coffee-tank-low"]["file"] == "coffee-tank-low.json"
+
+
+# -- a wall clock set back, event times, callback problems (second review) ------------------------------------
+
+
+def test_a_wall_clock_set_back_an_hour_stalls_nothing_a_delay_completes_and_status_is_rewritten(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "0")
+    write_spec(plugin, "slow", variable_spec("slow", then=[{"log": "one"}, {"delay": "10s"}, {"log": "two"}]))
+    settle(plugin, clock)
+    before = read_status(plugin)["written_at"]
+    clock.now -= timedelta(hours=1)  # DST fall-back or a time sync: only the wall clock moves
+    plugin.variableUpdated(var(9, "0"), var(9, "1"))
+    advance(plugin, clock, 1, 5)
+    assert "two" not in indigo.server.logged and indigo.server.logged.count("one") == 1
+    advance(plugin, clock, 1, 8)
+    assert indigo.server.logged.count("two") == 1  # the 10 second delay completed
+    advance(plugin, clock, 5, 2)
+    written = read_status(plugin)["written_at"]
+    assert datetime.fromisoformat(written) < datetime.fromisoformat(before)  # rewritten after the set-back
+    write_spec(plugin, "later", variable_spec("later"))  # and the folder is still being scanned
+    settle(plugin, clock)
+    assert "later" in plugin.store.loaded()
+
+
+def test_a_pass_runs_the_queued_events_before_the_tick(plugin):
+    engine = with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    plugin.variableUpdated(var(9, "x"), var(9, "y"))
+    plugin._cycle()
+    assert engine.calls == ["on_device_states", "on_variable", "tick"]
+
+
+def test_events_keep_their_arrival_time_and_time_never_goes_backwards_between_them(plugin, clock):
+    engine = with_fake_engine(plugin)
+    clock.move(30)
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    clock.move(-20)  # a small step back (a time sync)
+    clock.now -= timedelta(seconds=0)
+    plugin.deviceUpdated(dev(5, a=2), dev(5, a=3))
+    clock.move(40)
+    plugin._cycle()
+    stamps = [e[2] for e in engine.device_events]
+    assert stamps == [T0 + timedelta(seconds=30)] * 2 and stamps == sorted(stamps)
+
+
+def test_after_a_big_set_back_events_are_not_stamped_with_the_old_future(plugin, clock):
+    engine = with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    advance(plugin, clock, 1)
+    clock.now -= timedelta(hours=1)
+    plugin.deviceUpdated(dev(5, a=2), dev(5, a=3))
+    plugin._cycle()
+    assert engine.device_events[-1][2] == clock.now
+
+
+def test_a_hold_is_not_missed_because_the_loop_was_busy(plugin, indigo, clock):
+    indigo.add_device(5, "door", temp=1)
+    write_spec(plugin, "door", {"id": "door", "name": "Door", "when": [
+        {"device": {"id": 5, "name": "door"}, "state": "temp", "above": 5, "for": "30s"}],
+        "then": [{"log": "door open 30s"}]})
+    settle(plugin, clock)
+    plugin.deviceUpdated(dev(5, temp=1), dev(5, temp=9))  # above the threshold at t0
+    clock.move(50)  # the loop is busy for a minute; the value drops at t0+50
+    plugin.deviceUpdated(dev(5, temp=9), dev(5, temp=1))
+    clock.move(10)
+    plugin._cycle()
+    assert indigo.server.logged.count("door open 30s") == 1  # it had been above for 50 s, more than 30
+
+
+def test_alternating_failure_and_success_is_one_traceback_and_no_cleared_line(plugin, caplog, clock):
+    caplog.set_level(logging.INFO)
+    with_fake_engine(plugin)
+    broken = types.SimpleNamespace(id=5, name="d", states=None)
+    for _ in range(10):
+        plugin.deviceUpdated(dev(5, a=1), broken)
+        clock.move(1)
+        plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+        clock.move(1)
+    assert len([r for r in caplog.records if r.exc_info]) == 1
+    assert not any("cleared" in r.getMessage() for r in caplog.records)
+    assert plugin.problems.current()[0]["count"] == 10
+
+
+def test_one_callback_failure_is_not_hidden_by_another_path_succeeding(plugin, caplog):
+    caplog.set_level(logging.INFO)
+    with_fake_engine(plugin)
+    broken = types.SimpleNamespace(id=5, name="d", states=None)
+    for _ in range(3):
+        plugin.deviceUpdated(dev(5, a=1), broken)
+        plugin.variableUpdated(var(9, "0"), var(9, "1"))
+    assert [p["key"] for p in plugin.problems.current()] == ["callback deviceUpdated"]
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+
+def test_a_base_failure_is_not_cleared_by_the_call_that_set_it(plugin, caplog, monkeypatch):
+    caplog.set_level(logging.INFO)
+    with_fake_engine(plugin)
+
+    def boom(self, a, b):
+        raise RuntimeError("base broke")
+
+    monkeypatch.setattr(plugin_module.indigo.PluginBase, "deviceUpdated", boom)
+    for i in range(3):
+        plugin.deviceUpdated(dev(5, a=i), dev(5, a=i + 1))
+    assert [p["key"] for p in plugin.problems.current()] == ["callback deviceUpdated base"]
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+    assert plugin._queue.qsize() == 3
+
+
+def test_an_overflow_is_in_the_next_status_json_with_the_drop_count_and_time(plugin, clock, monkeypatch):
+    with_fake_engine(plugin)
+    monkeypatch.setattr(plugin_module, "MAX_QUEUE", 2)
+    advance(plugin, clock, 5)  # a status is written; the next check is five seconds away
+    for i in range(10):
+        plugin.variableUpdated(var(9, str(i)), var(9, str(i + 1)))
+    advance(plugin, clock, 1, 6)
+    data = read_status(plugin)
+    assert data["dropped_events"] == 8
+    assert datetime.fromisoformat(data["last_drop_at"]).tzinfo is not None
+    assert data["problems"][0]["key"] == "event queue overflow"
+    advance(plugin, clock, 1, 8)  # nothing more is dropped, and the problem stays listed
+    assert read_status(plugin)["problems"][0]["key"] == "event queue overflow"
+
+
+def test_status_times_carry_a_utc_offset(plugin, clock):
+    advance(plugin, clock, 5)
+    data = read_status(plugin)
+    assert datetime.fromisoformat(data["written_at"]).tzinfo is not None
+    assert datetime.fromisoformat(data["started_at"]).tzinfo is not None
+    assert data["last_drop_at"] is None and data["dropped_events"] == 0
+
+
+def test_a_change_between_the_baseline_read_and_the_refresh_is_queued_not_filtered(plugin, indigo, clock):
+    indigo.add_device(5, "d5", temp=1)
+    write_spec(plugin, "a", {"id": "a", "name": "a", "when": [{"device": {"id": 5, "name": "d"}, "state": "temp",
+                                                               "above": 5}], "then": [{"log": "x"}]})
+    advance(plugin, clock, 5)  # first sight
+    queued = []
+    reads = []
+
+    def hook(key):
+        reads.append(key)
+        if len(reads) == 2:  # the first read is the reference check, the second is the engine's baseline read
+            plugin.deviceUpdated(dev(5, temp=1), dev(5, temp=9))
+            queued.append(plugin._queue.qsize())
+
+    indigo.devices.hook = hook
+    advance(plugin, clock, 5)
+    assert queued == [1]
+
+
+def test_the_rate_limited_count_is_written_on_a_later_pass_when_no_further_line_comes(reporter, caplog):
+    engine, rep = reporter
+    autos = {"a": {"name": "Alpha"}}
+    engine.items = [make_trace("skipped_busy", detail="busy")]
+    rep.report(autos, T0)
+    for i in range(2):
+        engine.items.append(make_trace("skipped_busy", detail="busy"))
+        rep.report(autos, T0 + timedelta(seconds=10 * (i + 1)))
+    assert len(caplog.records) == 1
+    rep.report(autos, T0 + timedelta(seconds=59))
+    assert len(caplog.records) == 1
+    rep.report(autos, T0 + timedelta(seconds=61))  # the minute is over and nothing else was said
+    assert len(caplog.records) == 2
+    assert caplog.records[-1].getMessage().endswith("busy (2 more like the last in the past minute)")
+    rep.report(autos, T0 + timedelta(seconds=300))
+    assert len(caplog.records) == 2
