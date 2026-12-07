@@ -1,11 +1,12 @@
-# Example automations (draft format)
+# Example automations
 
 The full format is in [`docs/spec-reference.md`](../docs/spec-reference.md). The test suite validates every file here.
 
-These files are a **proposal for the spec format**, not something the plugin
-runs yet (the format can be validated; nothing executes it). Device and variable ids are made up. React to them in an issue.
+The plugin runs files like these. The device and variable ids in them are made
+up, so change them to your own before copying one into the automations folder.
+The format may still change while the plugin is a preview; react to it in an issue.
 
-Conventions being proposed:
+Conventions:
 
 - One JSON file per automation. The file name is the automation's `id`.
 - A device or variable is named by `id` **and** `name`. The id is what runs.

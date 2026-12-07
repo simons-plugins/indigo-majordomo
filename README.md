@@ -1,58 +1,202 @@
 # Majordomo
 
-An automation engine for [Indigo](https://www.indigodomo.com) whose
-automations are text files an AI agent can write, validate, run and explain.
+A plugin for [Indigo](https://www.indigodomo.com) that runs automations written as
+plain text files, so an AI assistant can write them, check them, test them without
+touching a device, and explain afterwards what happened and why.
 
-**Status: milestone M2, first slice, early.** The engine runs automation specs from a folder
-(see [running](docs/running.md)), and six read-only [agent actions](docs/agent-actions.md) let an agent read
-the spec format, list and inspect automations, read traces, validate a spec and dry-run an automation. Each automation is also an Indigo device (a relay) that
-any client can switch on and off, with settings for which rules start off. Actions that write, the hard approval gate and
-the device safety policy are not built yet, so treat it as a preview. See the milestones in the
-[PRD](docs/plans/PRD-indigo-majordomo.md).
+> **majordomo** (noun): the chief steward of a large household, who runs the house on
+> the owner's behalf. You tell the majordomo what you want; they keep the standing
+> orders, see them carried out, and report back. From Italian *maggiordomo* and
+> Spanish *mayordomo*, from Medieval Latin *major domus*, "chief of the house".
 
-## Why
+That is the job of this plugin. You say what you want in your own words to your AI
+assistant. The assistant writes it down as a standing order. Majordomo checks the
+order makes sense, carries it out, and keeps a record of every time it acted.
 
-In Indigo, what a trigger does and the conditions on it can only be set in
-the Mac client, so an AI agent cannot build an automation end to end. Home
-Assistant is agent-programmable because its automations are text, writes are
-validated, and runs leave traces. Majordomo brings those three properties to
-Indigo, and adds what Home Assistant lacks: approval before a new automation
-acts, a safety policy for sensitive devices, and rollback.
+**Status: early preview, for test users.** It runs real automations today. An
+assistant can read, check, dry-run and explain them, but cannot yet save one by
+itself. See [what works today](#what-works-today) and [what is coming](#what-is-coming).
 
-The plugin makes no AI calls itself. Your own AI client does the authoring
-over MCP; the plugin validates, runs and explains.
+## Why it exists
 
-## Read more
+In Indigo, what a trigger does and the conditions on it can only be set in the Mac
+client. An AI assistant can switch a light for you, but it cannot build you an
+automation from start to finish.
 
-- [PRD](docs/plans/PRD-indigo-majordomo.md): goals, the automation spec, safety, milestones.
-- [Running it](docs/running.md): where spec files go, what the log lines and `status.json` mean, what is not built yet.
-- [Agent actions](docs/agent-actions.md): the read-only actions an AI agent calls, their props and replies.
+Home Assistant users can do that, for three plain reasons: its automations are text,
+a bad one is refused with a reason, and every run leaves a record a machine can read.
+Majordomo gives Indigo the same three things. It also aims to add what Home Assistant
+lacks: a person stays in charge of what goes live, and any change can be undone.
+
+The plugin itself contains no AI and needs no API key. Your own assistant does the
+writing. Majordomo does the checking, the running and the explaining, and it works
+with no internet connection.
+
+## What an automation looks like
+
+One small file per automation. This one turns the tree lights off at 09:00 on weekdays:
+
+```json
+{
+  "id": "tree-lights-off-weekday-morning",
+  "name": "Tree lights off on weekday mornings",
+  "when": [ { "time": "09:00" } ],
+  "if":   [ { "calendar": { "weekday": ["weekdays"] } } ],
+  "then": [
+    { "device": { "id": 281819432, "name": "Kitchen tree lights" }, "turn": "off" }
+  ]
+}
+```
+
+- **`when`** is what sets it off. Any one of several can.
+- **`if`** is what must be true at that moment. All must hold.
+- **`then`** is what it does, in order.
+
+You do not have to write these yourself; that is the assistant's job. They are
+readable so that you can check what it wrote.
+
+## What works today
+
+**It can react to**
+
+- a device state changing, reaching a value, or crossing a threshold, optionally
+  only after staying that way for a while ("above 25 for 10 minutes")
+- a variable changing or reaching a value
+- a time of day, a time relative to sunrise or sunset, or a repeating interval
+
+**It can check**
+
+- device states and variable values
+- time windows, including overnight ones, and whether the sun is up
+- the calendar: days of the week, months, days of the month, and a yearly date
+  range such as 1 December to 6 January
+- any of these combined with "any of", "all of" and "not"
+
+**It can do**
+
+- turn a device on or off, toggle it, dim it, set a heating or cooling target
+- set a variable
+- run an action group, or any other plugin's action
+- wait, write to the Indigo event log, and notify (to the event log for now)
+
+**An assistant can ask it** (six read-only requests)
+
+| Request | What it gets back |
+|---|---|
+| The spec reference | The exact file format, so it writes valid files first time |
+| List automations | Every automation and its state |
+| Get one | The file as loaded, and how it has been doing |
+| Its traces | Each time it fired: what set it off, each condition's verdict, what each step did |
+| Validate a file | Every problem at once, each with its location and how to fix it |
+| Explain (dry run) | "What would this do now, at 23:00, or if this sensor read 5?", with nothing executed |
+
+**It is careful**
+
+- A file that refers to a device, state or variable that does not exist is refused,
+  with the reason.
+- A device that cannot be read makes a condition "unknown", never "false", and an
+  automation does not act on unknown.
+- An automation that starts more than 30 times in a minute is stopped.
+- Nothing fires merely because the plugin started.
+
+**Each automation is an Indigo device**
+
+- The plugin creates one on/off device per automation, in a "Majordomo" device
+  folder, with a one-line plain-English summary of what it does.
+- An automation runs only while its device is on, so you can see it and switch it
+  from any Indigo client.
+- The plugin's settings choose whether new and changed automations start switched
+  on, or wait for you to switch them on. By default, one that controls devices waits.
+- This is a soft gate: it makes switching on a separate, visible act, but Indigo
+  cannot tell your tap from an assistant's request. See
+  [the decision record](docs/adr/0004-each-automation-is-an-indigo-device-with-a-soft-gate.md).
+
+## What is coming
+
+In this order:
+
+1. **A page that shows your automations in plain English**, with their recent runs.
+2. **Saving from the assistant**: create, change, delete and roll back, so an
+   assistant can author an automation end to end.
+3. **More notification routes**, and a stricter approval option for sensitive setups.
+
+Not planned: a visual rule editor, and creating or editing Indigo's own triggers
+and schedules. Majordomo does its own watching and leaves yours alone.
+
+## Trying it
+
+You need Indigo with plugin API 3.6 or later. It is developed and tested on Indigo 2026.1.
+
+1. Download this repository (the green **Code** button, then **Download ZIP**) and
+   unzip it.
+2. Double-click `Majordomo.indigoPlugin` to install it, and enable it.
+3. The plugin creates a folder for automations:
+
+   ```
+   <Indigo install folder>/Preferences/Plugins/com.simons-plugins.indigo-majordomo/automations/
+   ```
+
+4. Put an automation file in that folder. It is picked up within about ten seconds,
+   and the Indigo event log says whether it loaded or why it was refused. The
+   [examples](examples/) are a starting point; their device ids are made up, so
+   change them to yours.
+
+**With an assistant.** The six requests above are ordinary Indigo plugin actions, so
+any MCP server that can run a plugin's actions can reach them.
+[Indigo MCP Lite](https://github.com/simons-plugins/indigo-mcp-lite) does. A good
+first prompt is: *"Read Majordomo's spec reference, then write an automation that
+does X, validate it and explain it."* Until saving is built, you (or an assistant
+that can write files on the Indigo Mac) put the finished file in the folder.
+
+**While it is a preview**
+
+- Start with automations that only write to the log or notify, then move on to ones
+  that switch things.
+- With the default settings, a new automation that controls devices waits until you
+  switch its device on. One that only logs or notifies starts straight away.
+- To stop one, switch its device off. Deleting its file, or setting
+  `"enabled": false` in it, also stops it.
+- [Running it](docs/running.md) explains the log lines and the `status.json` file
+  that shows what the plugin is doing.
+
+Please report what you tried, what you expected and what happened in an
+[issue](https://github.com/simons-plugins/indigo-majordomo/issues). Automations you
+wanted and could not express are the most useful reports of all.
+
+## For contributors
+
+Collaboration is wanted. Everything you need is in this repository.
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to help, and the rules reviews are held to.
+- [Decisions](docs/adr/INDEX.md): what has been decided and why. Read these before
+  proposing a design change; a design change needs a decision record in the same
+  pull request.
+- [PRD](docs/plans/PRD-indigo-majordomo.md): goals, safety, milestones and open questions.
 - [Spec reference](docs/spec-reference.md): the automation file format, as validated.
-- [Engine semantics](docs/engine.md): when an automation fires, three-valued conditions, step failure, modes, traces.
-- [Decisions](docs/adr/INDEX.md): what has been decided and why.
-- [Contributing](CONTRIBUTING.md): how to help, and the code guidance reviews are held to.
+- [Engine semantics](docs/engine.md): when an automation fires, three-valued
+  conditions, step failure, modes and traces.
+- [Agent actions](docs/agent-actions.md): what an assistant can call, with inputs and replies.
 
-## Contributing
+How the code is laid out:
 
-Collaboration is wanted, especially real examples of automations you would
-like an agent to be able to write, and review of the ADRs marked "proposed".
-Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+- **The engine is pure Python** with no Indigo import, so all of its behaviour is
+  tested without a server.
+- **A thin adapter** connects it to Indigo. One worker thread does all the work;
+  Indigo's callbacks only queue events.
+- **Standard library only.** No bundled dependencies, no network calls, no model calls.
 
-## What it does today
-
-Put a spec file in the automations folder and the plugin validates it, loads it
-and runs it: it watches the device states and variables the spec names, keeps
-its own clock for time triggers, acts, and records a trace of every firing.
-The read-only agent actions (see [agent-actions](docs/agent-actions.md)) answer questions about it; there are
-no menus, and the event log and `status.json` are how a person sees what it is doing. Details in [docs/running.md](docs/running.md).
-
-## Tests
+Run the tests with:
 
 ```
 python3 -m pytest tests -q
 ```
 
-No Indigo server or credentials are needed.
+No Indigo server or credentials are needed. The suite has over a thousand tests and
+runs in a few seconds.
+
+Good first contributions: a real automation you would like an assistant to be able
+to write (as an issue or an example file), a report from trying the preview, or a
+review of an open pull request.
 
 ## Licence
 
