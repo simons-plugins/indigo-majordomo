@@ -105,7 +105,7 @@ def test_a_rule_gets_a_relay_device_in_the_majordomo_folder_named_after_it_and_l
     p = start(indigo, tmp_path, clock)
     add(p, clock, "logonly", log_rule(name="Porch light"))
     dev = device_of(indigo, "logonly")
-    assert dev.name == "Porch light" and dev.deviceTypeId == "automation"
+    assert dev.name == "Rule: Porch light" and dev.deviceTypeId == "automation"
     assert dev.pluginProps["automationId"] == "logonly" and dev.pluginProps["specHash"]
     assert dev.folderId == next(f.id for f in indigo.devices.folders if f.name == "Majordomo")
     assert dev.states["onOffState"] is True and dev.states["status"] == "on"
@@ -133,10 +133,10 @@ def test_the_four_statuses_and_how_they_map_to_the_relay(indigo, tmp_path, clock
 
 
 def test_a_name_that_is_taken_gets_the_automation_id_added(indigo, tmp_path, clock):
-    indigo.add_device(77, "Porch", kind="relay")
+    indigo.add_device(77, "Rule: Porch", kind="relay")
     p = start(indigo, tmp_path, clock)
     add(p, clock, "logonly", log_rule(name="Porch"))
-    assert device_of(indigo, "logonly").name == "Porch (logonly)"
+    assert device_of(indigo, "logonly").name == "Rule: Porch (logonly)"
 
 
 def test_a_folder_that_cannot_be_made_does_not_stop_the_device(indigo, tmp_path, clock, caplog):

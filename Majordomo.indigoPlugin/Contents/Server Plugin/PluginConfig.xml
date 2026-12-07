@@ -34,4 +34,10 @@
     <Field id="variablesControlHelp" type="label" fontSize="small" fontColor="darkgray">
         <Label>An automation controls devices if it has any step other than log, notify or delay. Choose whether a step that sets a variable counts.</Label>
     </Field>
+    <Field id="namePrefix" type="textfield" defaultValue="Rule: ">
+        <Label>Device name prefix:</Label>
+    </Field>
+    <Field id="namePrefixHelp" type="label" fontSize="small" fontColor="darkgray">
+        <Label>Put before the name of every automation's Indigo device, so it is not mistaken for a real device (a person or an assistant can tell "Rule: Porch light on" from "Porch light"). Leave blank for no prefix. Existing devices are renamed once; a name you change by hand afterwards is kept.</Label>
+    </Field>
 </PluginConfig>

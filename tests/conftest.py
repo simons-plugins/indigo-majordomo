@@ -204,6 +204,24 @@ class ManagedDevice(RelayDevice):
             "com.simons-plugins.indigo-majordomo", device_type, description, folder)
         self._props = FakeDict(props)
 
+    def replaceOnServer(self):
+        self._commit_name(self.name)
+
+    def _commit_name(self, name):
+        """What the server does with a fetched copy's name. Documented (scripting/reference/devices/base-class.md,
+        `replaceOnServer`): you get a local instance, change its writable properties (the page's example sets
+        `dev.name`), and calling `replaceOnServer()` updates the server. NOT documented, inferred: that a name another
+        device already has is refused (modelled as ValueError("NameNotUniqueError"), as for `device.create`), and that a
+        failed call changes nothing on the server."""
+        self._owner.replace_calls.append((self.id, name))
+        failed = self._owner.fail.get("device.replaceOnServer")
+        if failed is None and any(d is not self and d.name.lower() == name.lower()
+                                  for d in self._owner.devices.values()):
+            failed = ValueError("NameNotUniqueError")
+        if failed is not None:
+            raise failed
+        self.name = name
+
     @property
     def pluginProps(self):
         return self._props
@@ -294,8 +312,39 @@ class Namespace:
         return command
 
 
+class DeviceView:
+    """A fetched copy of a plugin-made device (`indigo.devices[id]`). Documented (base-class.md): you modify a local
+    instance and `replaceOnServer()` sends it, so a `name` assigned here is invisible to every other reader until that
+    call works. Everything else is passed straight through to the device, so state writes behave as before."""
+
+    def __init__(self, dev):
+        object.__setattr__(self, "_dev", dev)
+        object.__setattr__(self, "name", dev.name)
+
+    @property
+    def __class__(self):
+        return type(self._dev)
+
+    def __getattr__(self, attr):
+        return getattr(self._dev, attr)
+
+    def __setattr__(self, attr, value):
+        if attr == "name":
+            object.__setattr__(self, "name", value)
+        else:
+            setattr(self._dev, attr, value)
+
+    def replaceOnServer(self):
+        self._dev._commit_name(self.name)
+
+
 class DeviceCollection(Collection):
-    """`indigo.devices`: iterating it gives the device objects, as the real one does."""
+    """`indigo.devices`: iterating it gives the device objects, as the real one does. A lookup by id gives a fetched
+    copy of a plugin-made device (see DeviceView)."""
+
+    def __getitem__(self, key):
+        dev = super().__getitem__(key)
+        return DeviceView(dev) if isinstance(dev, ManagedDevice) else dev
 
     def __iter__(self):
         return iter(list(self.values()))
@@ -404,6 +453,7 @@ class FakeIndigo(types.ModuleType):
         self.devices.folder = FolderCommands(self)
         self.managed, self.state_writes, self.error_writes, self.prop_writes = [], [], [], []
         self.state_list_refreshes = []
+        self.replace_calls = []
         self.next_id = 900000
         self.server = FakeServer(self)
         for name, commands in COMMANDS.items():

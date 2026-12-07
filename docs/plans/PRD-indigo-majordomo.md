@@ -122,7 +122,7 @@ the first real example, `examples/coffee-tank-refilled.json`.
 ## 7. Visibility in Indigo
 
 Each automation is a plugin device (a relay), created by the plugin in a device folder "Majordomo", named after the
-automation and linked to its spec by the automation id in its props. Built in the device slice; see ADR-0004.
+automation with a prefix (default "Rule: ", a setting; ADR-0005) and linked to its spec by the automation id in its props. Built in the device slice; see ADR-0004.
 - on/off is the switch: on means the rule may run. A rule runs only when its spec says `enabled` and its device is on.
 - a status with four values: on, off, waiting to be switched on, problem. "Waiting" is an off device the plugin
   itself switched off (or created off) and nobody has switched on since.

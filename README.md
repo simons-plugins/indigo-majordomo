@@ -103,6 +103,9 @@ readable so that you can check what it wrote.
 
 - The plugin creates one on/off device per automation, in a "Majordomo" device
   folder, with a one-line plain-English summary of what it does.
+- Each device's name starts with a prefix (default "Rule: ", set in the plugin's
+  settings), so a rule is not mistaken for a real device once you move it. Rename
+  one yourself and the plugin leaves your name alone.
 - An automation runs only while its device is on, so you can see it and switch it
   from any Indigo client.
 - The plugin's settings choose whether new and changed automations start switched
