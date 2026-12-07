@@ -144,8 +144,8 @@ erroring device is treated as an ordinary value. Gate such an automation on a co
 
 ## Not built yet
 
-- Actions an AI agent can call to write, delete, enable, dry-run or explain an automation (the read-only ones
-  exist: see [agent-actions.md](agent-actions.md)).
+- Actions an AI agent can call to write, delete or enable an automation (the read-only ones, including the
+  `explain` dry run, exist: see [agent-actions.md](agent-actions.md)).
 - Approval of new or changed automations before they act.
 - The device safety policy (a deny list for locks, doors, alarms).
 - Notify routes other than `log`.

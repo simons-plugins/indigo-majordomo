@@ -4,8 +4,8 @@ An automation engine for [Indigo](https://www.indigodomo.com) whose
 automations are text files an AI agent can write, validate, run and explain.
 
 **Status: milestone M2, first slice, early.** The engine runs automation specs from a folder
-(see [running](docs/running.md)), and five read-only [agent actions](docs/agent-actions.md) let an agent read
-the spec format, list and inspect automations, read traces and validate a spec. Actions that write, approval and
+(see [running](docs/running.md)), and six read-only [agent actions](docs/agent-actions.md) let an agent read
+the spec format, list and inspect automations, read traces, validate a spec and dry-run an automation. Actions that write, approval and
 the device safety policy are not built yet, so treat it as a preview. See the milestones in the
 [PRD](docs/plans/PRD-indigo-majordomo.md).
 
