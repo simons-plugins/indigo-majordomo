@@ -151,8 +151,8 @@ class SpecStore:
 
     def _visit(self, name: str, path: str, info) -> None:
         rec = self._files.setdefault(name, _Record())
-        if rec.remove_failed:
-            self._remove(name, rec, "removal retried")
+        if rec.remove_failed and self._remove(name, rec, "removal retried"):
+            rec.sig = None  # the file is here: process it again rather than leave it unloaded
         sig = (info.st_mtime_ns, info.st_size)
         changed = sig != rec.sig
         first_sight = changed and rec.seen_sig != sig
@@ -174,6 +174,13 @@ class SpecStore:
                 text = handle.read()
         except (OSError, UnicodeDecodeError) as exc:
             self._unreadable(name, rec, exc)
+            return
+        try:
+            after = os.stat(path)
+        except OSError:
+            after = None
+        if after is None or (after.st_mtime_ns, after.st_size) != sig:  # changed while being read: wait again
+            rec.seen_sig = None if after is None else (after.st_mtime_ns, after.st_size)
             return
         if rec.unreadable:
             rec.unreadable = None
@@ -221,6 +228,9 @@ class SpecStore:
             self._rejected(name, rec, problems)
             return
         rec.verdict, rec.retry, rec.logged = [], False, None
+        if rec.remove_failed:  # the load replaced the automation that could not be removed
+            rec.remove_failed = None
+            self._problems.resolved(f"remove:{name}", self._now)
         self._problems.resolved(f"lookup:{name}", self._now)
         rec.auto_id, rec.name, rec.enabled, rec.text = spec["id"], spec["name"], spec.get("enabled", True), text
         self._log.info(f"{name}: loaded automation {spec['id']!r}" + ("" if rec.enabled else " (disabled)"))
@@ -300,6 +310,6 @@ class SpecStore:
 
     def _touch_since(self, rec: _Record) -> None:
         if rec.problems():
-            rec.since = rec.since or self._now.isoformat(timespec="seconds")
+            rec.since = rec.since or self._now.astimezone().isoformat(timespec="seconds")
         else:
             rec.since = None

@@ -49,7 +49,7 @@ class Plugin(indigo.PluginBase):
         super().__init__(plugin_id, plugin_display_name, plugin_version, plugin_prefs, **kwargs)
         self._clock = datetime.now  # wall time: for the engine, the store and the status file
         self._mono = time.monotonic  # for the loop's own cadence
-        self.problems = Problems(self.logger)
+        self.problems = Problems(self.logger, lambda: self._mono())
         self.engine = None
         self.store = None
         self.reporter = None
@@ -92,6 +92,8 @@ class Plugin(indigo.PluginBase):
     def shutdown(self):
         # No super().shutdown() -- the base class does not define one. Engine state is not persisted.
         self.logger.info(f"{self.pluginDisplayName} shutting down")
+        if self.store is None:  # startup returned its error message: there is nothing to write
+            return
         try:
             self._write_status(self._clock(), running=False, force=True)
         except Exception:
@@ -221,6 +223,7 @@ class Plugin(indigo.PluginBase):
             self._next_scan = mono + SCAN_EVERY
             self._guard("scanning the automations folder", self._scan, now)
         self._guard("reporting traces", self._report, now)
+        self.problems.expire(now)
         if self._next_status is None or mono >= self._next_status:
             self._next_status = mono + STATUS_CHECK_EVERY
             self._guard("writing status.json", self._write_status, now)
@@ -243,7 +246,7 @@ class Plugin(indigo.PluginBase):
                                  "because the plugin could not keep up", now)
         else:
             self.problems.ok("event queue overflow", now)
-        failed = delivered = False
+        failed = False
         for _ in range(self._queue.qsize()):
             try:
                 kind, key, value, arrival = self._queue.get_nowait()
@@ -260,10 +263,8 @@ class Plugin(indigo.PluginBase):
                 failed = True
                 self.problems.failed("engine event", f"passing a {kind} change to the engine failed: "
                                      f"{type(exc).__name__}: {exc}", now, exc)
-            else:
-                delivered = True
             self._handed(stamp)
-        if delivered and not failed:
+        if not failed:
             self.problems.ok("engine event", now)
 
     def _report(self, now):

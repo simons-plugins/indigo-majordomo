@@ -237,9 +237,10 @@ def test_a_callback_that_fails_does_not_raise_and_logs_one_traceback_not_one_per
     current = plugin.problems.current()[0]
     assert current["key"] == "callback deviceUpdated" and current["count"] == 5
     plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))  # a good call does not clear it at once: it must stay clear
+    plugin._cycle()
     assert plugin.problems.current() and not any("cleared" in r.getMessage() for r in caplog.records)
     clock.move(11 * 60)
-    plugin.deviceUpdated(dev(5, a=2), dev(5, a=3))
+    plugin._cycle()  # the loop expires it; no further callback is needed
     assert plugin.problems.current() == [] and any("cleared" in r.getMessage() for r in caplog.records)
 
 
@@ -717,7 +718,7 @@ def test_status_lists_the_current_problems_with_since_and_count(plugin, clock):
     engine.explode = RuntimeError("tick failed")
     advance(plugin, clock, 1, 6)
     problems = read_status(plugin)["problems"]
-    assert problems[0]["key"] == "engine tick" and problems[0]["since"] == (T0 + timedelta(seconds=1)).isoformat()
+    assert problems[0]["key"] == "engine tick" and problems[0]["since"] == aware(T0 + timedelta(seconds=1))
     assert problems[0]["count"] == 6 and "tick failed" in problems[0]["message"]
 
 
@@ -933,3 +934,81 @@ def test_the_rate_limited_count_is_written_on_a_later_pass_when_no_further_line_
     assert caplog.records[-1].getMessage().endswith("busy (2 more like the last in the past minute)")
     rep.report(autos, T0 + timedelta(seconds=300))
     assert len(caplog.records) == 2
+
+
+# -- third review ---------------------------------------------------------------------------------------------
+
+
+def test_an_engine_event_problem_clears_once_events_stop_and_ten_minutes_pass(plugin, clock):
+    engine = with_fake_engine(plugin)
+    engine.explode_on = lambda device_id: True
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    advance(plugin, clock, 1)
+    assert [p["key"] for p in plugin.problems.current()] == ["engine event"]
+    engine.explode_on = None
+    advance(plugin, clock, 60, 12)  # no events at all: a drain with no failure is a success
+    assert plugin.problems.current() == []
+
+
+def test_a_callback_problem_clears_after_one_success_and_ten_minutes_with_no_more_callbacks(plugin, clock):
+    with_fake_engine(plugin)
+    broken = types.SimpleNamespace(id=9, name="v")  # no .value
+    plugin.variableUpdated(var(9, "0"), broken)
+    plugin.variableUpdated(var(9, "0"), var(9, "1"))
+    advance(plugin, clock, 60, 5)
+    assert [p["key"] for p in plugin.problems.current()] == ["callback variableUpdated"]
+    advance(plugin, clock, 60, 7)
+    assert plugin.problems.current() == []
+
+
+def test_another_callback_succeeding_for_ten_minutes_never_clears_a_failing_one(plugin, clock, caplog):
+    caplog.set_level(logging.INFO)
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=1), types.SimpleNamespace(id=5, name="d", states=None))
+    for _ in range(3):
+        clock.move(400)
+        plugin.variableUpdated(var(9, "0"), var(9, "1"))
+        plugin._cycle()
+    assert [p["key"] for p in plugin.problems.current()] == ["callback deviceUpdated"]
+    assert not any("cleared" in r.getMessage() for r in caplog.records)
+
+
+def test_after_a_big_set_back_a_busy_loop_still_stamps_arrival_times(plugin, clock):
+    engine = with_fake_engine(plugin)
+    advance(plugin, clock, 1, 2)
+    clock.now -= timedelta(hours=1)
+    advance(plugin, clock, 1)  # the pass that notices the set-back
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    arrival = clock.now
+    clock.move(50)  # the loop is busy for 50 seconds
+    plugin._cycle()
+    assert engine.device_events[-1][2] == arrival
+
+
+def test_after_a_small_set_back_no_event_is_stamped_later_than_the_tick_that_follows(plugin, clock):
+    engine = with_fake_engine(plugin)
+    advance(plugin, clock, 1, 2)
+    clock.now -= timedelta(minutes=3)
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    advance(plugin, clock, 1)
+    assert engine.device_events[-1][2] <= engine.ticks[-1]
+    assert engine.device_events[-1][2] == engine.ticks[-1]  # the engine is handed the earlier time, in order
+
+
+def test_status_problem_and_failed_file_times_carry_a_utc_offset(plugin, clock):
+    engine = with_fake_engine(plugin)
+    engine.explode = RuntimeError("tick failed")
+    with open(os.path.join(plugin.store.folder, "bad.json"), "w") as handle:
+        handle.write("{")
+    advance(plugin, clock, 5, 3)
+    data = read_status(plugin)
+    assert datetime.fromisoformat(data["problems"][0]["since"]).tzinfo is not None
+    assert datetime.fromisoformat(data["failed_files"][0]["since"]).tzinfo is not None
+
+
+def test_shutdown_after_a_startup_that_returned_its_error_does_not_raise(indigo, tmp_path):
+    (tmp_path / "Preferences").write_text("a file, not a folder")
+    indigo.server.install_folder = str(tmp_path)
+    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.1.0", {})
+    assert p.startup()
+    p.shutdown()

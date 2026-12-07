@@ -94,8 +94,8 @@ class Rig:
     def __init__(self, tmp_path):
         self.folder = tmp_path / "automations"
         self.engine, self.resolver, self.log = Engine(), Resolver(), Log()
-        self.problems = Problems(self.log)
         self.now = T0
+        self.problems = Problems(self.log, mono=lambda: (self.now - T0).total_seconds())
         self.changes = []
         self.removals = []
         self.store = SpecStore(str(self.folder), self.engine, self.resolver, self.log, self.problems,
@@ -204,7 +204,9 @@ def test_invalid_file_is_not_loaded_and_problems_are_logged_once_not_every_scan(
 def test_a_failed_file_says_since_when(rig):
     rig.write("bad.json", "{")
     rig.scan()
-    assert rig.store.failed_files()[0]["since"] == (T0 + timedelta(seconds=5)).isoformat(timespec="seconds")
+    assert rig.store.failed_files()[0]["since"] == (T0 + timedelta(seconds=5)).astimezone().isoformat(
+        timespec="seconds")
+    assert datetime.fromisoformat(rig.store.failed_files()[0]["since"]).tzinfo is not None
 
 
 def test_same_problems_in_a_new_version_are_logged_again(rig):
@@ -656,3 +658,85 @@ def test_a_failed_files_since_stays_at_the_first_failure_across_scans(rig):
     rig.write("bad.json", "{ again")
     rig.scan()
     assert rig.store.failed_files()[0]["since"] == first  # still failing, so still the first failure
+
+
+# -- third review ----------------------------------------------------------------------------------------------
+
+
+def test_a_valid_file_that_loads_while_a_removal_is_pending_is_not_unloaded_by_the_retry(rig):
+    rig.write("a.json", good("a"))
+    rig.scan()
+    rig.engine.remove_error = RuntimeError("engine busy")
+    rig.write("a.json", good("a", then=[]))  # invalid: the old automation must go, but removal fails
+    rig.scan()
+    assert rig.store.failed_files()[0]["problems"][-1]["kind"] == "remove_failed"
+    rig.write("a.json", good("a", name="Fixed"))  # the user fixes the file: it loads over the stuck one
+    rig.scan()
+    assert rig.store.loaded()["a"]["name"] == "Fixed" and rig.store.failed_files() == []
+    assert rig.problems.current() == []
+    rig.engine.remove_error = None
+    rig.scan(5)
+    assert rig.engine.removed == [] and rig.store.loaded()["a"]["name"] == "Fixed"
+    assert rig.store.failed_files() == [] and rig.problems.current() == []
+
+
+def test_a_removal_that_finally_succeeds_for_a_file_that_is_back_processes_the_file_again(rig):
+    path = rig.write("a.json", good("a"))
+    rig.scan()
+    text = path.read_text()
+    rig.engine.remove_error = RuntimeError("engine busy")
+    path.unlink()
+    rig.scan(2)  # missing twice: removal fails, the record stays
+    assert rig.store.failed_files()[0]["problems"][0]["kind"] == "remove_failed"
+    path = rig.write("a.json", text)  # the file comes back with the same content, size and time stamp
+    os.utime(path, ns=(10**9, 10**9))
+    assert rig.store._files["a.json"].sig == (path.stat().st_mtime_ns, path.stat().st_size)
+    rig.engine.remove_error = None
+    rig.scan(2)
+    assert rig.engine.removed == ["a"] and "a" in rig.engine.loaded  # removed late, then loaded again
+    assert rig.store.loaded()["a"]["file"] == "a.json" and rig.store.failed_files() == []
+
+
+def test_a_save_that_starts_between_the_stat_and_the_read_does_not_unload_the_running_automation(rig, monkeypatch):
+    path = rig.write("a.json", good("a"))
+    rig.scan()
+    rig.write("a.json", good("a", name="Second"))
+    rig.scan(1)  # first sight of the new version
+    real_open = open
+    raced = []
+
+    def racing_open(file, *args, **kwargs):
+        if str(file) == str(path) and not raced:  # an editor's save begins right after our stat
+            raced.append(1)
+            with real_open(file, "w", encoding="utf-8") as handle:
+                handle.write('{"id": "a", "na')
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(spec_store, "open", racing_open, raising=False)
+    rig.scan(1)
+    assert raced and rig.engine.removed == [] and rig.store.loaded()["a"]["name"] == "A"
+    assert rig.log.at("error") == []  # the half-written text was never judged
+    rig.write("a.json", good("a", name="Third"))  # the save finishes
+    rig.scan(2)
+    assert rig.store.loaded()["a"]["name"] == "Third"
+
+
+def test_a_file_that_cannot_be_examined_after_reading_is_waited_for(rig, monkeypatch):
+    rig.write("a.json", good("a"))
+    rig.scan(1)
+    real_stat = os.stat
+    calls = []
+
+    def flaky(path, *args, **kwargs):
+        if str(path).endswith("a.json"):
+            calls.append(1)
+            if len(calls) == 2:  # the stat after the read
+                raise OSError("vanished")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(spec_store.os, "stat", flaky)
+    rig.scan(1)
+    assert rig.engine.load_calls == []
+    monkeypatch.undo()
+    rig.scan(2)
+    assert rig.engine.load_calls == ["a"]

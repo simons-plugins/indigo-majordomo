@@ -28,8 +28,9 @@ dropped and the log and `status.json` say so.
 Time. The loop's own timing (the tick every second, the scan every 5 seconds, the status check, the heartbeat)
 uses a monotonic clock, so setting the clock back (daylight saving, a time sync) stalls nothing. The wall clock
 goes to the engine, the store and the status file. A change queued by an Indigo callback keeps the time it
-arrived, and the loop hands the engine its events in order and never earlier than the last time it gave, so a
-`for` hold counts from when the value really changed even if the loop was busy for a minute. A `delay` or `for`
+arrived, and the loop hands the engine its events in order, each no later than the pass that delivers it, so a
+`for` hold counts from when the value really changed even if the loop was busy for a minute. After the wall
+clock is set back, the engine is handed the earlier time (a small step is not hidden from it). A `delay` or `for`
 that spans a clock change is as long or short as the change; the engine does not convert between zones.
 
 ## How a file is picked up
@@ -37,7 +38,8 @@ that spans a clock change is as long or short as the change; the engine does not
 The folder is rescanned every 5 seconds, by modification time and size.
 
 - **New or changed file**: it is processed only once it has looked identical on two scans in a row, so a save
-  caught half-written never unloads the running automation. Then it is validated and loaded. The first values
+  caught half-written does not unload the running automation (the file is checked again after it is read, and a
+  writer that pauses for longer than a whole scan could still be caught: save atomically to be safe). Then it is validated and loaded. The first values
   it watches are read and become its baseline, so nothing fires merely because the plugin started.
   Save atomically if you can (write a temporary name such as `a.json.tmp`, then rename it to `a.json`), though a
   plain save is tolerated.
@@ -79,7 +81,11 @@ start with a dot or end with `~` or `.tmp` are ignored silently.
 A problem that repeats every pass (a failing tick, a folder that cannot be read, an unreadable file) is not
 logged every pass. The first occurrence is logged with its traceback. While it lasts, one line every 10
 minutes says since when and how many times. When it stops, one line says it cleared. The current ones are
-listed under `problems` in `status.json` with `since` and `count`.
+listed under `problems` in `status.json` with `since` and `count`. Problems of the loop and of the Indigo callbacks
+stay listed until they have stayed clear for 10 minutes (and one that comes back in that time continues the old
+entry); the loop checks this every pass, so a problem whose events stop still clears. Problems with a file or the
+folder (could not be read, could not be checked, still changing, could not be removed) clear at once when the file
+loads or goes. These intervals use a monotonic clock, so a wall clock set back or forward does not change them.
 
 ## Log lines
 
@@ -119,6 +125,9 @@ written once more with `running` false. Fields:
 | `ignored_files` | files not loaded for a reason other than a problem in the spec: `file`, `reason` |
 | `automations` | per loaded automation: `file`, `enabled`, the engine's `summary` (kept and dropped trace counts, the last problem, whether it is tripped) and its last 10 traces. An entry that could not be built is `{"error": ...}` and the others are still written |
 | `failed_files` | files that failed to load: `file`, `since`, and the `problems` with their path in the spec |
+
+Every time the plugin writes itself (`written_at`, `started_at`, `last_drop_at`, `problems[].since`,
+`failed_files[].since`) carries a UTC offset. Times inside traces come from the engine and are naive local time.
 
 A step marked `ok` in a trace means Indigo accepted the command, not that the device did it. A plugin action is
 "dispatched": Indigo does not say whether the other plugin acted, or whether the action id exists.
