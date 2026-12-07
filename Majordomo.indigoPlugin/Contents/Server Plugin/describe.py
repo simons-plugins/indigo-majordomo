@@ -241,3 +241,7 @@ def summarise(spec: dict) -> str:
     if len(head) > room:
         head = head[:max(room, 4) - 3].rstrip() + "..."
     return f"{head}: {steps}."
+
+
+# The wording of one `when` item and one `if` item, for the dashboard's full description of a rule.
+describe_when, describe_condition = _when, _condition
