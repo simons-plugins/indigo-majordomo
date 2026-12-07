@@ -267,15 +267,15 @@ def describe_step(step: dict) -> tuple:
 
 
 def _fires_on(trig: ValueTrigger) -> str:
-    t, op = trig.target, trig.op
+    t, op = json.dumps(plain(trig.target)), trig.op  # as JSON: true, 50, "on"
     if op == "becomes":
-        edge = f"the value changing from something other than {t!r} to {t!r}"
+        edge = f"the value changing from something other than {t} to {t}"
     elif op == "changes":
         edge = "the value changing to a different value"
     else:
         words = {"above": ("at or below", "above"), "below": ("at or above", "below"),
                  "at_least": ("below", "at or above"), "at_most": ("above", "at or below")}[op]
-        edge = f"the value crossing from {words[0]} {t!r} to {words[1]} {t!r}"
+        edge = f"the value crossing from {words[0]} {t} to {words[1]} {t}"
     if trig.hold is not None:
         after = ("no further change for" if op == "changes" else "staying that way for")
         edge += f", then {after} {trig.item['for']} (the engine reads the value again before firing)"

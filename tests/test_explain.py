@@ -326,7 +326,7 @@ def test_the_comparisons_are_each_described_as_a_change(world, indigo):
     fires = [w["fires"] for w in got]
     assert "from at or below 50 to above 50" in fires[0] and "from at or above 50 to below 50" in fires[1]
     assert "from below 50 to at or above 50" in fires[2] and "from above 50 to at or below 50" in fires[3]
-    assert "from something other than False to False" in fires[4] and "to a different value" in fires[5]
+    assert "from something other than false to false" in fires[4] and "to a different value" in fires[5]
     assert got[5]["holdsNow"] == "not applicable"
 
 
