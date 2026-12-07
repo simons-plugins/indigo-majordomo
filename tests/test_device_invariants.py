@@ -228,8 +228,9 @@ def test_i3_a_lost_or_bad_ledger_never_brings_back_a_deleted_device_or_switches_
     if damage == "deleted_file":
         os.remove(path)
     else:
-        open(path, "w").write({"corrupt": "{bad", "unreadable_shape": '{"rules": 5}',
-                               "newer_version": json.dumps({"version": 99, "rules": {}})}[damage])
+        damaged = {"corrupt": "{bad", "unreadable_shape": '{"rules": 5}',
+                   "newer_version": json.dumps({"version": 99, "rules": {}})}[damage]
+        open(path, "w").write(damaged)
     (folder_of(tmp_path) / "late.json").write_text(json.dumps(log_rule("late")))  # added while the plugin was down
     p2 = new_plugin(indigo, tmp_path, clock, {"startMode": "off"})
     settle(p2, clock)
@@ -240,7 +241,8 @@ def test_i3_a_lost_or_bad_ledger_never_brings_back_a_deleted_device_or_switches_
     assert ran(p2, "a") and not ran(p2, "w") and not ran(p2, "b") and not ran(p2, "late")
     assert {"device:b", "device:late"} <= set(problem_keys(p2))
     if damage != "deleted_file":
-        assert open(path + ".bad").read() != "" and original not in open(path).read() or True
+        assert open(path + ".bad").read() == damaged  # the bad file is kept exactly as it was found
+        assert json.load(open(path))["version"] == automation_devices.LEDGER_VERSION  # and a good one was written
     p2.menuRecreateDevices()
     advance(p2, clock, 1, 2)
     assert status(indigo, "b") == "waiting" and status(indigo, "late") == "waiting"

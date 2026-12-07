@@ -103,7 +103,7 @@ class SpecStore:
     def file_state(self, name: str) -> str:
         """What the store knows about a spec file: `loaded`; `checking` (a lookup failed, or the file could not be read,
         so it is retried: it may be fine); `failing` (there is a file and it is not valid); `pending` (not processed
-        yet); `absent` (no file)."""
+        yet); `absent` (no file). A file that has still not settled after UNSETTLED_SCANS scans counts as `checking`."""
         rec = self._files.get(name)
         if rec is None or (rec.missing and not rec.auto_id):
             return "absent"
@@ -115,6 +115,8 @@ class SpecStore:
             return "checking"
         if rec.verdict:
             return "failing"
+        if rec.unsettled >= UNSETTLED_SCANS:
+            return "checking"  # it never settles: not known to be bad, not loaded either, and reported as a problem
         return "pending"
 
     def failed_files(self) -> list:

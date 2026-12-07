@@ -93,9 +93,16 @@ everywhere.
 * **Its device**: *present* (and enabled or disabled), *missing* (looked up and not there), *unknown* (the lookup itself
   failed, which is neither present nor missing), or *not made yet*.
 * **Its intent**: whether it is meant to be on, and whether the plugin put it off (`waiting`) or a person did (`off`). The
-  intent is kept **in the ledger**, written when it changes, and read from there at start (the device's own on/off state is
-  only the fallback when the ledger has nothing for the rule). That is what lets a rule that was running come back running
-  after one or two restarts while its spec could not be checked, even though its device was shown off meanwhile.
+  intent is kept **in the ledger**, written when it changes, and read from there at start. That is what lets a rule that
+  was running come back running after one or two restarts while its spec could not be checked, even though its device was
+  left showing `problem` meanwhile. **When the device and the ledger disagree, the answer is off.** The ledger decides alone
+  only where the device could not show the truth: it was left showing `problem`, or was never written. If the device plainly
+  shows `off` or `waiting` and the ledger says on (a ledger write failed, or an old ledger was restored), the rule is taken
+  as off, keeping the device's off or waiting; if the device shows `on` and the ledger says off or waiting, the ledger's off
+  wins. Either way the ledger is rewritten to match and the log says once that they disagreed. The device's own state is the
+  fallback only when the ledger has nothing for the rule. **An off is always accepted**: a person's switch-off is recorded
+  whatever the device or spec is doing (unknown, disabled, failing, absent, being checked, a decision error) and survives
+  recovery and a restart; only a switch **on** can be refused.
 * **The answer**: the rule runs only when its spec is loaded **and** enabled **and** the intent is on **and** the device is
   present and enabled. The one exception is a rule that was running when devices arrived and whose device cannot be made
   yet (below). That answer is what the engine is told, what the device's status shows, what `status.json` says and what
@@ -109,12 +116,13 @@ everywhere.
 | loaded, tripped by the runaway breaker | present, on | stopped | `problem`, with the reason; switching the device off and on, or on again, restarts it |
 | loaded | present, disabled in Indigo | does not run | `problem`: its device is disabled (the device itself is not written while it is disabled; the replies and `status.json` say so) |
 | loaded | missing (deleted) | does not run, and the plugin does not make a new one | no device; a persistent problem; the menu item recreates it off |
-| loaded | unknown (lookup failed) | a rule being loaded or not running stays off until it can be checked; **a rule that is running keeps its last known answer for up to 30 seconds** of consecutive failed lookups (a blip must not abandon a run), then stops with a problem and starts again by itself, as it was, when the lookup works | `problem` / a persistent problem (after the 30 seconds) |
+| loaded | unknown (lookup failed) | a rule being loaded or not running stays off until it can be checked; **a rule that is running keeps its last known answer for up to 30 seconds** of consecutive failed lookups (a blip must not abandon a run), then stops with a problem and starts again by itself, as it was, when the lookup works. **A switch off during the failure is accepted and kept** (the rule stays off after recovery and a restart); a switch on is refused until the lookup works | `problem` / a persistent problem (after the 30 seconds) |
 | loaded, the step that decides its switch failed, or the decision could not be applied | does not run; tried again every few seconds, so a transient error heals without an edit | `problem` with the cause; its intent and stored hash are left as they were |
 | loaded | not made yet, and the rule is from the upgrade | **runs**, creation is retried; if its spec is edited the changed-automation setting applies (it may stop) | `on_no_device` in the agent replies and `status.json`; a persistent problem |
 | loaded | not made yet, any other rule | does not run, creation is retried | `none`; a persistent problem |
 | being checked | present | does not run (it is not loaded); the intent is kept | `problem`; it comes back as it was when it loads |
-| failing, or absent | present | does not run; the intent is cleared | `problem` and off; when the spec loads again it is `waiting`; a person cannot switch it on |
+| failing, or absent | present | does not run; the intent is cleared | `problem` and off; when the spec loads again it is `waiting`; a person cannot switch it on (an off is accepted) |
+| a file that never settles (it changes before every scan, for more than 6 scans) | present | not loaded; counted as being checked | `problem` (it does not keep showing `on`); a persistent problem names the file |
 | absent | present | - | the menu item "Remove Devices of Deleted Automations" deletes the device |
 | any | several devices for one rule | the one in the ledger is used; **a device with another id is never adopted when the ledger names one**, even if that one is gone (a stray copy cannot bring back a rule a person stopped) | the others get an error state saying they are duplicates and are reported until deleted |
 | any, the plugin has just started and the files have not all been loaded yet | present | nothing is decided about the spec yet | the device is left exactly as it was; nothing is written to it until the rule's spec state is known |

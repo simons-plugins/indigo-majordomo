@@ -331,8 +331,18 @@ class DeviceManager:
         rule.on = bool(dev.onState)
         rule.waiting = dev.states.get("status") == WAITING
         rule.hash = dev.pluginProps.get("specHash", "")
+        shown = dev.states.get("status")
         if entry is not None and "on" in entry:
-            rule.on, rule.waiting = entry["on"], bool(entry.get("waiting"))  # the ledger knows what was meant
+            rule.on, rule.waiting = entry["on"], bool(entry.get("waiting"))  # the ledger knows what was meant ...
+            if shown in (ON, OFF, WAITING) and (shown == ON) != entry["on"]:
+                # ... except that a device which plainly shows on or off is believed when the two disagree, and when
+                # they disagree the answer is off (a ledger write may have failed, or an old ledger been restored)
+                rule.on = False
+                rule.waiting = shown == WAITING if shown in (OFF, WAITING) else bool(entry.get("waiting"))
+                self._log.warning(f"automation {rule.auto_id!r}: the ledger and its device disagree (ledger: "
+                                  f"{'on' if entry['on'] else 'off'}, device: {shown}); taking it as off")
+                entry["on"], entry["waiting"] = False, rule.waiting
+                self.ledger.save()
         elif not dev.states.get("status") and entry is not None:
             # Made but never written (the plugin stopped before its first state write): it starts as decided.
             rule.on, rule.waiting = entry.get("start") == "on", entry.get("start") == "off"
@@ -609,6 +619,13 @@ class DeviceManager:
             return
         if desired == "toggle":
             desired = not rule.on
+        if not desired:  # an off is always accepted and recorded, whatever the device or the spec is doing
+            if rule.on or rule.waiting:
+                self._set_intent(rule, False, False)
+                self._sync_engine(rule, now)
+                self._log.info(f"automation {rule.name!r} ({rule.auto_id}) switched off")
+            self.dirty = True
+            return
         if rule.spec != S_LOADED or rule.device != D_PRESENT:
             self._log.warning(f"automation {rule.name!r} ({rule.auto_id}) cannot be switched "
                               f"{'on' if desired else 'off'}: its spec is not loaded (the file is gone, or does not "
@@ -620,15 +637,12 @@ class DeviceManager:
             self._log.info(f"automation {rule.name!r} ({rule.auto_id}) switched on again; the runaway stop is cleared")
             self.dirty = True
             return
-        if desired == rule.on:
-            if not desired and rule.waiting:  # a person's off, now: no longer "waiting"
-                self._set_intent(rule, False, False)
-                self.dirty = True
+        if rule.on:
             return
-        self._set_intent(rule, desired, False)
+        self._set_intent(rule, True, False)
         self._sync_engine(rule, now)
-        self._log.info(f"automation {rule.name!r} ({rule.auto_id}) switched {'on' if desired else 'off'}")
-        if desired and not rule.spec_enabled:
+        self._log.info(f"automation {rule.name!r} ({rule.auto_id}) switched on")
+        if not rule.spec_enabled:
             self._log.warning(f"automation {rule.name!r} ({rule.auto_id}) is switched on but its spec says "
                               "enabled: false, so it will not run")
         self.dirty = True

@@ -66,7 +66,9 @@ to the phone) is a later option once notify routes exist (PRD section 8).
   crash at any point leaves the rule known and the creation is retried. A recorded upgrade name is used up when the rule's
   entry is written (or its device is removed), and a name whose file did not load at first start is dropped. The entry also
   holds the rule's **intent** (on or off, and whether the plugin put it off), written when it changes and read at start in
-  preference to the device's state, so a rule survives restarts while its spec cannot be checked. A device whose id differs
+  preference to the device's state, so a rule survives restarts while its spec cannot be checked. When the device plainly shows
+  on, off or waiting and the ledger disagrees, the answer is off (and the ledger is rewritten to match). A person's switch
+  off is always accepted and recorded; only a switch on can be refused. A device whose id differs
   from the id the ledger names is never adopted. Cases: a recorded name with no entry is the
   upgrade (create on); no entry and not a recorded name is a new spec (create per the settings); an entry that holds a
   device id with no such device is a deleted device (report, do not recreate).
