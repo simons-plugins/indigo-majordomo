@@ -203,6 +203,19 @@ class ManagedDevice(RelayDevice):
         self.pluginId, self.deviceTypeId, self.description, self.folderId = (
             "com.simons-plugins.indigo-majordomo", device_type, description, folder)
         self._props = FakeDict(props)
+        self._committed_name = name  # what the server holds: `name` is only a local copy until replaceOnServer
+
+    def replaceOnServer(self):
+        """Documented (scripting/reference/devices/base-class.md): sends the local copy's writable properties to the
+        server. A failed call leaves the server's name as it was, and a name another device has is refused."""
+        self._owner.replace_calls.append((self.id, self.name))
+        failed = self._owner.fail.get("device.replaceOnServer")
+        if failed is None and any(d is not self and d.name == self.name for d in self._owner.devices.values()):
+            failed = ValueError("NameNotUniqueError")
+        if failed is not None:
+            self.name = self._committed_name
+            raise failed
+        self._committed_name = self.name
 
     @property
     def pluginProps(self):
@@ -404,6 +417,7 @@ class FakeIndigo(types.ModuleType):
         self.devices.folder = FolderCommands(self)
         self.managed, self.state_writes, self.error_writes, self.prop_writes = [], [], [], []
         self.state_list_refreshes = []
+        self.replace_calls = []
         self.next_id = 900000
         self.server = FakeServer(self)
         for name, commands in COMMANDS.items():

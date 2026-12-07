@@ -42,6 +42,7 @@ LOST_DEVICE = -1  # a ledger entry for a rule whose device the plugin cannot tel
 RETRY_EVERY = 5.0  # seconds between checks of devices and attempts to create one that could not be made
 PROBE_GRACE = 30.0  # seconds a running rule keeps its last known answer through failed lookups of its own device
 RUN_STATE_EVERY = 10.0  # seconds: run-related states are written at most this often per rule
+DEFAULT_PREFIX = "Rule: "  # put before the name of every automation device, so it is not mistaken for a real one
 RUN_OUTCOMES = ("ran", "failed", "abandoned", "tripped", "engine_error")  # a firing that started a run
 
 ON, OFF, WAITING, PROBLEM, NONE, ON_NO_DEVICE = "on", "off", "waiting", "problem", "none", "on_no_device"
@@ -58,7 +59,7 @@ D_PRESENT, D_MISSING, D_UNKNOWN, D_NEVER = "present", "missing", "unknown", "nev
 
 
 class Settings:
-    """The three choices of the plugin's config dialog, with their defaults for a missing or odd value."""
+    """The choices of the plugin's config dialog, with their defaults for a missing or odd value."""
 
     def __init__(self, prefs):
         def pick(key, allowed, default):
@@ -68,6 +69,10 @@ class Settings:
         self.start = pick("startMode", ("on", "off", "auto"), "auto")
         self.change = pick("changeMode", ("keep", "off", "auto"), "auto")
         self.variables_control = pick("variablesControl", ("yes", "no"), "yes") == "yes"
+        # The name prefix is free text: blank means none, and a missing pref (an install from before it existed) means
+        # the default. It is not stripped: the space after "Rule:" is part of it.
+        raw = prefs.get("namePrefix", DEFAULT_PREFIX) if prefs is not None else DEFAULT_PREFIX
+        self.prefix = raw if isinstance(raw, str) else DEFAULT_PREFIX
 
 
 def controls_devices(spec: dict, variables_count: bool) -> bool:
@@ -111,7 +116,8 @@ class Ledger:
             for key, value in data["rules"].items():
                 if not isinstance(value, dict) or not isinstance(value.get("deviceId"), (int, type(None))) or \
                         value.get("start") not in ("on", "off") or any(
-                            k in value and not isinstance(value[k], bool) for k in ("on", "waiting")):
+                            k in value and not isinstance(value[k], bool) for k in ("on", "waiting")) or \
+                        not isinstance(value.get("prefix", ""), str):
                     raise ValueError(f"the entry for {key!r} is not valid")
                 rules[str(key)] = dict(value)
             self.upgrade_names = [str(n) for n in data["upgradeNames"]]
@@ -330,6 +336,9 @@ class DeviceManager:
 
     def _adopt(self, rule: Rule, dev, entry: Optional[dict]) -> None:
         rule.dev_id, rule.name, rule.device = dev.id, dev.name, D_PRESENT
+        applied = entry.get("prefix") if entry else None
+        if applied and rule.name.startswith(applied):
+            rule.name = rule.name[len(applied):]  # logs name the rule, not its prefixed device (the spec's name replaces it)
         rule.dev_enabled = bool(getattr(dev, "enabled", True))
         rule.on = bool(dev.onState)
         rule.waiting = dev.states.get("status") == WAITING
@@ -561,7 +570,8 @@ class DeviceManager:
         """Make the rule's device. A failure is a reported problem and changes nothing else: whether the rule keeps
         running is decided by `_allowed` (only a rule that was running when this version arrived does)."""
         try:
-            name = self._free_name(rule.name, rule.auto_id)
+            prefix = self._settings().prefix
+            name = self._free_name(prefix + rule.name, rule.auto_id)
             kwargs = dict(protocol=self._ind.kProtocol.Plugin, name=name, description=rule.summary,
                           deviceTypeId=DEVICE_TYPE, props={"automationId": rule.auto_id, "specHash": rule.hash})
             folder = self._folder()
@@ -578,7 +588,7 @@ class DeviceManager:
             return False
         rule.dev_id, rule.device, rule.dev_enabled, rule.create_error = dev.id, D_PRESENT, True, ""
         self._by_device[dev.id] = rule.auto_id
-        entry["deviceId"] = dev.id
+        entry["deviceId"], entry["prefix"] = dev.id, prefix
         if force_off:
             self._set_intent(rule, False, True)
         else:  # a retry after a failure starts the rule as it was decided it should
@@ -586,6 +596,43 @@ class DeviceManager:
         self.ledger.save()
         self._clear_cause(rule, "create", now)
         return True
+
+    def _apply_prefix(self, rule: Rule, now) -> None:
+        """Give the rule's device the name prefix setting, once per device per prefix value (docs/running.md).
+
+        The ledger entry's `prefix` is what was last applied; a missing key means never. A rename a person made since is
+        respected: it is only undone for the old prefix when the name still starts with it. A device that cannot be
+        looked up is left alone (the device checks report it). A rename that fails is a reported problem, is not
+        recorded, and is tried again; it never touches whether the rule runs."""
+        entry = self.ledger.rules.get(rule.auto_id)
+        if entry is None or rule.dev_id is None or rule.device != D_PRESENT:
+            return
+        wanted, applied = self._settings().prefix, entry.get("prefix")
+        key = f"device:rename:{rule.auto_id}"
+        if applied == wanted:
+            self._problems.resolved(key, now)
+            return
+        try:
+            dev = self._ind.devices[rule.dev_id]
+            current = dev.name
+        except Exception:
+            return
+        try:
+            base = current[len(applied):] if applied and current.startswith(applied) else current
+            target = base if not wanted or base.startswith(wanted) else wanted + base
+            if target and target != current:
+                new_name = self._free_name(target, rule.auto_id)
+                dev.name = new_name
+                dev.replaceOnServer()
+                self._log.info(f"renamed the device of automation {rule.name!r} ({rule.auto_id}) to {new_name!r}")
+        except Exception as exc:
+            self._problems.failed(key, f"automation {rule.name!r} ({rule.auto_id}): its device could not be renamed "
+                                  f"to carry the name prefix ({type(exc).__name__}: {exc}); the rule is not affected; "
+                                  "it is tried again", now, exc)
+            return
+        entry["prefix"] = wanted
+        self.ledger.save()
+        self._problems.resolved(key, now)
 
     def _free_name(self, wanted: str, auto_id: str) -> str:
         names = set()
@@ -786,6 +833,8 @@ class DeviceManager:
             if rule.dev_id is not None:  # every pass: a deleted or unreadable device is found at once
                 self._check_device(rule, mono, now)
             entry = self.ledger.rules.get(rule.auto_id)
+            if retry and self.ready and rule.dev_id is not None:
+                self._apply_prefix(rule, now)
             if retry and rule.spec == S_LOADED and self.ready:
                 if rule.dev_id is None and entry and entry.get("deviceId") is None:
                     self._create(rule, entry, now)

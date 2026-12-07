@@ -80,7 +80,8 @@ start with a dot or end with `~` or `.tmp` are ignored silently.
 ## Automation devices
 
 Each automation has an Indigo device, made by the plugin in a device folder named "Majordomo" and named after the
-automation (a name already taken gets the automation id added). Any Indigo client, trigger, schedule or control page can
+automation with a prefix (default `Rule: `, so a rule is not mistaken for a real device; a name already taken gets the
+automation id added). Any Indigo client, trigger, schedule or control page can
 switch it. The decision behind it is [ADR-0004](adr/0004-each-automation-is-an-indigo-device-with-a-soft-gate.md).
 
 ### The model
@@ -157,6 +158,7 @@ device's). Only values that changed are written, a failed write is retried, and 
 | New automations | start off only if they control devices / start on / start off | off only if they control devices |
 | Changed automations | switch off only if they now control devices / keep their state / switch off | switch off only if they now control devices |
 | Setting a variable | counts as controlling devices / does not count | counts |
+| Device name prefix | free text, blank for none | `Rule: ` |
 
 A rule **controls devices** when it has any step other than `log`, `notify` or `delay` (device steps, action groups and
 other plugins' actions always count; a variable write counts per the third setting). **Changed** means the file was
@@ -164,6 +166,16 @@ reloaded with different text (a hash of the text is kept in the device); a touch
 are not changes, and an edit made while the plugin was off is one. A new version that the engine refuses is not a change
 and moves nothing. When the plugin switches a rule off under these settings, the device becomes `waiting` and the log says
 which rule and why. Switching a rule on or off is logged too.
+
+**The name prefix** is put before the name of each automation's device. New devices get it when they are made. Existing
+devices are renamed once, during the normal pass, and the ledger entry records the prefix applied (`prefix`), so a device
+is renamed once per prefix value: a name you change by hand afterwards is kept, and a name that already starts with the
+prefix is not doubled. When you change the setting, a device whose name still starts with the old prefix gets the new one
+in its place; one you have renamed away from it just has the new prefix put in front (a blank setting removes the old
+prefix where it is still there). A name another device has gets the automation id added. If Indigo refuses a rename, it is
+a persistent problem (`device:rename:<automation id>`), is tried again every few seconds, and does not affect whether the
+rule runs. The log line is `renamed the device of automation 'Xmas trees on' (xmas-trees-on) to 'Rule: Xmas trees on'`.
+The decision is [ADR-0005](adr/0005-automation-devices-carry-a-name-prefix.md).
 
 ### The ledger, the first run and a lost ledger
 
