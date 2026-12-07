@@ -12,11 +12,14 @@ is fixed. `if` groups (`any` / `all` / `not`) nest at most `MAX_IF_DEPTH`
 levels; the first group past the limit is reported and not descended into.
 """
 
+import calendar as _calendar
 import json
 import math
 import re
 from dataclasses import dataclass
-from typing import Any, Optional
+from datetime import date, timedelta
+from functools import lru_cache
+from typing import Any, NamedTuple, Optional
 
 ROOT = "(document)"
 
@@ -27,6 +30,13 @@ NUMERIC_COMPARISONS = ("above", "below", "at_least", "at_most")
 TURN_VALUES = ("on", "off", "toggle")
 SUN_VALUES = ("up", "down")
 
+DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # index = date.weekday()
+DAY_SHORTHANDS = {"weekdays": (0, 1, 2, 3, 4), "weekends": (5, 6)}
+MONTH_NAMES = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+MONTH_MAX_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)  # February at its longest
+CALENDAR_KEYS = ("weekday", "month", "monthday", "between")
+LAST = "last"
+
 MAX_IF_DEPTH = 16
 MAX_DURATION_SECONDS = 7 * 24 * 3600
 MAX_SUN_OFFSET_SECONDS = 12 * 3600
@@ -36,6 +46,7 @@ _ECHO_LIMIT = 80
 _ID_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _DURATION_RE = re.compile(r"([1-9][0-9]*)([smh])")
 _CLOCK_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+_MMDD_RE = re.compile(r"([0-9]{2})-([0-9]{2})")
 _SUN_TIME_RE = re.compile(r"(sunrise|sunset)(?:([+-])([1-9][0-9]*[smh]))?")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
 # indigo.Dict keys: ASCII, no spaces, must start with a letter, must not start with "xml" (any case)
@@ -100,6 +111,97 @@ def parse_time(text: Any) -> TimeOfDay:
     raise ValueError(f"{_echo(text)} is not a time; use \"HH:MM\" (24-hour, e.g. \"23:00\"), or \"sunrise\" / "
                      "\"sunset\" with an optional offset such as \"sunset-20m\" or \"sunrise+1h\" "
                      "(offset units s, m or h)")
+
+
+class Calendar(NamedTuple):
+    """A parsed calendar condition. A part that is not given is None."""
+
+    weekdays: Optional[frozenset]  # weekday numbers, 0 = Monday
+    months: Optional[frozenset]  # 1 to 12
+    monthdays: Optional[frozenset]  # whole numbers 1 to 31
+    last: bool  # "last" was listed
+    between: Optional[tuple]  # ((month, day), (month, day))
+
+
+def parse_mmdd(text: Any) -> tuple:
+    """(month, day) of "MM-DD". Raises ValueError saying what is wrong. 29 February is allowed."""
+    form = "use \"MM-DD\" (month and day, no year), for example \"12-01\" for 1 December"
+    match = _MMDD_RE.fullmatch(text) if isinstance(text, str) else None
+    if not match:
+        raise ValueError(f"{_echo(text)} is not a date; {form}")
+    month, day = int(match.group(1)), int(match.group(2))
+    if not 1 <= month <= 12:
+        raise ValueError(f"{_echo(text)} is not a date: month {match.group(1)} is not 01 to 12; {form}")
+    if not 1 <= day <= MONTH_MAX_DAYS[month - 1]:
+        raise ValueError(f"{text} does not exist ({_calendar.month_name[month]} has at most "
+                         f"{MONTH_MAX_DAYS[month - 1]} days); {form}")
+    return month, day
+
+
+def parse_calendar(value: dict) -> Calendar:
+    """The parts of a calendar condition that passed validation."""
+    days = months = monthdays = between = None
+    last = False
+    if "weekday" in value:
+        days = frozenset(d for name in value["weekday"]
+                         for d in (DAY_SHORTHANDS[name] if name in DAY_SHORTHANDS else (DAY_NAMES.index(name),)))
+    if "month" in value:
+        months = frozenset(MONTH_NAMES.index(name) + 1 for name in value["month"])
+    if "monthday" in value:
+        monthdays = frozenset(d for d in value["monthday"] if d != LAST)
+        last = LAST in value["monthday"]
+    if "between" in value:
+        between = (parse_mmdd(value["between"]["from"]), parse_mmdd(value["between"]["to"]))
+    return Calendar(days, months, monthdays, last, between)
+
+
+def calendar_parts(value: dict, day: date) -> list:
+    return _parts(parse_calendar(value), day)
+
+
+def _parts(cal: Calendar, day: date) -> list:
+    """[(part name, matches)] for each part given, on `day`. All must match for the condition to hold.
+
+    A day number a month does not have never matches in that month. A range is compared by (month, day), so
+    29 February as its end includes the last day February has, and as its start begins on the day after the 28th
+    in a year with no 29 February. A range whose start is after its end wraps over new year.
+    """
+    out = []
+    if cal.weekdays is not None:
+        out.append(("weekday", day.weekday() in cal.weekdays))
+    if cal.months is not None:
+        out.append(("month", day.month in cal.months))
+    if cal.monthdays is not None:
+        out.append(("monthday", day.day in cal.monthdays
+                    or (cal.last and day.day == _calendar.monthrange(day.year, day.month)[1])))
+    if cal.between is not None:
+        start, end, here = cal.between[0], cal.between[1], (day.month, day.day)
+        out.append(("between", start <= here <= end if start <= end else here >= start or here <= end))
+    return out
+
+
+def calendar_holds(value: dict, day: date) -> bool:
+    return all(ok for _, ok in calendar_parts(value, day))
+
+
+# Between 1901 and 2099 the calendar repeats every 28 years: the same dates fall on the same weekdays, and leap years
+# come in the same places (1900 and 2100 are not leap years, and are outside). So a combination of weekday, month,
+# day of month and date range that holds on some date ever holds on some date in any 28 consecutive years of that
+# period; if it holds on none of these 10227 days it never holds. Validation uses this with the same evaluation
+# function the engine uses, so there is one rule.
+_CYCLE_START = date(1901, 1, 1)
+_CYCLE_DAYS = 28 * 365 + 7  # the leap days of 1904, 1908 .. 1928
+
+
+@lru_cache(maxsize=512)
+def _can_hold(key: str) -> bool:
+    cal = parse_calendar(json.loads(key))
+    return any(all(ok for _, ok in _parts(cal, _CYCLE_START + timedelta(days=n))) for n in range(_CYCLE_DAYS))
+
+
+def calendar_can_hold(value: dict) -> bool:
+    """False when no date satisfies every part of this (valid) calendar condition."""
+    return _can_hold(json.dumps(value, sort_keys=True))
 
 
 def _is_numeric_type(value: Any) -> bool:
@@ -225,6 +327,83 @@ class _Checker:
             return False
         return True
 
+    def calendar(self, value: Any, path: str) -> None:
+        """A calendar condition: weekday, month, monthday and between, at least one, all of them must hold."""
+        if not self.obj(value, path, "a calendar condition"):
+            return
+        before = len(self.problems)
+        self.unknown_keys(value, path, CALENDAR_KEYS)
+        if not any(key in value for key in CALENDAR_KEYS):
+            self.add(path, f"a calendar condition needs at least one of: {', '.join(CALENDAR_KEYS)}")
+        if "weekday" in value:
+            self.names(value["weekday"], _join(path, "weekday"), "a day name", DAY_NAMES + tuple(DAY_SHORTHANDS),
+                       lambda n: DAY_SHORTHANDS[n] if n in DAY_SHORTHANDS else (DAY_NAMES.index(n),),
+                       "weekdays and weekends are shorthands for mon to fri and sat, sun")
+        if "month" in value:
+            self.names(value["month"], _join(path, "month"), "a month name", MONTH_NAMES,
+                                lambda n: (MONTH_NAMES.index(n) + 1,), "")
+        if "monthday" in value:
+            self.monthdays(value["monthday"], _join(path, "monthday"))
+        if "between" in value:
+            self.between(value["between"], _join(path, "between"))
+        if len(self.problems) == before and not calendar_can_hold(value):
+            self.add(path, "this never holds: no date satisfies all of its parts together (every day of a 28 year "
+                           "span was tried, which covers every weekday, month, day and leap year combination). "
+                           "Examples: 31 with a 30 day month, a month outside the date range, 30 February")
+
+    def names(self, value: Any, path: str, what: str, accepted: tuple, expand, note: str) -> Optional[set]:
+        """A non-empty list of lowercase names from `accepted`, none twice. Returns what they stand for."""
+        if not self.list_of(value, path, "this", non_empty=True):
+            return None
+        seen: set = set()
+        good = True
+        for i, name in enumerate(value):
+            here = f"{path}[{i}]"
+            if not isinstance(name, str) or name not in accepted:
+                self.add(here, f"{_echo(name)} is not {what}; use one of: {', '.join(accepted)} (lowercase)")
+                good = False
+                continue
+            wanted = set(expand(name))
+            if wanted & seen:
+                self.add(here, f"{name} lists a day or month that is already listed, so it appears twice"
+                         + (f" ({note})" if note else "") + "; remove it")
+                good = False
+            seen |= wanted
+        return seen if good else None
+
+    def monthdays(self, value: Any, path: str) -> Optional[list]:
+        if not self.list_of(value, path, "this", non_empty=True):
+            return None
+        seen: list = []
+        good = True
+        for i, day in enumerate(value):
+            here = f"{path}[{i}]"
+            whole = isinstance(day, int) and not isinstance(day, bool) and 1 <= day <= 31
+            if not (whole or day == LAST):
+                self.add(here, f"{_echo(day)} is not a day of the month; use whole numbers 1 to 31, or \"last\" "
+                               "for the last day of the month (lowercase)")
+                good = False
+            elif day in seen:
+                self.add(here, f"{_echo(day)} is listed twice; remove one")
+                good = False
+            else:
+                seen.append(day)
+        return [d for d in seen if d != LAST] if good else None
+
+    def between(self, value: Any, path: str) -> None:
+        if not self.obj(value, path, "\"between\""):
+            return
+        self.unknown_keys(value, path, ("from", "to"))
+        for key in ("from", "to"):
+            if key not in value:
+                self.add(_join(path, key), f"missing \"{key}\"; give both ends, e.g. "
+                         "{\"from\": \"12-01\", \"to\": \"01-06\"} (inclusive, no year, may wrap over new year)")
+                continue
+            try:
+                parse_mmdd(value[key])
+            except ValueError as exc:
+                self.add(_join(path, key), str(exc))
+
     def kind_of(self, item: dict, path: str, kinds: tuple, what: str) -> Optional[str]:
         """Pick the item's kind from its discriminator key; exactly one must be present."""
         present = [k for k in kinds if k in item]
@@ -348,7 +527,7 @@ class _Checker:
         if "after" in item and "before" in item:
             kind = "window"
         else:
-            kind = self.kind_of(item, path, ("device", "variable", "after", "before", "sun") + _GROUPS,
+            kind = self.kind_of(item, path, ("device", "variable", "after", "before", "sun", "calendar") + _GROUPS,
                                 "an \"if\" item")
         if kind in _GROUPS and depth >= MAX_IF_DEPTH:
             self.add(path, f"conditions are nested too deeply; any / all / not may nest at most {MAX_IF_DEPTH} "
@@ -373,6 +552,9 @@ class _Checker:
             if item["sun"] not in SUN_VALUES:
                 self.add(_join(path, "sun"),
                          f"sun must be one of: {', '.join(SUN_VALUES)}; got {_describe(item['sun'])}")
+        elif kind == "calendar":
+            self.unknown_keys(item, path, ("calendar",))
+            self.calendar(item["calendar"], _join(path, "calendar"))
         elif kind in ("any", "all"):
             self.unknown_keys(item, path, (kind,))
             here = _join(path, kind)

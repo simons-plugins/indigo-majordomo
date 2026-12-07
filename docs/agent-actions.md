@@ -238,19 +238,32 @@ Keys of the reply, after `ok` and `error` (all always present):
 | `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `disabled` or `tripped`, the engine's own words |
 | `summary` | the answer as a sentence. It also says when device and variable values are as read now while `at` was given, and when the snapshot that `enabled` and `tripped` came from is stale |
 | `whenJson` | JSON text, a list with one object per `when` item (below) |
-| `conditionsJson` | JSON text, the `if` tree: each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
+| `conditionsJson` | JSON text, the `if` tree (calendar nodes: see below the table): each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
 | `stepsJson` | JSON text, the `then` steps in order: `index`, `kind`, `description` and `wouldRun`. They are described, never run |
 | `inputs` | every value read (a value longer than 500 characters of JSON is cut and ends with `...[truncated: ...]`, in `whenJson`, `conditionsJson` and `valueJson` alike; the comparison itself used the whole value): `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name` (for `sun`, the date the times are for), `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
 | `unusedAssumptions` | always empty when `ok`: an assumption nothing reads fails the call, and the failed reply lists them here |
 | `problemCount`, `problems` | only when a `spec` is refused: `path`, `kind`, `message` |
 | `notChecked` | what explain did not look at, each `path` and `reason`: whether a run is already in progress (what `mode` would do), whether a step would succeed in Indigo, whether a spec that is not loaded is tripped, and what `validate` skips. Always present: path `when` (each `when` item's engine state: its baseline, a hold being timed, time occurrences already handled; explain does not read it, so whether a change would fire a trigger depends on it) and path `runaway` (the breaker could stop a run that `wouldAct` reports) |
 
+A `calendar` node in `conditionsJson` has `kind` `calendar`, `source` `clock`, `observed` such as `sat 2026-12-12`
+(the weekday and date it judged) and a `detail` with a yes or no for each part. In `explain` it follows `at`: it
+answers "if something fired at `at`", so the date is `at`'s.
+
 Each `whenJson` item has `index`, `kind`, `edgeTriggered` (always true) and `watches`, then by kind:
 
 - `device` and `variable`: `comparison`, `target`, `forDuration`, `source`, `value` (what it reads, or the assumed
   value), `reason`, `holdsNow` (`true`, `false`, `unknown`, or `not applicable` for `changes`), `fires` and
   sometimes `note`.
-- `time`: `nextFire`, the next time after `at` it would fire, and `fires`. `nextFire` is empty, with a `reason`,
+- `time`: `nextFire`, the next time after `at` it would fire, and `fires`. `nextFire` is always the next
+  occurrence of the time, whatever the conditions say. `nextCalendarFire` is the next occurrence on a date where the
+  `calendar` conditions in `if` that must all hold (the top level, and plain `all` groups) would hold, looking at
+  most 366 days ahead, with `nextCalendarFireReason`. The occurrence's own date is what counts, which is also how the
+  engine judges a time firing's calendar conditions. It is empty, with a reason, when there is no calendar
+  condition, when one sits inside `any` or `not` (not worked out; `nextFire` still stands), when the automation is
+  disabled or tripped, when sun times cannot be read for a day that could match, or as `none in the next 366 days
+  after <date>; it may hold later`, which is not "never" (never-holding items are refused when validated). Only
+  calendar conditions are considered. When `if` has other conditions the reason says the date allows for the calendar
+  only and the others are judged when it fires. `nextFire` is empty, with a `reason`,
   when the automation is disabled or tripped, and when sunrise or sunset cannot be read for a day that could still
   hold the next time (a past day that cannot be read is skipped; explain never guesses past one that could matter).
 - `interval`: `nextFire` is always empty. Where an interval is in its cycle is engine state, which explain does not

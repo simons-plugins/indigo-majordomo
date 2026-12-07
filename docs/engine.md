@@ -214,6 +214,20 @@ an occurrence over midnight (`sunset+7h` with sunset at 21:30 is 04:30 the next 
   anchor could actually change the answer (a pair that starts after `now`, or has already ended, does not
   need it); otherwise the answer comes from the readable ones.
 
+Calendar conditions (`{"calendar": {...}}`): the verdict is **true** when every part given (`weekday`, `month`,
+`monthday`, `between`) holds for the local calendar date of `now`, otherwise **false**. It reads nothing from the
+world, so it is never unknown, even when the world cannot read anything. The tree node has `kind` `calendar`,
+`observed` (the weekday and date it judged, such as `mon 2026-12-07`) and a `detail` with a yes or no per part. `now`
+is the time the engine is handed when it handles the firing (not the scheduled time), and conditions are evaluated
+once per firing. For a firing of a `time` item the calendar date is the date the time was **due** (the engine accepts
+a time up to 15 minutes late): an occurrence due Friday 23:59 and first seen Saturday 00:03 is judged as Friday, and
+its trace node says "judged on ... the date this time was due". For every other firing (device, variable, a hold
+ending, an interval) it is the date of `now` when the engine handles it. Time windows and sun conditions always use
+`now`, even for a late time firing. A `delay` across midnight does not re-evaluate. `evaluate(items, world, now, day)`
+takes the optional `day` for this. A day number a month lacks never matches there; a range compares (month, day) and wraps when its
+start is after its end; 29 February as an end includes 28 February and as a start begins on 1 March in a year
+without one. Details for authors: [spec-reference.md](spec-reference.md).
+
 The steps run only when the result is **true**. False and unknown both mean
 "do not act", but they are different outcomes: `conditions_false` and
 `conditions_unknown`.

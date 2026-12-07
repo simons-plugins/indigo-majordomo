@@ -64,6 +64,7 @@ variable's text as a number, and if it is not a number the comparison is
 | variable | `variable`, exactly one of `equals` (a string), `above`, `below`, `at_least`, `at_most` |
 | time window | `after` and/or `before` (times); at least one |
 | sun | `sun`: `"up"` or `"down"` |
+| calendar | `calendar`: an object with at least one of `weekday`, `month`, `monthday`, `between` (see below) |
 | any | `any`: non-empty list of `if` items; true if one holds |
 | all | `all`: non-empty list of `if` items; true if every one holds |
 | not | `not`: one `if` item (not a list) |
@@ -74,6 +75,61 @@ error at the path where the limit is passed. `for` is not allowed in `if`.
 A window with both `after` and `before` where `after` is later than `before`
 wraps past midnight (`"after": "22:00", "before": "06:00"` is the night).
 Identical `after` and `before` is an error: the window would be empty.
+
+## Calendar conditions
+
+`{"calendar": {...}}` is an `if` item about today's date. It is a condition, not a trigger, so it works with every
+kind of `when`: "at 09:00" plus weekdays, "motion" plus weekends. It is not the time window (`after` / `before`,
+which is about the time of day). Give at least one of these four parts; when several are given, all must hold. An
+unknown key is refused.
+
+| Part | Value |
+|---|---|
+| `weekday` | non-empty list of `mon` `tue` `wed` `thu` `fri` `sat` `sun`, and the shorthands `weekdays` (mon to fri) and `weekends` (sat, sun) |
+| `month` | non-empty list of `jan` `feb` `mar` `apr` `may` `jun` `jul` `aug` `sep` `oct` `nov` `dec` |
+| `monthday` | non-empty list of whole numbers 1 to 31, and `"last"` for the last day of the month |
+| `between` | `{"from": "MM-DD", "to": "MM-DD"}`: a yearly date range, both ends inclusive, no year |
+
+Names are lowercase and exactly as shown: three letters for days and months, plus the two shorthands `weekdays` and
+`weekends` (`Mon`, `monday` and `december` are refused, and the error lists the accepted ones). A name listed twice is refused, including a day that a shorthand already covers
+(`["weekdays", "tue"]`). A list may mix `"last"` with numbers: `[1, 15, "last"]`.
+
+```json
+{ "calendar": { "weekday": ["weekdays"] } }
+{ "calendar": { "month": ["dec", "jan"] } }
+{ "calendar": { "between": { "from": "12-01", "to": "01-06" } } }
+{ "calendar": { "weekday": ["sat", "sun"], "month": ["jun", "jul", "aug"], "monthday": [1, "last"] } }
+```
+
+How it is evaluated:
+
+- **A day a month does not have never matches there.** `monthday: [31]` matches in January, March, May, July,
+  August, October and December and in no other month; 30 and 29 never match in February where it has fewer days.
+  A calendar item that can never hold is refused when the spec is validated, at the path of the `calendar`
+  item: `monthday: [30, 31]` with `month: ["feb"]`, `month: ["jan"]` with a range in June, or `monthday: [31]` with a
+  range inside April. The check tries every day of a 28 year span, so a combination that holds only rarely (Friday the
+  13th, or 29 February on a Monday) is accepted. `"last"` is the 28th, 29th, 30th or 31st, whichever ends that month.
+- **A range is compared by month and day.** `from` and `to` are both included. If `from` comes after `to` the range
+  wraps over new year: `{"from": "12-01", "to": "01-06"}` is 1 December to 6 January. `from` equal to `to` is that
+  one day each year. The dates must exist (`04-31` and `02-30` are refused, with the path of the end). `02-29` is
+  accepted and is compared as a month and day, so in a year with no 29 February, as an end it includes 28 February
+  and nothing after it, and as a start the range begins on 1 March.
+- **Which date.** Conditions are evaluated once, when the engine handles a firing, never again while the steps run.
+  The calendar date used depends on what fired:
+  - A firing of a **`time` item** is judged on the date that time was **due**, however late the engine handled it.
+    "At 23:59 on weekdays" means the occurrence's day: a 23:59 occurrence on Friday that the engine first sees at
+    00:03 on Saturday (it accepts a time up to 15 minutes late) runs, and one due on Sunday and seen at 00:03 on Monday
+    does not.
+  - Any other firing (a device or variable change, a `for` hold ending, an `every` interval) is judged on the date of
+    the engine's local wall clock when it handles it.
+  - The **time window and sun conditions** are different: they always use the moment the engine handled the firing,
+    not the due time, so the same late 23:59 firing is judged by a window as 00:03.
+  The trace's calendar node shows the date it was judged on and, for a time firing, says it is the due date. A `delay`
+  that crosses midnight does not re-check the calendar: the later steps run. A run waiting in the `queue` mode was checked when it fired, not when
+  it starts. Clock changes (daylight saving) do not shift the date: it is the local one.
+- **Never unknown.** It needs only the clock, so its verdict is always true or false.
+- **Not supported:** dates with a year, "the nth weekday of the month", cron expressions, holidays by name, and
+  timezones other than the machine's.
 
 ## `then` steps (exactly one kind per step)
 
@@ -127,6 +183,8 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   or later; `after sunset+7h, before 06:00` is overnight, and with sunset at 21:30 true only from 04:30 to
   06:00. With one end, the occurrence falling on today decides: `after sunset+7h` is true from 04:30 to
   midnight, `before sunrise-10h` from midnight to 21:00.
+- **Calendar.** A `calendar` item reads a local date and weekday (the due date for a time firing, otherwise the
+  date the engine handles the firing) and never returns unknown (see Calendar conditions above).
 - **Unknown is not false.** An `if` item that cannot be read or compared is
   "unknown": `not` of unknown is unknown, `all` is false if any item is false
   and otherwise unknown if any is, `any` is true if any item is true and

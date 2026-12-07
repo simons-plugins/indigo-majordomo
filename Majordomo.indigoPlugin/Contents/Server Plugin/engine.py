@@ -13,7 +13,7 @@ import copy
 import functools
 import threading
 from collections import deque
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from engine_conditions import FALSE, TRUE, evaluate
@@ -59,6 +59,13 @@ def _locked(method):
                 self._depth -= 1
 
     return wrapper
+
+
+def _due_day(fired_by: dict):
+    """The date a time item's firing was due (calendar conditions are judged on it); None for any other firing."""
+    if fired_by.get("kind") == "time" and isinstance(fired_by.get("occurrence"), str):
+        return datetime.fromisoformat(fired_by["occurrence"]).date()
+    return None
 
 
 class Engine:
@@ -307,7 +314,7 @@ class Engine:
         if not self._live(auto) or auto.tripped:
             return
         trace = Trace(auto.id, now, fired_by, auto.spec["then"])
-        verdict, tree = evaluate(auto.spec.get("if", []), self.world, now)
+        verdict, tree = evaluate(auto.spec.get("if", []), self.world, now, _due_day(fired_by))
         trace.conditions = plain(tree)
         if verdict != TRUE:
             trace.outcome = "conditions_false" if verdict == FALSE else "conditions_unknown"
