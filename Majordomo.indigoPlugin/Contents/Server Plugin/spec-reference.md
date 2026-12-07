@@ -90,8 +90,8 @@ unknown key is refused.
 | `monthday` | non-empty list of whole numbers 1 to 31, and `"last"` for the last day of the month |
 | `between` | `{"from": "MM-DD", "to": "MM-DD"}`: a yearly date range, both ends inclusive, no year |
 
-Names are lowercase, three letters, exactly as shown (`Mon`, `monday` and `december` are refused, and the error lists
-the accepted ones). A name listed twice is refused, including a day that a shorthand already covers
+Names are lowercase and exactly as shown: three letters for days and months, plus the two shorthands `weekdays` and
+`weekends` (`Mon`, `monday` and `december` are refused, and the error lists the accepted ones). A name listed twice is refused, including a day that a shorthand already covers
 (`["weekdays", "tue"]`). A list may mix `"last"` with numbers: `[1, 15, "last"]`.
 
 ```json
@@ -105,18 +105,27 @@ How it is evaluated:
 
 - **A day a month does not have never matches there.** `monthday: [31]` matches in January, March, May, July,
   August, October and December and in no other month; 30 and 29 never match in February where it has fewer days.
-  A calendar item that can never hold (`monthday: [30, 31]` with `month: ["feb"]`) is refused when the spec is
-  validated, at the `monthday` path. `"last"` is the 28th, 29th, 30th or 31st, whichever ends that month.
+  A calendar item that can never hold is refused when the spec is validated, at the path of the `calendar`
+  item: `monthday: [30, 31]` with `month: ["feb"]`, `month: ["jan"]` with a range in June, or `monthday: [31]` with a
+  range inside April. The check tries every day of a 28 year span, so a combination that holds only rarely (Friday the
+  13th, or 29 February on a Monday) is accepted. `"last"` is the 28th, 29th, 30th or 31st, whichever ends that month.
 - **A range is compared by month and day.** `from` and `to` are both included. If `from` comes after `to` the range
   wraps over new year: `{"from": "12-01", "to": "01-06"}` is 1 December to 6 January. `from` equal to `to` is that
   one day each year. The dates must exist (`04-31` and `02-30` are refused, with the path of the end). `02-29` is
   accepted and is compared as a month and day, so in a year with no 29 February, as an end it includes 28 February
   and nothing after it, and as a start the range begins on 1 March.
-- **Which date.** The date and weekday are those of the engine's local wall clock when it evaluates the conditions,
-  the same clock the time window uses. Conditions are evaluated once, when the engine handles a firing, never again
-  while the steps run. So a `time` of `23:59` seen at 23:59:30 uses that day; the same firing seen at 00:03, which
-  the engine still accepts inside its 15 minute grace, uses the new day. A `delay` that crosses midnight does not
-  re-check the calendar: the later steps run. A run waiting in the `queue` mode was checked when it fired, not when
+- **Which date.** Conditions are evaluated once, when the engine handles a firing, never again while the steps run.
+  The calendar date used depends on what fired:
+  - A firing of a **`time` item** is judged on the date that time was **due**, however late the engine handled it.
+    "At 23:59 on weekdays" means the occurrence's day: a 23:59 occurrence on Friday that the engine first sees at
+    00:03 on Saturday (it accepts a time up to 15 minutes late) runs, and one due on Sunday and seen at 00:03 on Monday
+    does not.
+  - Any other firing (a device or variable change, a `for` hold ending, an `every` interval) is judged on the date of
+    the engine's local wall clock when it handles it.
+  - The **time window and sun conditions** are different: they always use the moment the engine handled the firing,
+    not the due time, so the same late 23:59 firing is judged by a window as 00:03.
+  The trace's calendar node shows the date it was judged on and, for a time firing, says it is the due date. A `delay`
+  that crosses midnight does not re-check the calendar: the later steps run. A run waiting in the `queue` mode was checked when it fired, not when
   it starts. Clock changes (daylight saving) do not shift the date: it is the local one.
 - **Never unknown.** It needs only the clock, so its verdict is always true or false.
 - **Not supported:** dates with a year, "the nth weekday of the month", cron expressions, holidays by name, and
@@ -174,8 +183,8 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   or later; `after sunset+7h, before 06:00` is overnight, and with sunset at 21:30 true only from 04:30 to
   06:00. With one end, the occurrence falling on today decides: `after sunset+7h` is true from 04:30 to
   midnight, `before sunrise-10h` from midnight to 21:00.
-- **Calendar.** A `calendar` item reads the date and weekday of the engine's local time when it handles a firing
-  and never returns unknown (see Calendar conditions above).
+- **Calendar.** A `calendar` item reads a local date and weekday (the due date for a time firing, otherwise the
+  date the engine handles the firing) and never returns unknown (see Calendar conditions above).
 - **Unknown is not false.** An `if` item that cannot be read or compared is
   "unknown": `not` of unknown is unknown, `all` is false if any item is false
   and otherwise unknown if any is, `any` is true if any item is true and
