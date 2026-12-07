@@ -49,6 +49,9 @@ the device is moved, and tags and types are not always shown.
 * **A changed setting** swaps the prefix for each device: if its name still starts with the prefix recorded earlier, that
   is removed and the new one added; if the person has renamed it away from the old prefix, the new one is just put in front
   (when it is not blank). A blank setting removes the old prefix where it is still present.
+* **A rename can be replayed safely.** It is written to the ledger entry first (`renaming`, the new name and the prefix it
+  applies, then cleared) and made after that. If that write fails nothing is renamed. If a later write fails, the next
+  pass finds the device already has the recorded name and takes the rename as done.
 * **Devices whose spec file is gone or failing** are renamed too: the device is what people see, whatever state the spec is in.
 * **After a lost or unreadable ledger**, the devices found are taken as already carrying the prefix (the plugin cannot tell
   whether a person renamed them), so none is renamed. A genuine upgrade (an entry with no `prefix`) is renamed.

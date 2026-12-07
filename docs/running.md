@@ -175,7 +175,9 @@ in its place; one you have renamed away from it just has the new prefix put in f
 prefix where it is still there). A name another device has (case ignored) gets the automation id added, then a number if that is taken too. If Indigo refuses a rename, it is
 a persistent problem (`device:rename:<automation id>`), is tried again every few seconds, and does not affect whether the
 rule runs. Devices whose spec file is gone or failing are renamed too. After a lost ledger the devices found are taken as already
-carrying the prefix, so none is renamed. The log line is `renamed the device of automation 'Xmas trees on' (xmas-trees-on) to 'Rule: Xmas trees on'`.
+carrying the prefix, so none is renamed. A rename is written to the ledger entry first (`renaming`: the new name and the prefix it applies) and made after that; if the
+ledger cannot be written, nothing is renamed and the problem is reported, and if the final write fails the next pass sees
+the device already has that name and records it instead of renaming again. The log line is `renamed the device of automation 'Xmas trees on' (xmas-trees-on) to 'Rule: Xmas trees on'`.
 The decision is [ADR-0005](adr/0005-automation-devices-carry-a-name-prefix.md).
 
 ### The ledger, the first run and a lost ledger

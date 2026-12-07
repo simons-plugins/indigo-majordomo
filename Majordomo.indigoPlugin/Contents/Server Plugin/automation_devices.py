@@ -100,6 +100,7 @@ class Ledger:
         self.status = "missing"  # missing (no file), ok, or bad (unreadable, corrupt, wrong shape, or newer)
         self.error: Optional[str] = None  # why the file could not be read
         self.write_error: Optional[str] = None  # why the last write failed (cleared by the next one that works)
+        self.dirty = False  # the last write failed, so the file is behind memory: it is written again on a later pass
         self.degraded = False  # the ledger could not be trusted: a rule with no device and no entry is not given one
         self.aside: Optional[str] = None
 
@@ -117,7 +118,7 @@ class Ledger:
                 if not isinstance(value, dict) or not isinstance(value.get("deviceId"), (int, type(None))) or \
                         value.get("start") not in ("on", "off") or any(
                             k in value and not isinstance(value[k], bool) for k in ("on", "waiting")) or \
-                        not isinstance(value.get("prefix", ""), str):
+                        not isinstance(value.get("prefix", ""), str) or not self._valid_renaming(value):
                     raise ValueError(f"the entry for {key!r} is not valid")
                 rules[str(key)] = dict(value)
             self.upgrade_names = [str(n) for n in data["upgradeNames"]]
@@ -128,6 +129,13 @@ class Ledger:
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             self.status = "bad"
             self.error = f"the ledger {self.path} could not be used ({type(exc).__name__}: {exc})"
+
+    @staticmethod
+    def _valid_renaming(entry: dict) -> bool:
+        """The optional pending rename: a dict of two strings, `to` (the name) and `prefix` (the prefix it applies)."""
+        pending = entry.get("renaming")
+        return pending is None and "renaming" not in entry or (
+            isinstance(pending, dict) and isinstance(pending.get("to"), str) and isinstance(pending.get("prefix"), str))
 
     def keep_aside(self) -> Optional[str]:
         """Copy the bad file next to itself (never over an earlier copy). Returns the new name, or None."""
@@ -143,7 +151,8 @@ class Ledger:
             self.error = f"{self.error}; it could not be kept aside either ({exc})"
             return None
 
-    def save(self) -> None:
+    def save(self) -> bool:
+        """Write the file; True when it reached the disk. A failure is kept in `write_error` and `dirty`."""
         text = json.dumps({"version": LEDGER_VERSION, "upgradeNames": sorted(self.upgrade_names), "rules": self.rules},
                           indent=1, sort_keys=True)
         temp = self.path + ".tmp"
@@ -151,9 +160,11 @@ class Ledger:
             with open(temp, "w", encoding="utf-8") as handle:
                 handle.write(text)
             os.replace(temp, self.path)
-            self.write_error = None
+            self.write_error, self.dirty = None, False
+            return True
         except OSError as exc:
-            self.write_error = f"could not write {self.path}: {type(exc).__name__}: {exc}"
+            self.write_error, self.dirty = f"could not write {self.path}: {type(exc).__name__}: {exc}", True
+            return False
 
 
 class Rule:
@@ -606,13 +617,17 @@ class DeviceManager:
         The ledger entry's `prefix` is what was last applied; a missing key means never. A rename a person made since is
         respected: it is only undone for the old prefix when the name still starts with it. A device that cannot be
         looked up is left alone (the device checks report it). A rename that fails is a reported problem, is not
-        recorded, and is tried again; it never touches whether the rule runs."""
+        recorded, and is tried again; it never touches whether the rule runs.
+
+        A rename is written down first (`renaming`: the name and the prefix it applies) and only then made, so that a
+        ledger write that fails afterwards cannot make the next pass repeat it: if the device already has that name the
+        rename completed. If the first write fails, nothing is renamed."""
         entry = self.ledger.rules.get(rule.auto_id)
         if entry is None or rule.dev_id is None or rule.device != D_PRESENT:
             return
-        wanted, applied = self._settings().prefix, entry.get("prefix")
+        wanted, pending = self._settings().prefix, entry.get("renaming")
         key = f"device:rename:{rule.auto_id}"
-        if applied == wanted:
+        if pending is None and entry.get("prefix") == wanted:
             self._problems.resolved(key, now)
             return
         try:
@@ -620,21 +635,39 @@ class DeviceManager:
             current = dev.name
         except Exception:
             return
+        if pending is not None:  # an earlier pass wrote its rename down: did it happen?
+            if current == pending["to"]:
+                entry["prefix"] = pending["prefix"]
+            del entry["renaming"]
+            self.ledger.save()
+        applied = entry.get("prefix")
+        if applied == wanted:
+            self._problems.resolved(key, now)
+            return
         try:
-            base = current[len(applied):] if applied and current.startswith(applied) else current
-            target = base if not wanted or base.startswith(wanted) else wanted + base
+            stripped = bool(applied) and current.startswith(applied)
+            base = current[len(applied):] if stripped else current
+            # A prefix the plugin recorded and finds on the name is replaced outright; otherwise a name that already
+            # starts with the new prefix is not given it twice.
+            target = wanted + base if stripped or (wanted and not base.startswith(wanted)) else base
             if target and target != current:
                 new_name = self._free_name(target, rule.auto_id, own_id=rule.dev_id)
+                entry["renaming"] = {"to": new_name, "prefix": wanted}
+                if not self.ledger.save():
+                    raise OSError(f"the ledger could not be written first ({self.ledger.write_error})")
                 dev.name = new_name
                 dev.replaceOnServer()
                 self._log.info(f"renamed the device of automation {rule.name!r} ({rule.auto_id}) to {new_name!r}")
         except Exception as exc:
+            if entry.pop("renaming", None) is not None:
+                self.ledger.save()
             self._problems.failed(key, f"automation {rule.name!r} ({rule.auto_id}): its device could not be renamed "
                                   f"to carry the name prefix ({type(exc).__name__}: {exc}); the rule is not affected; "
                                   "it is tried again", now, exc)
             return
         entry["prefix"] = wanted
-        self.ledger.save()
+        entry.pop("renaming", None)
+        self.ledger.save()  # if this fails the file still holds `renaming`, and it is written again on a later pass
         self._problems.resolved(key, now)
 
     def _free_name(self, wanted: str, auto_id: str, own_id: Optional[int] = None) -> str:
@@ -856,6 +889,8 @@ class DeviceManager:
             self._update_problems(rule, engine, now)
             if rule.dev_id is not None:
                 self._write(rule, engine, mono, now)
+        if retry and self.ledger.dirty:
+            self.ledger.save()  # a write that failed is made again, whatever the in-memory state says
         if self.ledger.write_error:
             self._problems.failed("devices ledger", self.ledger.write_error, now)
         else:

@@ -274,3 +274,150 @@ def test_a_lookup_that_fails_inside_the_rename_leaves_everything_alone_and_is_re
     indigo.devices.broken = set()
     advance(p, clock, 5, 3)
     assert names(indigo) == {"a": "Rule: Porch"}
+
+
+# -- replacing the recorded prefix directly, and a rename that is safe to replay -----------------------------------------
+
+
+def still_running(p, clock, indigo):
+    assert status(indigo, "a") == "on" and p.engine.summary("a")["switched"] is True
+    before = len(ran(p, "a"))
+    fire(p, clock)
+    advance(p, clock, 1)
+    assert len(ran(p, "a")) == before + 1
+
+
+def break_saves(p):
+    """A real write failure: the ledger writes a temporary file next to itself, and a directory is in its way."""
+    os.makedirs(p._devices.ledger.path + ".tmp", exist_ok=True)
+
+
+def mend_saves(p):
+    os.rmdir(p._devices.ledger.path + ".tmp")
+
+
+def test_the_recorded_prefix_is_replaced_even_when_the_rest_of_the_name_starts_with_the_new_one(indigo, tmp_path, clock):
+    start(indigo, tmp_path, clock, {}, {"a": log_rule("a", name="Auto: Porch")})
+    assert names(indigo) == {"a": "Rule: Auto: Porch"}
+    p = restart(indigo, tmp_path, clock, {"namePrefix": "Auto: "})
+    # a recorded prefix found on the name is replaced outright, so the spec's own "Auto: " stays part of the name
+    assert names(indigo) == {"a": "Auto: Auto: Porch"} and ledger(p)["rules"]["a"]["prefix"] == "Auto: "
+    still_running(p, clock, indigo)
+
+
+def test_no_doubling_still_holds_for_a_first_migration_and_a_blank_recorded_prefix(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {"namePrefix": ""}, {"a": log_rule("a", name="Rule: Mine")})
+    p = restart(indigo, tmp_path, clock)  # blank recorded, the device already starts with the new prefix
+    assert names(indigo) == {"a": "Rule: Mine"} and ledger(p)["rules"]["a"]["prefix"] == RULE
+    assert indigo.replace_calls == []
+
+
+def test_a_completed_rename_whose_final_save_failed_is_not_repeated_after_a_restart(indigo, tmp_path, clock, monkeypatch):
+    start(indigo, tmp_path, clock, {}, {"a": log_rule("a", name="Porch")})
+    import conftest
+    real = conftest.ManagedDevice._commit_name
+    holder = {}
+
+    def commit_then_break(dev, name):
+        real(dev, name)
+        break_saves(holder["p"])  # the pending record was written; the final save will not be
+
+    monkeypatch.setattr(conftest.ManagedDevice, "_commit_name", commit_then_break)
+    p = new_plugin(indigo, tmp_path, clock, {"namePrefix": "Rule: Lights "})
+    holder["p"] = p
+    settle(p, clock)
+    advance(p, clock, 5, 2)
+    assert names(indigo) == {"a": "Rule: Lights Porch"}
+    on_disk = json.load(open(p._devices.ledger.path, encoding="utf-8"))["rules"]["a"]
+    assert on_disk["renaming"] == {"to": "Rule: Lights Porch", "prefix": "Rule: Lights "} and on_disk["prefix"] == RULE
+    monkeypatch.undo()
+    mend_saves(p)
+    calls = len(indigo.replace_calls)
+    p2 = restart(indigo, tmp_path, clock, {"namePrefix": "Rule: Lights "})
+    assert names(indigo) == {"a": "Rule: Lights Porch"} and len(indigo.replace_calls) == calls
+    entry = ledger(p2)["rules"]["a"]
+    assert entry["prefix"] == "Rule: Lights " and "renaming" not in entry
+    still_running(p2, clock, indigo)
+
+
+def test_a_final_save_that_failed_is_retried_on_a_later_pass(indigo, tmp_path, clock, monkeypatch):
+    start(indigo, tmp_path, clock, {}, {"a": log_rule("a", name="Porch")})
+    import conftest
+    real = conftest.ManagedDevice._commit_name
+    holder = {}
+    monkeypatch.setattr(conftest.ManagedDevice, "_commit_name",
+                        lambda dev, name: (real(dev, name), break_saves(holder["p"])))
+    p = new_plugin(indigo, tmp_path, clock, {"namePrefix": "Auto: "})
+    holder["p"] = p
+    settle(p, clock)
+    monkeypatch.undo()
+    mend_saves(p)
+    advance(p, clock, 5, 3)
+    entry = ledger(p)["rules"]["a"]
+    assert entry["prefix"] == "Auto: " and "renaming" not in entry
+    still_running(p, clock, indigo)
+
+
+def test_a_pending_record_that_cannot_be_saved_means_no_rename_a_problem_and_a_retry(indigo, tmp_path, clock):
+    start(indigo, tmp_path, clock, {}, {"a": log_rule("a", name="Porch")})
+    p = new_plugin(indigo, tmp_path, clock, {"namePrefix": "Auto: "})
+    break_saves(p)
+    settle(p, clock)
+    advance(p, clock, 5, 2)
+    assert names(indigo) == {"a": "Rule: Porch"} and indigo.replace_calls == []
+    assert "device:rename:a" in problem_keys(p)
+    assert status(indigo, "a") == "on" and p.engine.summary("a")["switched"] is True
+    mend_saves(p)
+    advance(p, clock, 5, 3)
+    assert names(indigo) == {"a": "Auto: Porch"} and "device:rename:a" not in problem_keys(p)
+    assert ledger(p)["rules"]["a"]["prefix"] == "Auto: " and "renaming" not in ledger(p)["rules"]["a"]
+    still_running(p, clock, indigo)
+
+
+def test_a_pending_record_whose_name_differs_is_dropped_and_the_normal_rule_applies(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a", name="Porch")})
+    path = p._devices.ledger.path
+    data = json.load(open(path, encoding="utf-8"))
+    data["rules"]["a"]["renaming"] = {"to": "Auto: Porch", "prefix": "Auto: "}
+    json.dump(data, open(path, "w", encoding="utf-8"))
+    device_of(indigo, "a").name = "Hand name"  # a person renamed it before the rename ever happened
+    p = restart(indigo, tmp_path, clock, {"namePrefix": "Auto: "})
+    assert names(indigo) == {"a": "Auto: Hand name"}
+    entry = ledger(p)["rules"]["a"]
+    assert entry["prefix"] == "Auto: " and "renaming" not in entry
+    still_running(p, clock, indigo)
+
+
+def test_a_pending_record_that_completed_still_honours_a_setting_changed_meanwhile(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a", name="Porch")})
+    path = p._devices.ledger.path
+    data = json.load(open(path, encoding="utf-8"))
+    data["rules"]["a"]["renaming"] = {"to": "Rule: Porch", "prefix": "Auto: "}  # name equals `to`: it completed
+    json.dump(data, open(path, "w", encoding="utf-8"))
+    p = restart(indigo, tmp_path, clock, {"namePrefix": "Auto: "})
+    assert names(indigo) == {"a": "Rule: Porch"}  # recorded prefix becomes "Auto: ", which the name lacks: put in front
+    assert ledger(p)["rules"]["a"]["prefix"] == "Auto: "
+
+
+def test_a_pending_lookup_that_fails_changes_nothing(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a", name="Porch")})
+    path = p._devices.ledger.path
+    data = json.load(open(path, encoding="utf-8"))
+    data["rules"]["a"]["renaming"] = {"to": "Rule: Porch", "prefix": "Auto: "}
+    json.dump(data, open(path, "w", encoding="utf-8"))
+    p = new_plugin(indigo, tmp_path, clock, {"namePrefix": "Auto: "})
+    rule = p._devices.rules["a"]
+    indigo.devices.broken = {device_of(indigo, "a").id}
+    p._devices._apply_prefix(rule, clock())
+    assert "renaming" in json.load(open(path, encoding="utf-8"))["rules"]["a"] and indigo.replace_calls == []
+
+
+@pytest.mark.parametrize("bad", ["x", 5, {"to": 1, "prefix": ""}, {"to": "a"}, {"prefix": ""}, {"to": "a", "prefix": None}])
+def test_a_malformed_pending_record_makes_the_ledger_bad(indigo, tmp_path, clock, bad):
+    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a")})
+    path = p._devices.ledger.path
+    data = json.load(open(path, encoding="utf-8"))
+    data["rules"]["a"]["renaming"] = bad
+    json.dump(data, open(path, "w", encoding="utf-8"))
+    p2 = new_plugin(indigo, tmp_path, clock, {})
+    assert p2._devices.ledger.status == "bad" and os.path.exists(path + ".bad")
