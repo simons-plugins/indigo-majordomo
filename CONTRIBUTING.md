@@ -77,7 +77,10 @@ produced when the code could not do its job.
 ## Tests
 
 - `python3 -m pytest tests -q`. The suite needs no Indigo server and no credentials.
-- `indigo` is mocked with `unittest.mock`.
+- `indigo` is replaced by a hand-written fake in `tests/conftest.py` (not `unittest.mock`). The fake must not be
+  more forgiving than the documented API: only documented command names exist (a wrong-case name raises
+  `AttributeError`), and its `indigo.Dict` refuses the keys and values the real one refuses and lacks the methods
+  the real one lacks. If you teach the fake something, cite the documentation page for it.
 - For a bug: write a test that reproduces it, then fix it.
 - Test the failure paths, not only the happy one. For each promise a function
   makes, ask "when could this return nothing and be wrong?" and test that.

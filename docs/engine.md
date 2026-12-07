@@ -15,7 +15,8 @@ reads a clock: every entry point takes `now`.
 |---|---|
 | `load_automation(spec, now)` | Load or replace one; `InvalidSpec` if it fails `validate_spec`. Reads each watched value once (see below). Others untouched. |
 | `remove_automation(id)` | Remove one: abandons its runs, returns its final trace list, drops its traces. `KeyError` if not loaded. |
-| `on_device_state(device_id, state, value, now)` | A watched device state has (possibly) changed. |
+| `on_device_state(device_id, state, value, now)` | A watched device state has (possibly) changed. A thin wrapper over `on_device_states`. |
+| `on_device_states(device_id, {state: value}, now)` | One device update changed these watched states, all at once. An automation fires at most once for the update, whichever of its `when` items match; the first matching item in spec order is the one in `fired_by`. A `for` hold that had already run its time is still a firing of its own. |
 | `on_variable(variable_id, value, now)` | A watched variable has (possibly) changed. |
 | `tick(now)` | Advance time: time and interval triggers, `for` timers, `delay` steps, queued runs. |
 | `watched()` | The device states and variables to subscribe to (enabled automations only). |
@@ -219,7 +220,7 @@ The steps run only when the result is **true**. False and unknown both mean
 
 ## Steps and modes
 
-Steps run in order through the world. A `delay` suspends the run; `tick` (or any
+Steps run in order through the world. A step's status `ok` means the world *accepted* it (Indigo took the command), not that the device did it: the engine cannot see the effect, and the result text says what is known. A `delay` suspends the run; `tick` (or any
 later call that reaches the run) resumes it once the time has passed. Every delay
 in a run waits, counted from when that delay step starts. The engine never blocks.
 

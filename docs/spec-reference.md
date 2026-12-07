@@ -81,11 +81,11 @@ Identical `after` and `before` is an error: the window would be empty.
 |---|---|
 | turn a device | `device`, `turn`: `"on"`, `"off"` or `"toggle"` |
 | dim a device | `device`, `brightness`: whole number 0 to 100 |
-| set a heating target | `device`, `heat_setpoint`: number |
-| set a cooling target | `device`, `cool_setpoint`: number |
+| set a heating target | `device`, `heat_setpoint`: whole number (a current limit, see below) |
+| set a cooling target | `device`, `cool_setpoint`: whole number (a current limit, see below) |
 | set a variable | `variable`, `set`: string |
 | run an action group | `action_group`: reference |
-| run a plugin's action | `plugin_action`: `{"plugin_id": str, "action_id": str, "device"?: reference, "props"?: object}` |
+| run a plugin's action | `plugin_action`: `{"plugin_id": str, "action_id": str, "device"?: reference, "props"?: object}`. `props` must be what an `indigo.Dict` accepts: booleans, numbers, strings, and lists or objects of those (nested), never `null`; keys are ASCII with no spaces, start with a letter and do not start with `xml` |
 | wait | `delay`: duration |
 | write to the event log | `log`: non-empty string |
 | notify | `notify`: `{"message": non-empty str, "title"?: str, "via"?: route name, or non-empty list of route names}` |
@@ -131,6 +131,10 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   "unknown": `not` of unknown is unknown, `all` is false if any item is false
   and otherwise unknown if any is, `any` is true if any item is true and
   otherwise unknown if any is. Only a true result runs the steps.
+- **One update, one firing.** When one device update changes several states an automation watches, the
+  automation fires at most once for that update; the first matching `when` item (in spec order) is recorded.
+- **Step results.** A step marked `ok` was accepted by Indigo; the effect is not checked. A plugin action is
+  "dispatched": Indigo does not say whether the other plugin acted, or whether the action id exists.
 - **Step failure.** If a step fails the remaining steps do not run and the trace
   shows which step failed and why.
 - **`mode`.** Matters only when a `delay` keeps a run open: `skip` ignores the new
@@ -155,6 +159,7 @@ reference checks ask Indigo about each device, variable and action group:
 | no such object | the id does not exist |
 | name differs | the id exists but is named differently in Indigo (apply time only; both names are shown) |
 | no such state | the device exists but has no state of that name (the available states are listed) |
+| unsupported | the device exists but cannot do what a step asks (a brightness step on a relay, a setpoint on a lamp) |
 | could not be checked | the lookup itself failed; this says nothing about whether the object exists, and the spec is not accepted until it can be checked |
 
 Checked: devices (and the states named), variables, action groups, plugin actions
@@ -162,16 +167,22 @@ and the notify routes named in `via` (a notify with no `via` uses the default
 route and is not checked). Names are not checked when the plugin loads a file
 from its folder: a rename in Indigo never stops an automation.
 
-- A plugin action is checked by its plugin only: the plugin must be installed
-  and enabled. Indigo gives no way to list another plugin's action ids, so a
-  wrong `action_id` is found only when the step runs. A plugin that is installed
-  but not enabled is reported as "could not be checked" (it may not have started
-  yet) and the file is tried again.
+- A plugin action is checked by its plugin only: the plugin must be installed and enabled. Indigo gives no
+  way to list another plugin's action ids, so a wrong `action_id` is **not** found at load or at run time: the
+  step is "dispatched" and Indigo does not report that the other plugin ignored it. A plugin that is installed
+  but not enabled is reported as "could not be checked" (it may not have started yet) and the file is tried again.
 - The only notify route is `log`. Any other name is reported as not found.
+- A step needs a device that can do it (problem kind `unsupported`, at the step): `brightness` needs a dimmer
+  device, `heat_setpoint` and `cool_setpoint` need a thermostat device, and `turn` (on, off, toggle) needs a device
+  that has an on state. If that cannot be looked up it is "could not be checked", never "unsupported".
 
 Not checked yet:
 
-- Whether a device supports a step. A `heat_setpoint` step on a device with no
-  heating validates.
+- Whether a thermostat supports heating or cooling specifically (only that it is a thermostat).
 - A condition on another automation's state. It is not implemented; the spec
   has no way to write one yet.
+
+Current limits:
+
+- Setpoints must be whole numbers. Indigo documents the setpoint value as an integer and a fractional value has
+  not been tried on a server, so a spec with `19.5` is rejected for now.

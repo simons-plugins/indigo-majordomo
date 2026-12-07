@@ -1,7 +1,8 @@
-"""Plugin wiring: callbacks, the loop, trace lines, status.json, and the two coffee examples end to end."""
+"""Plugin wiring: callbacks, the single worker loop, trace lines, status.json, and the coffee examples end to end."""
 
 import json
 import logging
+import math
 import os
 import shutil
 import types
@@ -15,38 +16,48 @@ from engine_trace import Trace
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
 T0 = datetime(2026, 12, 7, 12, 0, 0)
+PLUGIN_ID = "com.simons-plugins.indigo-majordomo"
 
 
 class Clock:
     def __init__(self):
         self.now = T0
+        self.reads = 0
 
     def __call__(self):
+        self.reads += 1
         return self.now
 
 
 class FakeEngine:
+    """Records what the loop hands it. `calls` is every call, so a test can prove the callbacks made none."""
+
     def __init__(self, watched):
         self._watched = watched
-        self.device_events, self.variable_events, self.ticks = [], [], []
+        self.calls, self.device_events, self.variable_events, self.ticks = [], [], [], []
         self.explode = None
+        self.explode_on = None
 
     def watched(self):
         return self._watched
 
-    def on_device_state(self, device_id, state, value, now):
+    def _call(self, name, now):
+        self.calls.append(name)
         if self.explode:
             raise self.explode
-        self.device_events.append((device_id, state, value, now))
+
+    def on_device_states(self, device_id, states, now):
+        self._call("on_device_states", now)
+        if self.explode_on and self.explode_on(device_id):
+            raise RuntimeError("this event cannot be handled")
+        self.device_events.append((device_id, states, now))
 
     def on_variable(self, variable_id, value, now):
-        if self.explode:
-            raise self.explode
+        self._call("on_variable", now)
         self.variable_events.append((variable_id, value, now))
 
     def tick(self, now):
-        if self.explode:
-            raise self.explode
+        self._call("tick", now)
         self.ticks.append(now)
 
     def traces(self, automation_id):
@@ -61,7 +72,7 @@ def clock():
 @pytest.fixture
 def plugin(indigo, tmp_path, clock):
     indigo.server.install_folder = str(tmp_path)
-    p = plugin_module.Plugin("com.simons-plugins.indigo-majordomo", "Majordomo", "2026.1.0", {})
+    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.1.0", {})
     p._clock = clock
     assert p.startup() is None
     return p
@@ -76,9 +87,24 @@ def var(var_id, value):
 
 
 def with_fake_engine(plugin, watched=None):
-    plugin.engine = FakeEngine(watched or Watched(frozenset({(5, "a")}), frozenset({9})))
-    plugin._watched = plugin.engine.watched()
+    plugin.engine = FakeEngine(watched or Watched(frozenset({(5, "a"), (5, "c")}), frozenset({9})))
+    plugin._refresh_watched()
     return plugin.engine
+
+
+def advance(plugin, clock, seconds=0.2, cycles=1):
+    for _ in range(cycles):
+        clock.now += timedelta(seconds=seconds)
+        plugin._cycle()
+
+
+def settle(plugin, clock):
+    """Two scans five seconds apart: a new file is processed on the second scan that finds it unchanged."""
+    advance(plugin, clock, 5, 2)
+
+
+def error_records(caplog):
+    return [r for r in caplog.records if r.levelno >= logging.ERROR]
 
 
 def write_example(plugin, name):
@@ -86,99 +112,153 @@ def write_example(plugin, name):
         data = json.load(handle)
     for step in data["then"]:
         step["notify"]["via"] = "log"
-    with open(os.path.join(plugin.store.folder, name), "w", encoding="utf-8") as handle:
+    write_spec(plugin, name[:-5], data)
+
+
+def write_spec(plugin, stem, data):
+    with open(os.path.join(plugin.store.folder, stem + ".json"), "w", encoding="utf-8") as handle:
         json.dump(data, handle)
 
 
-# -- startup -----------------------------------------------------------------------------------------
+def variable_spec(stem, var_id=9, then=None):
+    return {"id": stem, "name": stem.title(), "when": [{"variable": {"id": var_id, "name": "v"}, "changes": True}],
+            "then": then or [{"log": f"{stem} ran"}]}
 
 
-def test_startup_subscribes_creates_folder_and_has_no_super_call(plugin, indigo, tmp_path):
+# -- startup -----------------------------------------------------------------------------------------------
+
+
+def test_startup_subscribes_creates_folder_and_the_plugin_has_no_lock(plugin, indigo, tmp_path):
     assert indigo.devices.subscribed and indigo.variables.subscribed
-    folder = tmp_path / "Preferences" / "Plugins" / "com.simons-plugins.indigo-majordomo" / "automations"
-    assert folder.is_dir()
+    assert (tmp_path / "Preferences" / "Plugins" / PLUGIN_ID / "automations").is_dir()
+    assert not hasattr(plugin, "_lock")
 
 
 def test_startup_returns_a_message_when_the_folder_cannot_be_made(indigo, tmp_path):
     (tmp_path / "Preferences").write_text("a file, not a folder")
     indigo.server.install_folder = str(tmp_path)
-    p = plugin_module.Plugin("com.simons-plugins.indigo-majordomo", "Majordomo", "2026.1.0", {})
+    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.1.0", {})
     assert "automations folder" in p.startup()
 
 
-# -- callbacks -----------------------------------------------------------------------------------------
+# -- callbacks: filter and queue, never the engine ------------------------------------------------------------
 
 
-def test_device_updated_forwards_only_watched_states_that_changed(plugin):
+def test_callbacks_never_call_the_engine_and_the_loop_delivers_with_its_own_now(plugin, clock):
     engine = with_fake_engine(plugin)
-    plugin.deviceUpdated(dev(5, a=1, b=1), dev(5, a=2, b=2))  # a watched and changed; b not watched
-    plugin.deviceUpdated(dev(5, a=2), dev(5, a=2))  # watched, unchanged
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    plugin.variableUpdated(var(9, "x"), var(9, "y"))
+    assert engine.calls == [] and plugin._queue.qsize() == 2
+    clock.now = T0 + timedelta(seconds=7)  # the time the loop comes round, not the time of the callback
+    plugin._cycle()
+    assert engine.device_events == [(5, {"a": 2}, clock.now)]
+    assert engine.variable_events == [(9, "y", clock.now)]
+
+
+def test_a_pass_reads_the_clock_once_so_everything_in_it_shares_one_now(plugin, clock):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    clock.reads = 0
+    plugin._cycle()
+    assert clock.reads == 1
+
+
+def test_one_update_changing_two_watched_states_is_one_event(plugin, clock):
+    engine = with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=1, b=1, c=1), dev(5, a=2, b=2, c=2))  # b is not watched
+    plugin._cycle()
+    assert [e[:2] for e in engine.device_events] == [(5, {"a": 2, "c": 2})]
+
+
+def test_only_watched_changed_states_of_the_right_device_are_queued(plugin):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=2), dev(5, a=2))  # unchanged
     plugin.deviceUpdated(dev(6, a=1), dev(6, a=2))  # another device with a state of the same name
-    plugin.deviceUpdated(dev(5, a=1), dev(5, b=2))  # watched state absent from the new device
-    assert engine.device_events == [(5, "a", 2, T0)]
-    assert plugin.base_calls == ["deviceUpdated"] * 4  # the base implementation is always called
+    plugin.deviceUpdated(dev(5, b=1), dev(5, b=2))  # a state nobody watches
+    assert plugin._queue.qsize() == 0
+    assert plugin.base_calls == ["deviceUpdated"] * 3  # the base implementation is always called
 
 
-def test_device_updated_state_new_on_the_device_counts_as_changed(plugin):
+@pytest.mark.parametrize("old, new, queued", [
+    (1, True, True), (True, 1, True), (0, False, True), (1, 1.0, True), ("1", 1, True),
+    (1, 1, False), ("x", "x", False), (None, None, False), (math.nan, math.nan, False), (1.5, 1.5, False),
+])
+def test_the_prefilter_compares_type_as_well_as_value(plugin, old, new, queued):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=old), dev(5, a=new))
+    assert (plugin._queue.qsize() == 1) is queued
+
+
+def test_a_state_missing_from_the_old_device_counts_as_changed(plugin, caplog):
     engine = with_fake_engine(plugin)
     plugin.deviceUpdated(dev(5), dev(5, a=3))
-    assert [e[:3] for e in engine.device_events] == [(5, "a", 3)]
+    plugin._cycle()
+    assert [e[:2] for e in engine.device_events] == [(5, {"a": 3})] and error_records(caplog) == []
 
 
-def test_variable_updated_forwards_only_watched_changed_variables(plugin):
-    engine = with_fake_engine(plugin)
-    plugin.variableUpdated(var(9, "x"), var(9, "y"))
+def test_a_state_missing_from_the_new_device_is_skipped_without_an_exception(plugin, caplog):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=1), dev(5, b=2))
+    assert plugin._queue.qsize() == 0 and error_records(caplog) == [] and plugin.problems.current() == []
+
+
+def test_variable_updates_forward_only_watched_changed_variables(plugin):
+    with_fake_engine(plugin)
     plugin.variableUpdated(var(9, "y"), var(9, "y"))
     plugin.variableUpdated(var(8, "x"), var(8, "y"))
-    assert engine.variable_events == [(9, "y", T0)]
-    assert plugin.base_calls == ["variableUpdated"] * 3
+    assert plugin._queue.qsize() == 0
+    assert plugin.base_calls == ["variableUpdated"] * 2
 
 
-def test_callbacks_before_the_first_scan_are_ignored(indigo):
+def test_callbacks_before_the_first_scan_do_nothing_and_log_nothing(indigo, caplog):
     p = plugin_module.Plugin("x", "Majordomo", "1", {})
     p.deviceUpdated(dev(5, a=1), dev(5, a=2))
     p.variableUpdated(var(9, "a"), var(9, "b"))
+    assert p._queue.qsize() == 0 and error_records(caplog) == [] and p.problems.current() == []
 
 
-def test_exception_inside_the_engine_does_not_propagate_and_is_logged(plugin, caplog):
-    engine = with_fake_engine(plugin)
-    engine.explode = RuntimeError("engine blew up")
-    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
-    plugin.variableUpdated(var(9, "x"), var(9, "y"))
-    messages = [r for r in caplog.records if r.exc_info]
-    assert len(messages) == 2 and "engine blew up" in str(messages[0].exc_info[1])
+def test_a_callback_that_fails_does_not_raise_and_logs_one_traceback_not_one_per_call(plugin, caplog):
+    caplog.set_level(logging.INFO)
+    with_fake_engine(plugin)
+    broken = types.SimpleNamespace(id=5, name="d", states=None)  # `in None` raises TypeError
+    for _ in range(5):
+        plugin.deviceUpdated(dev(5, a=1), broken)
+    assert len([r for r in caplog.records if r.exc_info]) == 1
+    current = plugin.problems.current()[0]
+    assert current["key"] == "callback deviceUpdated" and current["count"] == 5
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))  # a good call clears it
+    assert plugin.problems.current() == [] and any("cleared" in r.getMessage() for r in caplog.records)
 
 
-def test_base_implementation_that_raises_is_logged_and_forwarding_still_happens(plugin, caplog):
-    engine = with_fake_engine(plugin)
+def test_a_base_implementation_that_raises_is_a_problem_and_queueing_still_happens(plugin, caplog, monkeypatch):
+    with_fake_engine(plugin)
 
     def boom(self, a, b):
         raise RuntimeError("base failed")
 
-    plugin_module.indigo.PluginBase.deviceUpdated, saved = boom, plugin_module.indigo.PluginBase.deviceUpdated
-    try:
-        plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
-    finally:
-        plugin_module.indigo.PluginBase.deviceUpdated = saved
-    assert engine.device_events and any(r.exc_info for r in caplog.records)
+    monkeypatch.setattr(plugin_module.indigo.PluginBase, "deviceUpdated", boom)
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    assert plugin._queue.qsize() == 1 and any(r.exc_info for r in caplog.records)
 
 
-# -- the loop ----------------------------------------------------------------------------------------------
-
-
-def test_loop_survives_a_failing_tick_and_still_scans_and_writes_status(plugin, caplog, clock):
+def test_more_than_the_queue_limit_drops_the_oldest_and_is_reported(plugin, clock, monkeypatch):
     engine = with_fake_engine(plugin)
-    engine.explode = RuntimeError("tick failed")
-    scans = []
-    plugin.store.rescan = lambda: scans.append(1)
+    monkeypatch.setattr(plugin_module, "MAX_QUEUE", 3)
+    for i in range(5):
+        plugin.deviceUpdated(dev(5, a=i), dev(5, a=i + 10))
+    assert plugin._queue.qsize() == 3
     plugin._cycle()
-    assert scans == [1] and any(r.exc_info for r in caplog.records)
-    clock.now += timedelta(seconds=1)
-    plugin._cycle()
-    assert scans == [1]  # not due again yet, and nothing raised
+    assert [e[1]["a"] for e in engine.device_events] == [12, 13, 14]  # the two oldest were dropped
+    assert plugin.problems.current()[0]["key"] == "event queue overflow" and "2 device" in \
+        plugin.problems.current()[0]["message"]
+    advance(plugin, clock)  # no more drops: it clears
+    assert plugin.problems.current() == []
 
 
-def test_run_concurrent_thread_loops_until_stopped(plugin):
+# -- the loop ---------------------------------------------------------------------------------------------------
+
+
+def test_run_concurrent_thread_loops_every_fifth_of_a_second_until_stopped(plugin):
     engine = with_fake_engine(plugin)
     calls = []
 
@@ -189,42 +269,149 @@ def test_run_concurrent_thread_loops_until_stopped(plugin):
 
     plugin.sleep = sleep
     plugin.runConcurrentThread()
-    assert calls == [1, 1, 1] and len(engine.ticks) == 3
+    assert calls == [0.2, 0.2, 0.2] and len(engine.ticks) == 1  # three passes inside one second: one tick
 
 
-def test_a_failing_rescan_does_not_stop_the_tick_or_the_loop(plugin, caplog):
+def test_the_engine_ticks_once_a_second_and_the_folder_is_rescanned_every_five(plugin, clock):
+    engine = with_fake_engine(plugin)
+    scans = []
+    plugin.store.rescan = lambda now: scans.append(now)
+    for _ in range(51):
+        plugin._cycle()
+        clock.now += timedelta(seconds=0.2)
+    assert len(engine.ticks) == 11 and [(t - T0).total_seconds() for t in engine.ticks][:3] == [0, 1.0, 2.0]
+    assert [(t - T0).total_seconds() for t in scans] == [5.0, 10.0]  # the startup scan was the one at 0
+
+
+def test_a_failing_tick_logs_one_traceback_not_one_per_pass_and_stops_nothing_else(plugin, clock, caplog):
+    engine = with_fake_engine(plugin)
+    engine.explode = RuntimeError("tick failed")
+    scans = []
+    plugin.store.rescan = lambda now: scans.append(now)
+    advance(plugin, clock, 0.2, 30)
+    assert len(scans) == 1 and len([r for r in caplog.records if r.exc_info]) == 1
+    current = [p for p in plugin.problems.current() if p["key"] == "engine tick"]
+    assert current and current[0]["count"] == 6 and "tick failed" in current[0]["message"]
+    engine.explode = None
+    advance(plugin, clock, 1)
+    assert plugin.problems.current() == []
+
+
+def test_a_failing_rescan_does_not_stop_the_tick(plugin, clock):
     engine = with_fake_engine(plugin)
 
-    def boom():
+    def boom(now):
         raise RuntimeError("scan failed")
 
     plugin.store.rescan = boom
-    plugin._cycle()
-    assert len(engine.ticks) == 1 and any("scan failed" in str(r.exc_info[1]) for r in caplog.records if r.exc_info)
+    advance(plugin, clock, 5)
+    assert engine.ticks and plugin.problems.current()[0]["key"] == "scanning the automations folder"
 
 
-def test_rescan_runs_every_five_seconds_not_every_cycle(plugin, clock):
-    with_fake_engine(plugin)
-    scans = []
-    plugin.store.rescan = lambda: scans.append(clock.now)
-    for _ in range(11):
-        plugin._cycle()
-        clock.now += timedelta(seconds=1)
-    assert scans == [T0, T0 + timedelta(seconds=5), T0 + timedelta(seconds=10)]
-
-
-def test_engine_calls_take_now_inside_the_plugin_lock(plugin, clock):
+def test_a_failing_status_write_does_not_stop_the_loop(plugin, clock, monkeypatch):
     engine = with_fake_engine(plugin)
+
+    def boom(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(plugin_module.os, "replace", boom)
+    advance(plugin, clock, 5, 3)
+    assert len(engine.ticks) >= 3
+    assert any(p["key"] == "writing status.json" for p in plugin.problems.current())
+
+
+def test_one_event_that_cannot_be_handled_does_not_lose_the_others(plugin, clock):
+    engine = with_fake_engine(plugin, Watched(frozenset({(5, "a"), (6, "a")}), frozenset()))
+    engine.explode_on = lambda device_id: device_id == 5
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    plugin.deviceUpdated(dev(6, a=1), dev(6, a=2))
+    plugin._cycle()
+    assert [e[0] for e in engine.device_events] == [6]
+    assert plugin.problems.current()[0]["key"] == "engine event"
+
+
+def test_a_reporter_failure_is_its_own_problem_and_the_event_was_still_delivered(plugin, clock, caplog):
+    engine = with_fake_engine(plugin)
+
+    def boom(automations, now):
+        raise RuntimeError("bug in reporting")
+
+    plugin.reporter.report = boom
+    plugin.deviceUpdated(dev(5, a=1), dev(5, a=2))
+    plugin._cycle()
+    assert engine.device_events
+    messages = [r.getMessage() for r in error_records(caplog)]
+    assert messages == ["reporting traces failed: RuntimeError: bug in reporting"]
+    assert not any("could not" in m or "refused" in m for m in messages)
+
+
+def test_a_reporter_failure_during_a_load_leaves_the_automation_loaded_and_listed(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "0")
+    write_spec(plugin, "ghost", variable_spec("ghost"))
+
+    def boom(automations, now):
+        raise RuntimeError("bug in reporting")
+
+    plugin.reporter.report = boom
+    settle(plugin, clock)
+    assert list(plugin.store.loaded()) == ["ghost"] and list(plugin.engine._autos) == ["ghost"]
+    assert plugin.store.failed_files() == []
+    os.remove(os.path.join(plugin.store.folder, "ghost.json"))
+    advance(plugin, clock, 5)
+    assert plugin.engine._autos == {} and plugin.store.loaded() == {}
+
+
+def test_the_watched_set_is_refreshed_after_each_load_so_an_update_during_a_scan_is_not_dropped(plugin, indigo,
+                                                                                                    clock):
+    indigo.add_device(5, "d5", temp=1)
+    indigo.add_device(6, "d6", temp=1)
+    for stem, dev_id in (("a", 5), ("b", 6)):
+        write_spec(plugin, stem, {"id": stem, "name": stem, "when": [{"device": {"id": dev_id, "name": "d"},
+                                                                      "state": "temp", "above": 5}],
+                                  "then": [{"log": "x"}]})
+    advance(plugin, clock, 5)  # first sight of both files
     seen = []
-    clock_now = clock.__call__
 
-    def locked_clock():
-        seen.append(plugin._lock.locked())
-        return clock_now()
+    def hook(key):
+        if key == 6 and not seen:  # the store is about to check b, after it has loaded a
+            plugin.deviceUpdated(dev(5, temp=1), dev(5, temp=9))
+            seen.append(plugin._queue.qsize())
 
-    plugin._clock = locked_clock
-    plugin._with_now(engine.tick)
-    assert seen == [True]
+    indigo.devices.hook = hook
+    advance(plugin, clock, 5)
+    assert seen == [1]  # queued, not dropped, although the scan was still going
+
+
+# -- trace lines through the plugin --------------------------------------------------------------------------------
+
+
+def test_a_failing_step_gives_one_error_record_naming_the_automation(plugin, indigo, clock, caplog):
+    indigo.add_variable(9, "v", "0")
+    indigo.fail["variable.updateValue"] = RuntimeError("server refused")
+    write_spec(plugin, "setter", variable_spec("setter", then=[{"variable": {"id": 9, "name": "v"}, "set": "1"}]))
+    settle(plugin, clock)
+    plugin.variableUpdated(var(9, "0"), var(9, "5"))
+    advance(plugin, clock)
+    advance(plugin, clock)
+    errors = [r.getMessage() for r in error_records(caplog)]
+    assert len(errors) == 1 and "Setter" in errors[0] and "setter" in errors[0]
+    assert "step 1 (variable)" in errors[0] and "server refused" in errors[0]
+
+
+def test_a_run_abandoned_by_a_removal_gets_its_abandoned_line_and_the_removal_line_says_so(plugin, indigo, clock,
+                                                                                              caplog):
+    indigo.add_variable(9, "v", "0")
+    write_spec(plugin, "slow", variable_spec("slow", then=[{"log": "one"}, {"delay": "5m"}, {"log": "two"}]))
+    settle(plugin, clock)
+    plugin.variableUpdated(var(9, "0"), var(9, "1"))
+    advance(plugin, clock)
+    os.remove(os.path.join(plugin.store.folder, "slow.json"))
+    caplog.set_level(logging.INFO)
+    advance(plugin, clock, 5)
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("'Slow' (slow): abandoned: automation removed" in line for line in lines)
+    assert any("abandoned after step 1 of 3" in line for line in lines)
+    assert plugin.engine._autos == {}
 
 
 # -- trace lines ---------------------------------------------------------------------------------------------
@@ -339,70 +526,207 @@ def test_the_same_line_for_two_automations_is_not_limited(reporter, caplog):
     assert len(caplog.records) == 2
 
 
-# -- status.json --------------------------------------------------------------------------------------------------
+
+
+def test_an_unknown_outcome_is_logged_at_warning_never_hidden(reporter, caplog):
+    engine, rep = reporter
+    engine.items = [make_trace("something_new")]
+    rep.report({"a": {"name": "Alpha"}}, T0)
+    assert caplog.records[-1].levelno == logging.WARNING
+
+
+def test_suppressed_repeats_are_counted_on_the_next_line_for_that_automation(reporter, caplog):
+    engine, rep = reporter
+    autos = {"a": {"name": "Alpha"}}
+    engine.items = [make_trace("skipped_busy", detail="busy")]
+    rep.report(autos, T0)
+    for i in range(3):
+        engine.items.append(make_trace("skipped_busy", detail="busy"))
+        rep.report(autos, T0 + timedelta(seconds=10 * (i + 1)))
+    assert len(caplog.records) == 1
+    engine.items.append(make_trace("skipped_busy", detail="busy"))
+    rep.report(autos, T0 + timedelta(seconds=70))
+    assert len(caplog.records) == 2
+    assert caplog.records[-1].getMessage().endswith("(3 more like the last in the past minute)")
+    engine.items.append(make_trace("skipped_busy", detail="busy"))
+    rep.report(autos, T0 + timedelta(seconds=140))
+    assert "more like" not in caplog.records[-1].getMessage()  # the count was reset
+
+
+def test_a_trace_is_marked_reported_only_after_its_line_was_written(reporter, caplog):
+    engine, rep = reporter
+    caplog.set_level(logging.INFO)
+    engine.items = [make_trace("ran")]
+    real = rep._log
+
+    class Failing:
+        def log(self, level, line):
+            raise OSError("log unavailable")
+
+    rep._log = Failing()
+    with pytest.raises(OSError):
+        rep.report({"a": {"name": "Alpha"}}, T0)
+    rep._log = real
+    rep.report({"a": {"name": "Alpha"}}, T0 + timedelta(seconds=1))
+    assert [r.getMessage() for r in caplog.records if r.name == "reporter"] == [
+        "automation 'Alpha' (a): ran"]
+
+
+def test_traces_of_a_removed_automation_are_reported_once(reporter, caplog):
+    engine, rep = reporter
+    trace = make_trace("abandoned", detail="automation removed")
+    rep.report_removed("a", "Alpha", [trace], T0)
+    rep.report_removed("a", "Alpha", [trace], T0 + timedelta(minutes=5))
+    assert len([r for r in caplog.records if r.name == "reporter"]) == 2  # a removed trace is not remembered
+
+
+# -- status.json ---------------------------------------------------------------------------------------------------
 
 
 def status_path(plugin):
     return os.path.join(plugin._prefs_folder, "status.json")
 
 
-def test_status_json_is_valid_atomic_and_lists_failed_files(plugin, indigo, clock, monkeypatch):
-    indigo.add_device(5, "Dev", temp=1)
-    shutil.copy(os.path.join(EXAMPLES, "freezer-too-warm.json"), plugin.store.folder)
-    with open(os.path.join(plugin.store.folder, "broken.json"), "w") as handle:
-        handle.write('{"id": "broken"')
-    replaced = []
-    real_replace = os.replace
+def read_status(plugin):
+    with open(status_path(plugin), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def replace_spy(monkeypatch):
+    writes = []
+    real = os.replace
 
     def spy(src, dst):
-        replaced.append((src, dst, os.path.exists(src)))
-        real_replace(src, dst)
+        writes.append((src, dst, os.path.exists(src)))
+        real(src, dst)
 
     monkeypatch.setattr(plugin_module.os, "replace", spy)
-    plugin._cycle()
-    with open(status_path(plugin), encoding="utf-8") as handle:
-        data = json.load(handle)
-    assert replaced == [(status_path(plugin) + ".tmp", status_path(plugin), True)]
-    assert not os.path.exists(status_path(plugin) + ".tmp")
-    assert [f["file"] for f in data["failed_files"]] == sorted(
-        f["file"] for f in data["failed_files"]) and "broken.json" in [f["file"] for f in data["failed_files"]]
-    broken = next(f for f in data["failed_files"] if f["file"] == "broken.json")
-    assert broken["problems"][0]["path"] and broken["problems"][0]["message"]
+    return writes
 
 
-def test_status_is_written_at_most_every_five_seconds_and_only_when_it_changed(plugin, clock, monkeypatch):
-    writes = []
-    real_replace = os.replace
-    monkeypatch.setattr(plugin_module.os, "replace", lambda src, dst: (writes.append(dst), real_replace(src, dst)))
-    plugin._cycle()
-    assert len(writes) == 1
+def test_status_json_describes_a_loaded_automation_failed_and_ignored_files_and_the_plugin(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "0")
+    write_spec(plugin, "calm", dict(variable_spec("calm"), enabled=False))
     with open(os.path.join(plugin.store.folder, "broken.json"), "w") as handle:
-        handle.write("{")
-    clock.now += timedelta(seconds=1)
-    plugin._cycle()
-    assert len(writes) == 1  # changed, but not due yet
-    clock.now += timedelta(seconds=5)
-    plugin._cycle()
+        handle.write('{"id": "broken"')
+    with open(os.path.join(plugin.store.folder, "notes.txt"), "w") as handle:
+        handle.write("x")
+    settle(plugin, clock)
+    data = read_status(plugin)
+    assert data["running"] is True and data["plugin_version"] == "2026.1.0"
+    assert data["started_at"] == T0.isoformat() and data["written_at"] == clock.now.isoformat()
+    assert data["folder"] == plugin.store.folder and data["folder_error"] is None and data["problems"] == []
+    calm = data["automations"]["calm"]
+    assert calm["file"] == "calm.json" and calm["enabled"] is False
+    assert calm["summary"]["kept"] == 0 and calm["summary"]["tripped"] is False and calm["traces"] == []
+    broken = data["failed_files"][0]
+    assert broken["file"] == "broken.json" and broken["since"] and broken["problems"][0]["path"]
+    assert data["ignored_files"] == [{"file": "notes.txt", "reason": data["ignored_files"][0]["reason"]}]
+    assert ".json" in data["ignored_files"][0]["reason"]
+
+
+def test_status_traces_are_the_last_ten_with_the_summary_covering_all(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "0")
+    write_spec(plugin, "busy", variable_spec("busy"))
+    settle(plugin, clock)
+    for i in range(15):
+        plugin.variableUpdated(var(9, str(i)), var(9, str(i + 1)))
+        advance(plugin, clock, 1)
+    advance(plugin, clock, 5)
+    entry = read_status(plugin)["automations"]["busy"]
+    assert len(entry["traces"]) == 10 and entry["summary"]["kept"] == 15
+    assert all(t["outcome"] == "ran" for t in entry["traces"])
+
+
+def test_status_is_written_atomically_through_a_temp_file(plugin, clock, monkeypatch):
+    writes = replace_spy(monkeypatch)
+    advance(plugin, clock, 5)
+    assert writes == [(status_path(plugin) + ".tmp", status_path(plugin), True)]
+    assert not os.path.exists(status_path(plugin) + ".tmp")
+    json.loads(open(status_path(plugin), encoding="utf-8").read())
+
+
+def test_status_is_checked_every_five_seconds_written_on_change_and_as_a_heartbeat(plugin, clock, monkeypatch):
+    writes = replace_spy(monkeypatch)
+    advance(plugin, clock, 5)
+    assert len(writes) == 1
+    with open(os.path.join(plugin.store.folder, "notes.txt"), "w") as handle:
+        handle.write("x")
+    advance(plugin, clock, 1, 2)  # something visible has changed, but the check is not due yet
+    assert len(writes) == 1
+    advance(plugin, clock, 1, 4)  # at +6 the folder scan sees notes.txt, at +10 the status is checked
+    assert len(writes) == 2 and read_status(plugin)["ignored_files"][0]["file"] == "notes.txt"
+    advance(plugin, clock, 5, 8)  # 40 seconds, nothing changes
     assert len(writes) == 2
-    clock.now += timedelta(seconds=5)
-    plugin._cycle()
-    assert len(writes) == 2  # due, but unchanged
+    advance(plugin, clock, 5, 4)  # past 60 seconds since the last write: a heartbeat
+    assert len(writes) == 3
+    assert read_status(plugin)["written_at"] == clock.now.isoformat()
 
 
-# -- end to end -----------------------------------------------------------------------------------------------------
+def test_shutdown_writes_the_status_once_more_with_running_false(plugin, clock):
+    advance(plugin, clock, 5)
+    assert read_status(plugin)["running"] is True
+    clock.now += timedelta(seconds=1)
+    plugin.shutdown()
+    data = read_status(plugin)
+    assert data["running"] is False and data["written_at"] == clock.now.isoformat()
+
+
+def test_one_bad_automation_entry_becomes_an_error_and_the_rest_are_still_written(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "0")
+    write_spec(plugin, "good", variable_spec("good"))
+    write_spec(plugin, "odd", variable_spec("odd"))
+    settle(plugin, clock)
+    real = plugin.engine.summary
+
+    def summary(auto_id):
+        if auto_id == "odd":
+            raise RuntimeError("summary unavailable")
+        return real(auto_id)
+
+    plugin.engine.summary = summary
+    advance(plugin, clock, 5, 2)
+    data = read_status(plugin)
+    assert data["automations"]["odd"] == {"error": "RuntimeError: summary unavailable"}
+    assert data["automations"]["good"]["file"] == "good.json"
+
+
+def test_status_lists_the_current_problems_with_since_and_count(plugin, clock):
+    engine = with_fake_engine(plugin)
+    engine.explode = RuntimeError("tick failed")
+    advance(plugin, clock, 1, 6)
+    problems = read_status(plugin)["problems"]
+    assert problems[0]["key"] == "engine tick" and problems[0]["since"] == (T0 + timedelta(seconds=1)).isoformat()
+    assert problems[0]["count"] == 6 and "tick failed" in problems[0]["message"]
+
+
+# -- end to end ------------------------------------------------------------------------------------------------------
+
+
+def test_an_update_changing_two_watched_states_of_one_automation_runs_it_once(plugin, indigo, clock):
+    indigo.add_device(5, "lamp", onOffState=False, brightnessLevel=0)
+    write_spec(plugin, "lamp", {"id": "lamp", "name": "lamp", "when": [
+        {"device": {"id": 5, "name": "lamp"}, "state": "onOffState", "becomes": True},
+        {"device": {"id": 5, "name": "lamp"}, "state": "brightnessLevel", "above": 0}],
+        "then": [{"log": "lamp came on"}]})
+    settle(plugin, clock)
+    plugin.deviceUpdated(dev(5, onOffState=False, brightnessLevel=0), dev(5, onOffState=True, brightnessLevel=60))
+    advance(plugin, clock)
+    assert indigo.server.logged.count("lamp came on") == 1
 
 
 def test_coffee_examples_end_to_end(plugin, indigo, clock):
-    indigo.add_device(542294765, "Lelit Bianca monitor", tankPercentUsed=65, pumpSecondsSinceRefill=120)
+    indigo.add_device(542294765, "Lelit Bianca monitor", kind="sensor", tankPercentUsed=65,
+                      pumpSecondsSinceRefill=120)
     write_example(plugin, "coffee-tank-low.json")
     write_example(plugin, "coffee-tank-refilled.json")
-    plugin._rescan()
+    settle(plugin, clock)
     assert sorted(plugin.store.loaded()) == ["coffee-tank-low", "coffee-tank-refilled"]
-    assert plugin._watched.device_states == {(542294765, "tankPercentUsed"), (542294765, "pumpSecondsSinceRefill")}
+    assert plugin._watch[0] == {542294765: frozenset({"tankPercentUsed", "pumpSecondsSinceRefill"})}
 
     def update(before, after):
-        clock.now += timedelta(seconds=1)
         plugin.deviceUpdated(dev(542294765, **before), dev(542294765, **after))
+        advance(plugin, clock)
 
     low = "Coffee machine: Tank is about 30% from empty. Refill soon."
     update({"tankPercentUsed": 65, "pumpSecondsSinceRefill": 120},
@@ -417,8 +741,7 @@ def test_coffee_examples_end_to_end(plugin, indigo, clock):
            {"tankPercentUsed": 75, "pumpSecondsSinceRefill": 0})
     assert indigo.server.logged.count(refilled) == 1
     assert indigo.calls == []  # a notify via log touches no device
-    plugin._cycle()
-    with open(status_path(plugin), encoding="utf-8") as handle:
-        status = json.load(handle)
+    advance(plugin, clock, 5)
+    status = read_status(plugin)
     assert status["automations"]["coffee-tank-low"]["traces"][-1]["outcome"] == "ran"
     assert status["automations"]["coffee-tank-low"]["file"] == "coffee-tank-low.json"
