@@ -172,9 +172,10 @@ devices are renamed once, during the normal pass, and the ledger entry records t
 is renamed once per prefix value: a name you change by hand afterwards is kept, and a name that already starts with the
 prefix is not doubled. When you change the setting, a device whose name still starts with the old prefix gets the new one
 in its place; one you have renamed away from it just has the new prefix put in front (a blank setting removes the old
-prefix where it is still there). A name another device has gets the automation id added. If Indigo refuses a rename, it is
+prefix where it is still there). A name another device has (case ignored) gets the automation id added, then a number if that is taken too. If Indigo refuses a rename, it is
 a persistent problem (`device:rename:<automation id>`), is tried again every few seconds, and does not affect whether the
-rule runs. The log line is `renamed the device of automation 'Xmas trees on' (xmas-trees-on) to 'Rule: Xmas trees on'`.
+rule runs. Devices whose spec file is gone or failing are renamed too. After a lost ledger the devices found are taken as already
+carrying the prefix, so none is renamed. The log line is `renamed the device of automation 'Xmas trees on' (xmas-trees-on) to 'Rule: Xmas trees on'`.
 The decision is [ADR-0005](adr/0005-automation-devices-carry-a-name-prefix.md).
 
 ### The ledger, the first run and a lost ledger

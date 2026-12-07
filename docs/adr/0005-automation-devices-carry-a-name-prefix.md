@@ -11,6 +11,9 @@ informed: none
 ---
 # ADR-0005: Automation devices carry a name prefix
 
+This amends ADR-0004's "named after the automation": the device is named after the automation with a prefix. ADR-0004 is
+not edited.
+
 ## Context and Problem Statement
 
 Each automation is an Indigo relay device (ADR-0004). The plugin makes it in a "Majordomo" folder, but people move and
@@ -46,7 +49,11 @@ the device is moved, and tags and types are not always shown.
 * **A changed setting** swaps the prefix for each device: if its name still starts with the prefix recorded earlier, that
   is removed and the new one added; if the person has renamed it away from the old prefix, the new one is just put in front
   (when it is not blank). A blank setting removes the old prefix where it is still present.
-* **A clash** with another device's name gets the automation id added, as when a device is made.
+* **Devices whose spec file is gone or failing** are renamed too: the device is what people see, whatever state the spec is in.
+* **After a lost or unreadable ledger**, the devices found are taken as already carrying the prefix (the plugin cannot tell
+  whether a person renamed them), so none is renamed. A genuine upgrade (an entry with no `prefix`) is renamed.
+* **A clash** with another device's name (compared without regard to case) gets the automation id added, then a number
+  after it, until the name is free; the same applies when a device is made.
 * **A failed rename** is a persistent problem (`device:rename:<automation id>`), is not recorded, and is tried again every
   few seconds. It never changes whether the rule runs or what its switch says. A device that cannot be looked up is left
   alone; the existing device checks report that.
@@ -60,6 +67,10 @@ the device is moved, and tags and types are not always shown.
   name (references by id are not affected).
 * Bad, because a device renamed by hand to something that already starts with the prefix is indistinguishable from one
   the plugin named.
+
+* Neutral, because three things are not verified on a live server: that a rename through `replaceOnServer` leaves the
+  device's states untouched, how a server reports a duplicate name (the tests assume an error is raised), and whether a
+  text field keeps trailing whitespace (the default `Rule: ` depends on it).
 
 ### Confirmation
 

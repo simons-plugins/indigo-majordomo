@@ -365,8 +365,11 @@ class DeviceManager:
                         "runs": (rule.base_last[0], rule.base_last[1], rule.base_count)}
         self._by_device[dev.id] = rule.auto_id
         if entry is None:
+            # No entry: a lost or bad ledger. The device is taken as already carrying the prefix, so a name a person
+            # gave it is not undone (an entry that exists without a `prefix` is a real upgrade and is renamed).
             self.ledger.rules[rule.auto_id] = {"deviceId": dev.id, "origin": "new", "start": "on" if rule.on else "off",
-                                               "on": rule.on, "waiting": rule.waiting}
+                                               "on": rule.on, "waiting": rule.waiting,
+                                               "prefix": self._settings().prefix}
             self.ledger.save()
         elif entry.get("deviceId") != dev.id:  # a crash between creating the device and writing its id
             entry["deviceId"] = dev.id
@@ -621,7 +624,7 @@ class DeviceManager:
             base = current[len(applied):] if applied and current.startswith(applied) else current
             target = base if not wanted or base.startswith(wanted) else wanted + base
             if target and target != current:
-                new_name = self._free_name(target, rule.auto_id)
+                new_name = self._free_name(target, rule.auto_id, own_id=rule.dev_id)
                 dev.name = new_name
                 dev.replaceOnServer()
                 self._log.info(f"renamed the device of automation {rule.name!r} ({rule.auto_id}) to {new_name!r}")
@@ -634,13 +637,21 @@ class DeviceManager:
         self.ledger.save()
         self._problems.resolved(key, now)
 
-    def _free_name(self, wanted: str, auto_id: str) -> str:
+    def _free_name(self, wanted: str, auto_id: str, own_id: Optional[int] = None) -> str:
+        """`wanted`, else with the automation id added, else with a number after it. Names are compared without regard
+        to case, and the rule's own device (`own_id`) does not count as a clash."""
         names = set()
         try:
-            names = {d.name for d in self._ind.devices}
+            names = {d.name.lower() for d in self._ind.devices if d.id != own_id}
         except Exception as exc:  # the clash check is a courtesy: a real clash fails the create and is reported
             self._log.debug(f"could not list device names: {exc}")
-        return wanted if wanted not in names else f"{wanted} ({auto_id})"
+        if wanted.lower() not in names:
+            return wanted
+        candidate, n = f"{wanted} ({auto_id})", 1
+        while candidate.lower() in names:
+            n += 1
+            candidate = f"{wanted} ({auto_id} {n})"
+        return candidate
 
     def _folder(self) -> Optional[int]:
         """The id of the device folder, made when missing. Only what the folders page documents is used: `name in
@@ -731,6 +742,7 @@ class DeviceManager:
 
     def _device_gone(self, rule: Rule, now) -> None:
         self._by_device.pop(rule.dev_id, None)
+        self._problems.resolved(f"device:rename:{rule.auto_id}", now)  # no device left to rename
         rule.dev_id, rule.device, rule.written = None, D_MISSING, {}
         self._set_intent(rule, False, False)
         self._sync_engine(rule, now)
@@ -965,6 +977,7 @@ class DeviceManager:
         for key in list(rule.active):
             self._problems.resolved(key, now)
         rule.active = {}
+        self._problems.resolved(f"device:rename:{rule.auto_id}", now)
 
     def problem_text(self, rule: Rule, engine) -> str:
         """The one reason shown on the device and in status.json, empty when there is none."""

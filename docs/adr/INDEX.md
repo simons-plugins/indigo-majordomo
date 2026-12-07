@@ -10,6 +10,6 @@ An Accepted ADR is never edited; a new ADR supersedes it.
 * [ADR-0003](0003-no-llm-inside-the-plugin.md) - The plugin makes no LLM calls; the user's own AI client authors (accepted)
 
 * [ADR-0004](0004-each-automation-is-an-indigo-device-with-a-soft-gate.md) - Each automation is an Indigo device, and its switch is a soft gate (accepted)
-* [ADR-0005](0005-automation-devices-carry-a-name-prefix.md) - Automation devices carry a name prefix (accepted)
+* [ADR-0005](0005-automation-devices-carry-a-name-prefix.md) - Automation devices carry a name prefix (accepted; amends the naming in ADR-0004)
 
 <!-- adrlogstop -->
