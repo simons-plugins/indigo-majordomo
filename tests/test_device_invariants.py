@@ -674,3 +674,103 @@ def test_recreate_missing_during_a_failing_upgrade_creation_does_not_stop_a_rule
     advance(p, clock, 1, 2)
     fire(p, clock)
     assert ran(p, "a") and p.engine.summary("a")["switched"] is True
+
+
+# == mutants the first version of these tests let through =======================================================
+
+
+def test_i2_a_rule_that_loads_while_the_device_listing_fails_is_off_then_decided_as_the_upgrade_when_it_works(
+        indigo, tmp_path, clock):
+    folder = folder_of(tmp_path)
+    folder.mkdir(parents=True)
+    (folder / "a.json").write_text(json.dumps(device_rule("a")))
+    real_iter = type(indigo.devices).iter
+    state = {"fail": True}
+
+    def flaky(self, filter=""):
+        if state["fail"]:
+            raise RuntimeError("server busy")
+        return real_iter(self, filter)
+
+    type(indigo.devices).iter = flaky
+    try:
+        p = new_plugin(indigo, tmp_path, clock, {"startMode": "off"})
+        advance(p, clock, 1, 8)
+        assert "a" in p.store.loaded() and p.engine.summary("a")["switched"] is False
+        assert [m for m in indigo.managed if m[0] == "device.create"] == []
+        assert "devices list" in problem_keys(p)
+        state["fail"] = False
+        advance(p, clock, 1, 4)
+    finally:
+        type(indigo.devices).iter = real_iter
+    assert status(indigo, "a") == "on" and p.engine.summary("a")["switched"] is True
+    assert ledger(p)["rules"]["a"]["origin"] == "upgrade" and "devices list" not in problem_keys(p)
+
+
+def test_a_switch_event_for_a_device_the_plugin_does_not_know_is_a_warning_not_an_error(indigo, tmp_path, clock, caplog):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    p._control_event(("switch", 424242, True))
+    advance(p, clock, 0.2, 2)
+    assert "does not know which automation" in caplog.text and p.problems.current() == []
+
+
+def test_i6_a_refused_switch_on_leaves_no_intent_behind_so_the_spec_coming_back_is_waiting(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a")})
+    good = (folder_of(tmp_path) / "a.json").read_text()
+    (folder_of(tmp_path) / "a.json").write_text("{typo")
+    settle(p, clock)
+    advance(p, clock, 5, 2)
+    switch(p, clock, indigo, "a", "TurnOn")  # refused
+    (folder_of(tmp_path) / "a.json").write_text(good)
+    settle(p, clock)
+    advance(p, clock, 5, 2)
+    assert status(indigo, "a") == "waiting"
+    fire(p, clock)
+    assert not ran(p, "a")
+
+
+def test_i1_switching_on_a_device_that_is_already_on_restarts_a_tripped_rule(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a")})
+    for i in range(40):
+        fire(p, clock, str(i), str(i - 1))
+    assert p.engine.summary("a")["tripped"]
+    switch(p, clock, indigo, "a", "TurnOn")
+    assert not p.engine.summary("a")["tripped"]
+    advance(p, clock, 1, 2)
+    assert status(indigo, "a") == "on"
+
+
+def test_i6_the_removal_menu_waits_for_the_first_complete_scan_even_if_the_store_knows_no_files(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a")})
+    p2 = new_plugin(indigo, tmp_path, clock, {})
+    p2.store._files.clear()  # nothing seen yet: every file would look absent
+    p2.store.first_scan_complete = False
+    p2.menuRemoveGoneDevices()
+    advance(p2, clock, 0.2, 2)
+    assert device_of(indigo, "a") is not None
+
+
+def test_recreate_missing_leaves_a_rule_whose_device_is_only_waiting_to_be_made_alone(indigo, tmp_path, clock):
+    indigo.fail["device.create"] = RuntimeError("Indigo says no")
+    p = start(indigo, tmp_path, clock, {}, {"a": device_rule("a")})
+    del indigo.fail["device.create"]
+    p.menuRecreateDevices()  # before the retry has had its turn
+    advance(p, clock, 0.2, 2)
+    assert p.engine.summary("a")["switched"] is True
+    advance(p, clock, 5, 2)
+    assert status(indigo, "a") == "on"  # made by the retry, as an upgrade: on
+    fire(p, clock)
+    assert ran(p, "a")
+
+
+def test_a_disabled_device_is_not_written_to_at_all_from_the_moment_it_is_disabled(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    advance(p, clock, 1, 3)
+    dev = device_of(indigo, "r")
+    writes = len(indigo.state_writes), len(indigo.error_writes), len(indigo.prop_writes)
+    dev.enabled = False
+    p.deviceStopComm(dev)
+    advance(p, clock, 1, 15)
+    assert (len(indigo.state_writes), len(indigo.error_writes), len(indigo.prop_writes)) == writes
+    assert p.engine.summary("r")["switched"] is False
