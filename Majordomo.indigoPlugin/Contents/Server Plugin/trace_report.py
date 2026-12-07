@@ -53,34 +53,51 @@ class TraceReporter:
         self._engine = engine
         self._seen: dict = {}  # id(trace) -> (trace, last outcome reported); the trace is held so its id stays unique
         self._said: dict = {}  # (automation id, line) -> when it was last written
+        self._held_back: dict = {}  # automation id -> how many identical lines were suppressed since its last line
 
     def report(self, automations: dict, now) -> None:
-        """`automations` is id -> {"name": ...}. Writes a line for every trace not yet reported."""
+        """`automations` is id -> {"name": ...}. Writes a line for every trace not yet reported.
+
+        A trace counts as reported only after its line was written, so a failing logger loses nothing.
+        """
         live_keys = set()
         for auto_id, info in automations.items():
             try:
                 traces = self._engine.traces(auto_id)
             except KeyError:
                 continue
-            for trace in traces:
-                key = id(trace)
-                live_keys.add(key)
-                outcome = trace.outcome
-                if outcome is None or (key in self._seen and self._seen[key][1] == outcome):
-                    continue
-                if outcome in LIVE and key in self._seen:
-                    continue
-                self._seen[key] = (trace, outcome)
-                self._write(auto_id, describe(info.get("name") or auto_id, auto_id, trace), outcome, now)
+            live_keys.update(id(t) for t in traces)
+            self._report_traces(auto_id, info.get("name") or auto_id, traces, now)
         for key in set(self._seen) - live_keys:
             del self._seen[key]
         for key in [k for k, at in self._said.items() if not 0 <= (now - at).total_seconds() < 60]:
             del self._said[key]
 
+    def report_removed(self, auto_id: str, name: str, traces: list, now) -> None:
+        """The traces of an automation that has just been removed (they are no longer in the engine)."""
+        self._report_traces(auto_id, name or auto_id, traces, now)
+        for trace in traces:
+            self._seen.pop(id(trace), None)
+
+    def _report_traces(self, auto_id: str, name: str, traces: list, now) -> None:
+        for trace in traces:
+            key, outcome = id(trace), trace.outcome
+            if outcome is None or (key in self._seen and self._seen[key][1] == outcome):
+                continue
+            if outcome in LIVE and key in self._seen:
+                continue
+            self._write(auto_id, describe(name, auto_id, trace), outcome, now)
+            self._seen[key] = (trace, outcome)  # only now: a line that could not be written is tried again
+
     def _write(self, auto_id: str, line: str, outcome: str, now) -> None:
         key = (auto_id, line)
         said = self._said.get(key)
         if said is not None and 0 <= (now - said).total_seconds() < RATE_LIMIT.total_seconds():
+            self._held_back[auto_id] = self._held_back.get(auto_id, 0) + 1
             return
-        self._said[key] = now
+        held = self._held_back.get(auto_id, 0)
+        if held:
+            line = f"{line} ({held} more like the last in the past minute)"
         self._log.log(LEVELS.get(outcome, logging.WARNING), line)
+        self._held_back.pop(auto_id, None)
+        self._said[key] = now

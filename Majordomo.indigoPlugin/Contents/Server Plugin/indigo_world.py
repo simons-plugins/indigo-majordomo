@@ -15,9 +15,11 @@ from datetime import date, datetime
 from typing import Any, Tuple
 
 from engine_world import CannotRead
-from reference_validation import DeviceInfo, LookupFailed, ReferenceNotFound
+from reference_validation import DeviceInfo, LookupFailed, ReferenceNotFound, Unsupported
 
 LOG_ROUTE = "log"
+SUN_CACHE_DAYS = 4
+SENT = "(accepted by Indigo; the effect is not checked)"
 
 
 class _Missing(Exception):
@@ -54,6 +56,7 @@ class IndigoWorld:
 
     def __init__(self, indigo):
         self._indigo = indigo
+        self._sun: dict = {}  # date -> (sunrise, sunset); successes only, the newest SUN_CACHE_DAYS days
 
     # -- reads -----------------------------------------------------------
 
@@ -66,11 +69,15 @@ class IndigoWorld:
     def read_device_state(self, device_id: int, state: str) -> Any:
         dev = self._read(self._indigo.devices, device_id, "device")
         try:
-            name = dev.name
+            name, enabled, error = dev.name, dev.enabled, dev.errorState
             present = state in dev.states
             value = dev.states[state] if present else None
         except Exception as exc:
             raise CannotRead(f"reading state {state!r} of device {device_id} failed ({_what(exc)})") from exc
+        if not enabled:  # a disabled device's states are stale: not a value to act on
+            raise CannotRead(f"device {device_id} ({name}) is disabled in Indigo, so its state may be stale")
+        if error:
+            raise CannotRead(f"device {device_id} ({name}) is in an error state ({error}), so its state may be stale")
         if not present:
             raise CannotRead(f"device {device_id} ({name}) has no state {state!r}")
         return value
@@ -83,12 +90,18 @@ class IndigoWorld:
             raise CannotRead(f"reading variable {variable_id} failed ({_what(exc)})") from exc
 
     def sun_times(self, day: date) -> Tuple[datetime, datetime]:
+        if day in self._sun:
+            return self._sun[day]
         server = self._indigo.server
         try:
             rise, sets = server.calculateSunrise(day), server.calculateSunset(day)
         except Exception as exc:
             raise CannotRead(f"Indigo's sunrise/sunset calculation failed ({_what(exc)})") from exc
-        return _naive_local(rise, "calculateSunrise"), _naive_local(sets, "calculateSunset")
+        times = _naive_local(rise, "calculateSunrise"), _naive_local(sets, "calculateSunset")
+        self._sun[day] = times
+        while len(self._sun) > SUN_CACHE_DAYS:
+            del self._sun[next(iter(self._sun))]
+        return times
 
     # -- steps -----------------------------------------------------------
 
@@ -111,6 +124,7 @@ class IndigoWorld:
             if "device" in step and key in step:
                 dev, target = step["device"], step[key]
                 kind = "heat" if key == "heat_setpoint" else "cool"
+                target = int(target)  # validation allows whole numbers only; Indigo documents an integer
                 return self._apply(step, f"set {kind} setpoint of {dev['name']!r} to {target}",
                                    lambda: getattr(ind.thermostat, call_name)(dev["id"], value=target))
         if "variable" in step and "set" in step:
@@ -134,7 +148,7 @@ class IndigoWorld:
             call()
         except Exception as exc:
             raise RuntimeError(f"{label} failed: {_what(exc)}") from exc
-        return label
+        return f"sent: {label} {SENT}"
 
     def _turn(self, step: dict) -> str:
         dev, how = step["device"], step["turn"]
@@ -163,7 +177,8 @@ class IndigoWorld:
             plugin.executeAction(action_id, **kwargs)
 
         self._apply(step, label, call)
-        return f"{label}: dispatched (Indigo does not report whether the other plugin succeeded)"
+        return (f"dispatched: {label} (Indigo does not report whether the other plugin acted, "
+                "or whether the action id exists)")
 
     def _notify(self, notify: dict) -> str:
         via = notify.get("via", LOG_ROUTE)
@@ -220,6 +235,36 @@ class IndigoResolver:
             raise ReferenceNotFound(f"plugin {plugin_id} is not installed")
         if not enabled:
             raise LookupFailed(f"plugin {plugin_id} is installed but not enabled, so its actions cannot be checked")
+
+    def check_device_step(self, device_id: int, step_kind: str) -> None:
+        """Dimmer for brightness, thermostat for setpoints, a device with an on state for on/off/toggle."""
+        ind = self._indigo
+
+        def check(dev):
+            if step_kind == "brightness":
+                if not isinstance(dev, ind.DimmerDevice):
+                    raise Unsupported("a brightness step needs a dimmer device")
+            elif step_kind in ("heat_setpoint", "cool_setpoint"):
+                if not isinstance(dev, ind.ThermostatDevice):
+                    raise Unsupported(f"a {step_kind.replace('_', ' ')} step needs a thermostat device")
+            elif step_kind == "turn":
+                if not dev.supportsOnState:
+                    raise Unsupported("on, off and toggle need a device that has an on state")
+            else:
+                raise ValueError(f"unknown device step kind {step_kind!r}")
+
+        try:
+            dev = _fetch(ind.devices, device_id, "device")
+        except _Missing as exc:
+            raise ReferenceNotFound(str(exc)) from None
+        except _Broke as exc:
+            raise LookupFailed(str(exc)) from None
+        try:
+            check(dev)
+        except Unsupported:
+            raise
+        except Exception as exc:
+            raise LookupFailed(f"reading device {device_id} failed ({_what(exc)})") from exc
 
     def check_notify_route(self, route: str) -> None:
         if route != LOG_ROUTE:

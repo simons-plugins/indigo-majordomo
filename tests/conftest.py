@@ -4,8 +4,10 @@ One module-level fake is shared; the `indigo` fixture resets it for each test. E
 `(name, args, kwargs)` in `indigo.calls`; `indigo.fail["name"] = exc` makes that command raise.
 """
 
+import copy
 import logging
 import os
+import re
 import sys
 import types
 from datetime import datetime
@@ -42,11 +44,58 @@ class PluginBase:
         self.sleeps.append(seconds)
 
 
-class FakeDict(dict):
-    """Stands in for indigo.Dict: it has `to_dict`."""
+class FakeDict:
+    """Stands in for indigo.Dict, and is no more forgiving than the documented one.
+
+    Documented (scripting/iom-concepts): values are bool, float, int, str, list or dict (never None); keys are
+    ASCII with no spaces, start with a letter, and do not start with "xml"; `to_dict()` converts. It has no
+    `pop`, `popitem`, `setdefault` or `copy`, so a call to one raises AttributeError, as it would live.
+    """
+
+    def __init__(self, initial=None):
+        self._data = {}
+        for key, value in (initial or {}).items():
+            self[key] = value
+
+    def __setitem__(self, key, value):
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z][\x21-\x7e]*", key) or key[:3].lower() == "xml":
+            raise ValueError(f"indigo.Dict refuses the key {key!r}")
+        self._check(value)
+        self._data[key] = copy.deepcopy(value)  # containers are stored as copies
+
+    def _check(self, value):
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                self._check(item)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                FakeDict({key: item})
+        elif not isinstance(value, (bool, int, float, str)):
+            raise TypeError(f"indigo.Dict cannot hold {value!r}")
+
+    def __getitem__(self, key):
+        return copy.deepcopy(self._data[key])
+
+    def __contains__(self, key):
+        return key in self._data
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def __len__(self):
+        return len(self._data)
+
+    def keys(self):
+        return self._data.keys()
+
+    def items(self):
+        return [(k, self[k]) for k in self._data]
+
+    def get(self, key, default=None):
+        return self[key] if key in self._data else default
 
     def to_dict(self):
-        return dict(self)
+        return copy.deepcopy(self._data)
 
 
 class Collection(dict):
@@ -57,14 +106,46 @@ class Collection(dict):
         self.broken = set()
         self.error = RuntimeError("database unavailable")
         self.subscribed = False
+        self.hook = None  # called with the key before every lookup
 
     def __getitem__(self, key):
+        if self.hook:
+            self.hook(key)
         if key in self.broken:
             raise self.error
         return super().__getitem__(key)
 
     def subscribeToChanges(self):
         self.subscribed = True
+
+
+COMMANDS = {
+    "device": {"turnOn", "turnOff", "toggle"},
+    "dimmer": {"setBrightness"},
+    "thermostat": {"setHeatSetpoint", "setCoolSetpoint"},
+    "variable": {"updateValue"},
+    "actionGroup": {"execute"},
+}
+
+
+class Device:
+    """Documented base properties used here: id, name, states, enabled, errorState, supportsOnState."""
+
+    def __init__(self, dev_id, name, states, supports_on_state=False):
+        self.id, self.name, self.states = dev_id, name, states
+        self.enabled, self.errorState, self.supportsOnState = True, "", supports_on_state
+
+
+class RelayDevice(Device):
+    pass
+
+
+class DimmerDevice(RelayDevice):
+    pass
+
+
+class ThermostatDevice(Device):
+    pass
 
 
 class FakePlugin:
@@ -83,12 +164,14 @@ class FakePlugin:
 
 
 class Namespace:
-    """`indigo.device`, `indigo.dimmer` ...: every attribute is a recording command."""
+    """`indigo.device`, `indigo.dimmer` ...: only the documented commands exist, and each one records its call."""
 
-    def __init__(self, owner, prefix):
-        self._owner, self._prefix = owner, prefix
+    def __init__(self, owner, prefix, names):
+        self._owner, self._prefix, self._names = owner, prefix, names
 
     def __getattr__(self, name):
+        if name.startswith("_") or name not in self._names:
+            raise AttributeError(f"indigo.{self._prefix} has no command {name!r} in the documented API")
         full = f"{self._prefix}.{name}"
 
         def command(*args, **kwargs):
@@ -106,7 +189,6 @@ class FakeServer:
         self.logged = []
         self.plugins = {}
         self.sun_error = None
-        self.plugin_error = None
 
     def getInstallFolderPath(self):
         return self.install_folder
@@ -115,8 +197,6 @@ class FakeServer:
         self.logged.append(text)
 
     def getPlugin(self, plugin_id):
-        if self.plugin_error:
-            raise self.plugin_error
         return self.plugins.setdefault(plugin_id, FakePlugin(installed=False, enabled=False))
 
     def calculateSunrise(self, day):
@@ -133,6 +213,7 @@ class FakeServer:
 class FakeIndigo(types.ModuleType):
     PluginBase = PluginBase
     Dict = FakeDict
+    Device, RelayDevice, DimmerDevice, ThermostatDevice = Device, RelayDevice, DimmerDevice, ThermostatDevice
 
     def __init__(self):
         super().__init__("indigo")
@@ -143,11 +224,14 @@ class FakeIndigo(types.ModuleType):
         self.fail = {}
         self.devices, self.variables, self.actionGroups = Collection(), Collection(), Collection()
         self.server = FakeServer(self)
-        for name in ("device", "dimmer", "thermostat", "variable", "actionGroup"):
-            setattr(self, name, Namespace(self, name))
+        for name, commands in COMMANDS.items():
+            setattr(self, name, Namespace(self, name, commands))
 
-    def add_device(self, dev_id, name="Dev", **states):
-        self.devices[dev_id] = types.SimpleNamespace(id=dev_id, name=name, states=FakeDict(states))
+    def add_device(self, dev_id, name="Dev", kind="dimmer", **states):
+        """`kind` is the device class: dimmer, relay, thermostat or sensor."""
+        cls = {"dimmer": DimmerDevice, "relay": RelayDevice, "thermostat": ThermostatDevice,
+               "sensor": Device}[kind]
+        self.devices[dev_id] = cls(dev_id, name, FakeDict(states), kind != "sensor")
         return self.devices[dev_id]
 
     def add_variable(self, var_id, name="var", value=""):
