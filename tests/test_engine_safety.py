@@ -276,3 +276,158 @@ def test_enabling_starts_time_and_interval_items_afresh_from_the_enabling_time()
     engine.load_automation(spec([{"time": "15:00"}]), at(15, 5))
     engine.tick(at(15, 6))
     assert outcomes(engine) == ["missed"] and world.executed == []
+
+
+# ---- a tripped automation, third round -----------------------------------------------------------------------
+
+
+def trip_world():
+    world = FakeWorld(temp=30)
+    world.devices[(1, "c")] = 0
+    world.devices[(1, "s")] = False
+    return world
+
+
+def trip(engine, world, start=at(12, 0, 0)):
+    """Change state `c` 32 times in 32 seconds, which trips an automation that starts a run for each."""
+    for n in range(1, 33):
+        world.devices[(1, "c")] = n
+        engine.on_device_state(1, "c", n, start + timedelta(seconds=n))
+    assert engine.summary("t")["tripped"] is True
+
+
+LOOPER = {"device": DEV, "state": "c", "changes": True}
+
+
+def test_a_tripped_automation_keeps_no_state_across_a_reload_value_item():
+    data = spec([LOOPER, {"device": DEV, "state": "s", "becomes": True}])
+    world = trip_world()
+    engine, _ = engine_with(data, world=world)
+    trip(engine, world)
+    world.devices[(1, "s")] = True  # turns on while tripped; the event is ignored
+    engine.on_device_state(1, "s", True, at(12, 5))
+    engine.load_automation(data, at(13, 0))
+    before = len(world.executed)
+    engine.on_device_state(1, "s", True, at(13, 1))  # the same value again: nothing changed
+    assert len(world.executed) == before and engine.summary("t")["tripped"] is False
+
+
+def test_a_tripped_automation_keeps_no_state_across_a_reload_for_item():
+    item = temp(above=25, **{"for": "30m"})
+    data = spec([LOOPER, item])
+    world = trip_world()
+    engine, _ = engine_with(data, world=world, now=at(10, 0, 0))
+    trip(engine, world, start=at(10, 0, 0))
+    engine.load_automation(data, at(11, 55))
+    count = len(world.executed)
+    engine.tick(at(11, 56))
+    engine.tick(at(12, 24, 59))
+    assert len(world.executed) == count
+    engine.tick(at(12, 25))
+    assert len(world.executed) == count + 1 and engine.traces("t")[-1].fired_by["since"] == at(11, 55).isoformat()
+
+
+def test_a_tripped_automation_keeps_no_state_across_a_reload_time_item():
+    data = spec([LOOPER, {"time": "15:00"}])
+    world = trip_world()
+    engine, _ = engine_with(data, world=world, now=at(12, 0, 0))
+    trip(engine, world)
+    engine.load_automation(data, at(15, 5))
+    count = len(world.executed)
+    engine.tick(at(15, 6))
+    assert outcomes(engine)[-1] == "missed" and len(world.executed) == count
+
+
+def test_a_tripped_automation_ignores_events_ticks_and_direct_firings_and_adds_no_trace():
+    data = spec([LOOPER, temp(above=5), {"every": "1m"}])
+    world = trip_world()
+    engine, _ = engine_with(data, world=world, now=at(12, 0, 0))
+    trip(engine, world)
+    traces, executed = len(engine.traces("t")), len(world.executed)
+    engine.on_device_state(1, "c", 99, at(12, 2))  # a change: it would start a run
+    engine.on_device_state(1, "temp", None, at(12, 2))  # junk: it would record a trigger_unknown
+    engine.tick(at(12, 10))  # the interval is long due
+    engine._fire(engine._autos["t"], {"kind": "direct"}, at(12, 11))
+    assert len(engine.traces("t")) == traces and len(world.executed) == executed and engine._pending == []
+
+
+def test_a_trip_is_the_last_problem_in_the_summary():
+    world = trip_world()
+    engine, _ = engine_with(spec([LOOPER]), world=world, now=at(12, 0, 0))
+    trip(engine, world)
+    problem = engine.summary("t")["last_problem"]
+    assert problem["outcome"] == "tripped" and "31 runs" in problem["detail"]
+
+
+def test_a_steady_run_every_two_seconds_for_two_minutes_never_trips():
+    engine, world = engine_with(spec([{"variable": VAR, "changes": True}]), world=FakeWorld(var="x"))
+    for n in range(61):  # 120 seconds: exactly 60 seconds apart counts as outside the window
+        engine.on_variable(2, f"v{n}", at(12, 0, 0) + timedelta(seconds=2 * n))
+    assert engine.summary("t")["tripped"] is False and len(world.executed) == 61
+    assert "tripped" not in outcomes(engine)
+
+
+# ---- other surviving mutants -------------------------------------------------------------------------------
+
+
+def test_a_replace_seeds_an_item_that_could_not_be_read_at_load_and_says_so_again_if_still_unreadable():
+    world = FakeWorld()
+    engine, _ = engine_with(spec([temp(above=5)]), world=world)
+    assert outcomes(engine) == ["trigger_unknown"]
+    engine.load_automation(spec([temp(above=5)], name="Renamed"), at(12, 1))
+    assert outcomes(engine) == ["trigger_unknown", "trigger_unknown"]  # still unreadable: said again
+    world.devices[(1, "temp")] = 1
+    engine.load_automation(spec([temp(above=5)], name="Again"), at(12, 2))
+    engine.on_device_state(1, "temp", 9, at(12, 3))  # a change from the seed, not a first value
+    assert outcomes(engine) == ["trigger_unknown", "trigger_unknown", "ran"]
+
+
+def burst_world(count, then_tick=False):
+    """`loop` sends `count` events for variable 2 (and perhaps a tick) from one step; `t` watches variable 2."""
+    world = FakeWorld(var="0")
+    world.variables[9] = "0"
+    engine = Engine(world)
+
+    def burst(step):
+        for _ in range(count):
+            engine.on_variable(2, "10", at(12, 0, 0))
+        if then_tick:
+            engine.tick(at(12, 0, 0))
+
+    world.on_execute = burst
+    engine.load_automation(spec([{"variable": {"id": 9, "name": "go"}, "becomes": "1"}], [{"log": "burst"}],
+                                id="loop"), at(12))
+    engine.load_automation(spec([{"variable": VAR, "above": 50}], id="t"), at(12))
+    engine.load_automation(spec([{"every": "1h"}], id="other"), at(12))
+    engine.load_automation(spec([{"every": "1h"}], id="off", enabled=False), at(12))
+    return engine
+
+
+def errors_of(engine, automation_id):
+    return [t for t in engine.traces(automation_id) if t.outcome == "engine_error"]
+
+
+def test_the_pending_cap_is_exactly_200_one_over_drops_one_event_and_says_so():
+    engine = burst_world(200)
+    engine.on_variable(9, "1", at(12, 0, 1))
+    assert errors_of(engine, "t") == []
+    engine = burst_world(201)
+    engine.on_variable(9, "1", at(12, 0, 1))
+    assert len(errors_of(engine, "t")) == 1 and errors_of(engine, "loop") == []
+
+
+def test_a_tick_dropped_on_overflow_is_recorded_on_every_enabled_automation():
+    engine = burst_world(200, then_tick=True)
+    engine.on_variable(9, "1", at(12, 0, 1))
+    for automation_id in ("loop", "t", "other"):
+        assert len(errors_of(engine, automation_id)) == 1, automation_id
+        assert "pending list full" in errors_of(engine, automation_id)[0].detail
+    assert engine.traces("off") == []
+
+
+def test_a_time_occurrence_between_the_old_load_and_a_replace_still_fires_after_the_replace():
+    engine, world = engine_with(spec([{"time": "15:00"}]), now=at(12))
+    engine.load_automation(spec([{"time": "15:00"}], name="Renamed"), at(15, 5))  # no tick saw 15:00 yet
+    assert outcomes(engine) == []
+    engine.tick(at(15, 6))
+    assert outcomes(engine) == ["ran"] and len(world.executed) == 1

@@ -7,7 +7,7 @@ from typing import Any, Optional
 OUTCOMES = ("running", "queued", "ran", "conditions_false", "conditions_unknown", "failed", "skipped_busy",
             "abandoned", "trigger_unknown", "missed", "engine_error", "tripped")
 LIVE_OUTCOMES = ("running", "queued")
-PROBLEM_OUTCOMES = ("failed", "engine_error")
+PROBLEM_OUTCOMES = ("failed", "engine_error", "tripped")
 
 STEP_OK = "ok"
 STEP_FAILED = "failed"

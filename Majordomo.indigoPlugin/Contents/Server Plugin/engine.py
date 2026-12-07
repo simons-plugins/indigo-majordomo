@@ -79,8 +79,8 @@ class Engine:
         once and treated as the first value seen (see docs/engine.md). A replaced automation keeps its trace
         history; its current and queued runs are abandoned. When both the old and the new version are enabled,
         a `when` item identical to one of the old spec keeps its state (value, phase and timer; a time item's
-        handled occurrences; an interval's next due point). A disabled version keeps nothing: enabling seeds
-        afresh.
+        handled occurrences; an interval's next due point). A disabled or tripped version keeps nothing:
+        enabling or reloading seeds afresh.
         """
         problems = validate_spec(spec)
         if problems:
@@ -91,7 +91,7 @@ class Engine:
         carried = set()
         if old is not None:
             self._drop_runs(old, "replaced by a new version")
-        if old is not None and old.enabled and auto.enabled:
+        if old is not None and old.enabled and not old.tripped and auto.enabled:
             unused = list(old.triggers)
             for trig in auto.triggers:
                 match = next((o for o in unused if type(o) is type(trig) and o.item == trig.item), None)
@@ -137,7 +137,7 @@ class Engine:
     @_reading
     def summary(self, automation_id: str) -> dict:
         """`kept`, `dropped` (traces that fell off the ring, counted by outcome), `last_problem`
-        (the most recent `failed` or `engine_error` trace as a dict, or None) and `tripped` (the runaway
+        (the most recent `failed`, `engine_error` or `tripped` trace as a dict, or None) and `tripped` (the runaway
         breaker stopped it). KeyError if not loaded."""
         auto = self._autos[automation_id]
         return dict(self._rings[automation_id].summary(), tripped=auto.tripped)
@@ -317,7 +317,7 @@ class Engine:
     def _runaway(self, auto: Automation, trace: Trace, now) -> bool:
         """Count a run start. More than RUNAWAY_LIMIT in RUNAWAY_WINDOW_SECONDS trips the automation."""
         auto.starts.append(now)
-        while (now - auto.starts[0]).total_seconds() > RUNAWAY_WINDOW_SECONDS:
+        while (now - auto.starts[0]).total_seconds() >= RUNAWAY_WINDOW_SECONDS:  # half-open: exactly 60 s old is out
             auto.starts.popleft()
         if len(auto.starts) <= RUNAWAY_LIMIT:
             return False

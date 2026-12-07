@@ -321,3 +321,83 @@ def test_a_sun_offset_can_flip_the_nominal_order_of_the_ends():
     for hour, expected in ((3, "conditions_false"), (4, "ran"), (6, "ran"), (7, "conditions_false")):
         result, _ = condition_outcome({"after": "sunset-12h", "before": "07:00"}, at(hour, 0, 0), world=world)
         assert result == expected, hour
+
+
+# ---- sun offsets that cross midnight, for every window form --------------------------------------------------
+
+LATE_SUNSET = {"sunrise_at": (7, 0), "sunset_at": (21, 30)}
+
+
+def late_sun_world():
+    world = FakeWorld()
+    world.sunrise_at, world.sunset_at = LATE_SUNSET["sunrise_at"], LATE_SUNSET["sunset_at"]
+    return world
+
+
+@pytest.mark.parametrize("window, moment, expected", [
+    # one end, after: the occurrence on today's date decides (sunset+7h is 04:30)
+    ({"after": "sunset+7h"}, (0, 0, 0), "conditions_false"),
+    ({"after": "sunset+7h"}, (4, 29, 59), "conditions_false"),
+    ({"after": "sunset+7h"}, (4, 30, 0), "ran"),
+    ({"after": "sunset+7h"}, (12, 0, 0), "ran"),
+    ({"after": "sunset+7h"}, (23, 59, 59), "ran"),
+    # one end, before: sunrise-10h is 21:00 on the previous day, so today's occurrence is tomorrow's anchor
+    ({"before": "sunrise-10h"}, (0, 0, 0), "ran"),
+    ({"before": "sunrise-10h"}, (12, 0, 0), "ran"),
+    ({"before": "sunrise-10h"}, (20, 59, 59), "ran"),
+    ({"before": "sunrise-10h"}, (21, 0, 0), "conditions_false"),
+    ({"before": "sunrise-10h"}, (23, 0, 0), "conditions_false"),
+    # both ends, same day by nominal order, but the offsets carry the window over midnight
+    ({"after": "sunset+7h", "before": "sunset+10h"}, (2, 0, 0), "conditions_false"),
+    ({"after": "sunset+7h", "before": "sunset+10h"}, (4, 29, 59), "conditions_false"),
+    ({"after": "sunset+7h", "before": "sunset+10h"}, (4, 30, 0), "ran"),
+    ({"after": "sunset+7h", "before": "sunset+10h"}, (7, 29, 59), "ran"),
+    ({"after": "sunset+7h", "before": "sunset+10h"}, (7, 30, 0), "conditions_false"),
+    ({"after": "sunset+7h", "before": "sunset+10h"}, (23, 0, 0), "conditions_false"),
+    ({"after": "sunrise-10h", "before": "sunrise"}, (20, 59, 59), "conditions_false"),
+    ({"after": "sunrise-10h", "before": "sunrise"}, (21, 0, 0), "ran"),
+    ({"after": "sunrise-10h", "before": "sunrise"}, (23, 0, 0), "ran"),
+    ({"after": "sunrise-10h", "before": "sunrise"}, (0, 0, 0), "ran"),
+    ({"after": "sunrise-10h", "before": "sunrise"}, (6, 59, 59), "ran"),
+    ({"after": "sunrise-10h", "before": "sunrise"}, (7, 0, 0), "conditions_false"),
+    ({"after": "sunrise-10h", "before": "sunrise"}, (12, 0, 0), "conditions_false"),
+    # overnight by nominal order: the earlier sunset+7h/06:00 case does not change
+    ({"after": "sunset+7h", "before": "06:00"}, (4, 29, 59), "conditions_false"),
+    ({"after": "sunset+7h", "before": "06:00"}, (4, 30, 0), "ran"),
+    ({"after": "sunset+7h", "before": "06:00"}, (5, 59, 59), "ran"),
+    ({"after": "sunset+7h", "before": "06:00"}, (6, 0, 0), "conditions_false"),
+    ({"after": "sunset+7h", "before": "06:00"}, (23, 0, 0), "conditions_false"),
+])
+def test_windows_with_sun_offsets_that_cross_midnight(window, moment, expected):
+    result, _ = condition_outcome(window, at(*moment), world=late_sun_world())
+    assert result == expected
+
+
+class DaysDownWorld(FakeWorld):
+    def __init__(self, down):
+        super().__init__()
+        self.down = down
+        self.sunrise_at, self.sunset_at = LATE_SUNSET["sunrise_at"], LATE_SUNSET["sunset_at"]
+
+    def sun_times(self, day):
+        if day.day in self.down:
+            raise CannotRead(f"no sun data for {day}")
+        return super().sun_times(day)
+
+
+def test_an_unreadable_anchor_only_makes_the_window_unknown_when_it_could_change_the_answer():
+    window = {"after": "sunset+7h", "before": "06:00"}
+    # tomorrow (day 8) unreadable: its pair starts after `now`, so the answer comes from the readable ones
+    result, _ = condition_outcome(window, at(5, 0, 0), world=DaysDownWorld({8}))
+    assert result == "ran"
+    result, _ = condition_outcome(window, at(7, 0, 0), world=DaysDownWorld({8}))
+    assert result == "conditions_false"
+    # yesterday (day 6) unreadable: the pair that could contain 05:00 is unknown
+    result, engine = condition_outcome(window, at(5, 0, 0), world=DaysDownWorld({6}))
+    assert result == "conditions_unknown"
+    assert "no sun data" in engine.traces("t")[0].conditions["children"][0]["reason"]
+    # one end: the occurrence that lands on today is yesterday's anchor for sunset+7h
+    result, _ = condition_outcome({"after": "sunset+7h"}, at(12, 0, 0), world=DaysDownWorld({8}))
+    assert result == "ran"
+    result, _ = condition_outcome({"after": "sunset+7h"}, at(12, 0, 0), world=DaysDownWorld({6}))
+    assert result == "conditions_unknown"

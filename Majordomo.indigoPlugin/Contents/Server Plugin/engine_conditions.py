@@ -171,48 +171,104 @@ def _sun(want: str, world, now: datetime) -> dict:
     return node
 
 
-def _occurrences(tod: TimeOfDay, world, now: datetime) -> list:
-    """The occurrences anchored on yesterday, today and tomorrow (an offset can move one a day either way)."""
-    return [resolve_time(tod, world, now, now.date() + timedelta(days=offset)) for offset in (-1, 0, 1)]
+_ANCHORS = (-1, 0, 1)
+_IN, _OUT, _MAYBE = "in", "out", "maybe"
 
 
-def _inside_overnight(after_tod: TimeOfDay, before_tod: TimeOfDay, world, now: datetime) -> bool:
-    """Inside when the most recent `after` at or before `now` has no `before` between it and `now`."""
-    starts = [occurrence for occurrence in _occurrences(after_tod, world, now) if occurrence <= now]
-    if not starts:
-        return False
-    start = max(starts)
-    return not any(start < end <= now for end in _occurrences(before_tod, world, now))
+def _read_anchors(tod: TimeOfDay, world, now: datetime) -> dict:
+    """Each occurrence anchored on yesterday, today and tomorrow, or the exception that stopped it.
+
+    An offset of up to 12 hours can move an occurrence a day either way from its anchor day.
+    """
+    out = {}
+    for offset in _ANCHORS:
+        try:
+            out[offset] = resolve_time(tod, world, now, now.date() + timedelta(days=offset))
+        except Exception as exc:
+            out[offset] = exc
+    return out
+
+
+def _check(value, test, errors: list):
+    """`test(value)`, or None (and the reason noted) when the value is missing or cannot be compared."""
+    if isinstance(value, Exception):
+        errors.append(value)
+        return None
+    try:
+        return test(value)
+    except Exception as exc:  # e.g. a timezone-aware sun time next to a naive `now`
+        errors.append(exc)
+        return None
+
+
+def _unknown_sun(node: dict, errors: list) -> dict:
+    node.update(verdict=UNKNOWN, reason=f"cannot read sun times: {reason_of(errors[0])}")
+    return node
+
+
+def _single_end(node: dict, tod: TimeOfDay, is_after: bool, world, now: datetime) -> dict:
+    """One end only: the occurrence that falls on `now`'s calendar date decides."""
+    errors: list = []
+    occurrences = _read_anchors(tod, world, now)
+    for offset in (0, -1, 1):
+        value = occurrences[offset]
+        on_date = _check(value, lambda v: v.date() == now.date(), errors)
+        if on_date:
+            inside = _check(value, (lambda v: now >= v) if is_after else (lambda v: now < v), errors)
+            if inside is None:
+                break
+            node["verdict"] = TRUE if inside else FALSE
+            return node
+    errors.extend(v for v in occurrences.values() if isinstance(v, Exception))
+    if errors:  # the occurrence that would fall on today could be one we could not read
+        return _unknown_sun(node, errors)
+    node.update(verdict=FALSE, detail=f"{node['detail']} (no occurrence falls on {now.date().isoformat()})")
+    return node
+
+
+def _both_ends(node: dict, after_tod: TimeOfDay, before_tod: TimeOfDay, world, now: datetime) -> dict:
+    """Pairs of (after, before) occurrences: inside means some pair has after <= now < before.
+
+    The nominal order of the ends decides the pairing: an overnight window (nominal `after` later than nominal
+    `before`) pairs each `after` with the `before` of the next anchor day, otherwise the same anchor day.
+    """
+    after = _read_anchors(after_tod, world, now)
+    before = _read_anchors(before_tod, world, now)
+    overnight = nominal_seconds(after_tod) > nominal_seconds(before_tod)
+    pairs = [(after[d], before[d + 1]) for d in (-1, 0)] if overnight else [(after[d], before[d]) for d in _ANCHORS]
+    errors: list = []
+    states = []
+    for start, end in pairs:
+        after_ok = _check(start, lambda v: v <= now, errors)
+        before_ok = _check(end, lambda v: now < v, errors)
+        if after_ok is False or before_ok is False:
+            states.append(_OUT)  # whatever the unreadable end is, this pair cannot contain `now`
+        else:
+            states.append(_IN if after_ok and before_ok else _MAYBE)
+    if _IN in states:
+        node["verdict"] = TRUE
+    elif _MAYBE in states:
+        return _unknown_sun(node, errors)
+    else:
+        node["verdict"] = FALSE
+        if not overnight and _check(after[0], lambda v: v >= before[0], []):
+            node["detail"] = (f"{node['detail']} (empty today: after {after[0].isoformat()} "
+                              f"is not before {before[0].isoformat()})")
+    return node
 
 
 def _window(item: dict, world, now: datetime) -> dict:
-    """`after` is inclusive, `before` exclusive.
+    """`after` is inclusive, `before` exclusive; each end may be a sun time with an offset.
 
-    With both ends, whether it wraps past midnight is decided by the NOMINAL order of the ends (a clock time
-    is itself, sunrise is 06:00 and sunset 18:00, each plus its offset), never by today's sun times. An
-    overnight window is resolved on yesterday's, today's and tomorrow's occurrences of each end. A same-day
-    window whose actual `after` is not before its actual `before` is empty that day.
+    Every end is resolved on the anchors yesterday, today and tomorrow, because an offset can carry it over
+    midnight. With both ends, inside means some pair (after, before) has after <= now < before; an overnight
+    window (by NOMINAL order: a clock time is itself, sunrise is 06:00 and sunset 18:00, plus offsets, never
+    by today's sun times) pairs each `after` with the next day's `before`. A same-day pair whose `after` is not
+    before its `before` is that day's empty window. With one end, the occurrence that falls on today decides.
     """
     node = {"kind": "window", "detail": " ".join(f"{k} {item[k]}" for k in ("after", "before") if k in item)}
-    try:
-        after_tod = parse_time(item["after"]) if "after" in item else None
-        before_tod = parse_time(item["before"]) if "before" in item else None
-        after = resolve_time(after_tod, world, now) if after_tod else None
-        before = resolve_time(before_tod, world, now) if before_tod else None
-        if after is None:
-            inside = now < before
-        elif before is None:
-            inside = now >= after
-        elif nominal_seconds(after_tod) > nominal_seconds(before_tod):  # wraps past midnight
-            inside = _inside_overnight(after_tod, before_tod, world, now)
-        elif after >= before:
-            node.update(verdict=FALSE, detail=f"{node['detail']} (empty today: after {after.isoformat()} "
-                                              f"is not before {before.isoformat()})")
-            return node
-        else:
-            inside = after <= now < before
-    except Exception as exc:  # unreadable sun times, or values that cannot be compared with `now`
-        node.update(verdict=UNKNOWN, reason=f"cannot read sun times: {reason_of(exc)}")
-        return node
-    node["verdict"] = TRUE if inside else FALSE
-    return node
+    after_tod = parse_time(item["after"]) if "after" in item else None
+    before_tod = parse_time(item["before"]) if "before" in item else None
+    if after_tod and before_tod:
+        return _both_ends(node, after_tod, before_tod, world, now)
+    return _single_end(node, after_tod or before_tod, after_tod is not None, world, now)
