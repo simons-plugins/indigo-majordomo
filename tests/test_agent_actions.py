@@ -386,3 +386,447 @@ def test_the_plugin_source_does_not_use___file__():
         if name.endswith(".py"):
             with open(os.path.join(BUNDLE, name), encoding="utf-8") as handle:
                 assert "__file__" not in handle.read(), name
+
+
+# == fix round: loading, what validate skipped, history start, snapshot cost, bridge text, mutants =============
+
+
+def start_with_files(indigo, tmp_path, clock, stems=("porch", "hall")):
+    indigo.server.install_folder = str(tmp_path)
+    folder = tmp_path / "Preferences" / "Plugins" / PLUGIN_ID / "automations"
+    folder.mkdir(parents=True)
+    indigo.add_variable(9, "v", "x")
+    for stem in stems:
+        (folder / f"{stem}.json").write_text(json.dumps(variable_spec(stem)))
+    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.2.0", {})
+    p._clock, p._mono = clock, clock.monotonic
+    assert p.startup() is None
+    return p
+
+
+def test_list_get_and_traces_do_not_answer_empty_while_files_are_still_loading(indigo, tmp_path, clock):
+    p = start_with_files(indigo, tmp_path, clock)
+    advance(p, clock, 0.2)  # the first pass: both files seen, neither loaded yet
+    for name, kwargs in [("list", {}), ("get", {"id": "porch"}), ("traces", {"id": "porch"})]:
+        reply = assert_envelope(call(p, indigo, name, **kwargs), False)
+        assert "still loading 2 files; try again in a few seconds" in reply["error"], name
+    assert agent_actions_pending(p) == ["hall.json", "porch.json"]
+    advance(p, clock, 5)  # the scan that finds them unchanged loads them
+    reply = assert_envelope(call(p, indigo, "list"), True)
+    assert reply["count"] == 2 and reply["pendingFileCount"] == 0 and reply["pendingFiles"] == []
+
+
+def agent_actions_pending(p):
+    return p.store.pending_files()
+
+
+def test_one_file_is_said_in_the_singular(indigo, tmp_path, clock):
+    p = start_with_files(indigo, tmp_path, clock, ("porch",))
+    advance(p, clock, 0.2)
+    assert "still loading 1 file;" in call(p, indigo, "list")["error"]
+
+
+def test_a_file_pending_after_the_first_complete_scan_is_listed_and_does_not_fail_the_call(loaded, indigo, clock):
+    write_spec(loaded, "b", variable_spec("b"))
+    advance(loaded, clock, 5)  # first sight of b.json only
+    reply = assert_envelope(call(loaded, indigo, "list"), True)
+    assert reply["pendingFileCount"] == 1 and reply["pendingFiles"] == [{"file": "b.json"}]
+    assert [a["id"] for a in reply["automations"]] == ["123", "a"]
+    assert_envelope(call(loaded, indigo, "get", id="a"), True)
+    advance(loaded, clock, 5)
+    assert call(loaded, indigo, "list")["pendingFileCount"] == 0
+
+
+def test_a_file_that_never_settles_does_not_hold_the_first_scan_open_forever(indigo, tmp_path, clock):
+    p = start_with_files(indigo, tmp_path, clock, ("porch",))
+    path = os.path.join(p.store.folder, "porch.json")
+    for i in range(8):  # rewritten with a different size before every scan
+        with open(path, "w") as handle:
+            handle.write(json.dumps(variable_spec("porch")) + " " * i)
+        advance(p, clock, 5)
+    assert p.store.first_scan_complete
+    assert_envelope(call(p, indigo, "list"), True)
+
+
+def test_an_unlistable_folder_with_nothing_loaded_is_a_failure_naming_it(indigo, tmp_path, clock, monkeypatch):
+    indigo.server.install_folder = str(tmp_path)
+    folder = tmp_path / "Preferences" / "Plugins" / PLUGIN_ID / "automations"
+    folder.mkdir(parents=True)
+    real = os.listdir
+
+    def listdir(path="."):
+        if str(path) == str(folder):
+            raise PermissionError("denied")
+        return real(path)
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.2.0", {})
+    p._clock, p._mono = clock, clock.monotonic
+    assert p.startup() is None
+    advance(p, clock, 5, 2)
+    reply = assert_envelope(call(p, indigo, "list"), False)
+    assert "cannot be listed" in reply["error"] and "denied" in reply["error"] and str(folder) in reply["error"]
+
+
+def test_a_folder_that_cannot_be_listed_later_still_answers_with_what_is_loaded(loaded, indigo, clock, monkeypatch):
+    real = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path=".": (_ for _ in ()).throw(OSError("gone"))
+                        if str(path) == loaded.store.folder else real(path))
+    advance(loaded, clock, 5)
+    reply = assert_envelope(call(loaded, indigo, "list"), True)
+    assert reply["count"] == 2 and "gone" in reply["folderError"]
+
+
+# -- validate: what it did not check ---------------------------------------------------------------------
+
+
+def plugin_action_spec(**action):
+    step = {"plugin_action": dict({"plugin_id": "com.x.y", "action_id": "noSuchAction"}, **action)}
+    return variable_spec("fresh", then=[{"log": "first"}, step])
+
+
+def test_validate_says_a_plugin_actions_id_and_props_were_not_checked(loaded, indigo):
+    from conftest import FakePlugin
+    indigo.server.plugins["com.x.y"] = FakePlugin(installed=True, enabled=True)
+    spec = plugin_action_spec(props={"a": 1})
+    reply = assert_envelope(call(loaded, indigo, "validate", spec=json.dumps(spec)), True)
+    assert reply["valid"] is True and reply["referencesChecked"] is True
+    assert [n["path"] for n in reply["notChecked"]] == ["then[1].plugin_action.action_id",
+                                                        "then[1].plugin_action.props"]
+    assert all(set(n) == {"path", "reason"} and n["reason"] for n in reply["notChecked"])
+    assert "only the plugin is checked" in reply["notChecked"][0]["reason"]
+
+
+def test_validate_a_spec_with_nothing_skipped_has_an_empty_not_checked(loaded, indigo):
+    reply = call(loaded, indigo, "validate", spec=spec_text())
+    assert reply["notChecked"] == []
+
+
+def test_validate_says_when_no_reference_was_checked_at_all(loaded, indigo):
+    reply = call(loaded, indigo, "validate", spec=json.dumps({"id": "x", "bogus": 1}))
+    assert [n["path"] for n in reply["notChecked"]] == ["(document)"]
+
+
+def test_validate_says_whether_it_replaces_a_loaded_automation_and_the_file_name(loaded, indigo):
+    fresh = assert_envelope(call(loaded, indigo, "validate", spec=spec_text()), True)
+    assert fresh["replaces"] is False and fresh["fileName"] == "fresh.json"
+    same = call(loaded, indigo, "validate", spec=json.dumps(variable_spec("a")))
+    assert same["replaces"] is True and same["fileName"] == "a.json"
+    bad_id = call(loaded, indigo, "validate", spec=json.dumps(dict(variable_spec("x"), id="../x")))
+    assert bad_id["replaces"] is False and bad_id["fileName"] == ""
+
+
+def test_validate_does_not_claim_replaces_false_when_it_cannot_know(plugin, indigo):
+    indigo.add_variable(9, "v", "x")
+    assert plugin._snapshot is None
+    reply = assert_envelope(call(plugin, indigo, "validate", spec=spec_text()), True)
+    assert reply["replaces"] is False and "id" in [n["path"] for n in reply["notChecked"]]
+    assert reply["fileName"] == "fresh.json"
+
+
+def test_actions_xml_does_not_claim_validate_checks_a_plugin_actions_id():
+    el = next(a for a in ET.parse(os.path.join(BUNDLE, "Actions.xml")).getroot() if a.get("id") == "validate")
+    label = " ".join(f.findtext("Label") for f in el.findall("ConfigUI/Field") if f.get("type") == "label")
+    assert "notChecked" in label and "action_id" in label and "replaces" in label
+
+
+# -- history start and plugin start ------------------------------------------------------------------------
+
+
+def test_replies_carry_loaded_at_and_started_at(loaded, indigo, clock):
+    listed = assert_envelope(call(loaded, indigo, "list"), True)
+    assert listed["startedAt"].startswith("2026-12-07T12:00:00")
+    assert listed["automations"][0]["loadedAt"].startswith("2026-12-07T12:00:1")
+    for name in ("get", "traces"):
+        reply = call(loaded, indigo, name, id="a")
+        assert reply["loadedAt"] == listed["automations"][1]["loadedAt"] and reply["startedAt"] == listed["startedAt"]
+
+
+def test_a_replacement_keeps_loaded_at_and_a_file_that_stopped_loading_starts_a_new_history(loaded, indigo, clock):
+    first = call(loaded, indigo, "get", id="a")["loadedAt"]
+    write_spec(loaded, "a", dict(variable_spec("a"), name="Renamed"))
+    settle(loaded, clock)
+    assert call(loaded, indigo, "get", id="a")["name"] == "Renamed"
+    assert call(loaded, indigo, "get", id="a")["loadedAt"] == first
+    write_spec(loaded, "a", {"id": "a"})  # no longer loads: its history ends
+    settle(loaded, clock)
+    write_spec(loaded, "a", variable_spec("a"))
+    settle(loaded, clock)
+    assert call(loaded, indigo, "get", id="a")["loadedAt"] > first
+
+
+# -- snapshot cost -----------------------------------------------------------------------------------------
+
+
+class FakeStore:
+    folder, folder_error, first_scan_complete = "/x", None, True
+
+    def __init__(self, ids):
+        self.ids = ids
+
+    def loaded(self):
+        return {i: {"file": i + ".json", "name": i, "enabled": True} for i in self.ids}
+
+    def loaded_texts(self):
+        return {i: "{}" for i in self.ids}
+
+    def loaded_times(self):
+        return {i: "2026-12-07T12:00:00+00:00" for i in self.ids}
+
+    def failed_files(self):
+        return []
+
+    def ignored_files(self):
+        return []
+
+    def pending_files(self):
+        return []
+
+
+class FakeEngine:
+    def __init__(self, traces):
+        self.by_id = traces
+
+    def summary(self, auto_id):
+        return {"kept": len(self.by_id[auto_id]), "dropped": {}, "last_problem": None, "tripped": False}
+
+    def traces(self, auto_id):
+        return list(self.by_id[auto_id])
+
+
+def make_trace(auto_id, outcome):
+    from engine_trace import Trace
+    trace = Trace(auto_id, T0, {"kind": "variable", "variable": 9}, [{"log": "x"}])
+    trace.outcome = outcome
+    return trace
+
+
+def build(store, engine, cache, problems=None):
+    import agent_snapshot
+    return agent_snapshot.build_snapshot(store, engine, problems or types.SimpleNamespace(current=lambda: []), T0,
+                                         0.0, 0, "v", "start", cache)
+
+
+def test_a_second_build_serialises_only_new_and_live_traces(monkeypatch):
+    import agent_snapshot
+    calls = []
+    real = agent_snapshot._dumps
+    monkeypatch.setattr(agent_snapshot, "_dumps", lambda *a, **k: calls.append(a) or real(*a, **k))
+    done = [make_trace("a", "ran") for _ in range(5)]
+    live = make_trace("a", "running")
+    engine, cache = FakeEngine({"a": done + [live]}), agent_snapshot.TraceTexts()
+    build(FakeStore(["a"]), engine, cache)
+    assert len(calls) == 6
+    calls.clear()
+    build(FakeStore(["a"]), engine, cache)
+    assert len(calls) == 1  # only the running one
+    live.outcome = "ran"
+    calls.clear()
+    snap = build(FakeStore(["a"]), engine, cache)
+    assert len(calls) == 1  # it finished: serialised once more, then cached
+    engine.by_id["a"].append(make_trace("a", "queued"))
+    calls.clear()
+    build(FakeStore(["a"]), engine, cache)
+    build(FakeStore(["a"]), engine, cache)
+    assert len(calls) == 2  # a queued trace is never cached
+    assert len(snap.entries[0].traces) == 6
+
+
+def test_the_cache_never_serves_a_trace_that_changed_while_it_was_running(monkeypatch):
+    import agent_snapshot
+    live = make_trace("a", "running")
+    engine, cache = FakeEngine({"a": [live]}), agent_snapshot.TraceTexts()
+    before = build(FakeStore(["a"]), engine, cache).entries[0].traces[0]
+    live.steps[0]["status"] = "ok"
+    live.outcome = "ran"
+    after = build(FakeStore(["a"]), engine, cache).entries[0].traces[0]
+    assert json.loads(before)["outcome"] == "running" and json.loads(after)["outcome"] == "ran"
+    assert json.loads(after)["steps"][0]["status"] == "ok"
+
+
+def test_the_cache_does_not_keep_traces_alive():
+    import gc
+    import agent_snapshot
+    trace = make_trace("a", "ran")
+    cache = agent_snapshot.TraceTexts()
+    cache.text(trace)
+    assert len(cache) == 1
+    del trace
+    gc.collect()
+    assert len(cache) == 0
+
+
+def test_an_event_alone_does_not_rebuild_the_snapshot_before_the_next_second(loaded, indigo, clock):
+    loaded._next_snapshot = loaded._mono() + 100
+    loaded.variableUpdated(types.SimpleNamespace(id=9, value="old"), types.SimpleNamespace(id=9, value="1"))
+    advance(loaded, clock, 0.2)
+    assert call(loaded, indigo, "traces", id="a")["total"] == 0  # the cadence is one second, not every event
+    loaded._next_snapshot = 0
+    advance(loaded, clock, 0.2)
+    assert call(loaded, indigo, "traces", id="a")["total"] == 1
+
+
+def test_a_file_loading_or_going_publishes_at_once(loaded, indigo, clock):
+    loaded._next_snapshot = loaded._mono() + 1000
+    write_spec(loaded, "late", variable_spec("late"))
+    advance(loaded, clock, 5, 2)
+    loaded._next_snapshot = loaded._mono() + 1000  # nothing but the dirty flag can publish from here
+    assert "late" in [a["id"] for a in call(loaded, indigo, "list")["automations"]]
+    os.remove(os.path.join(loaded.store.folder, "late.json"))
+    loaded._next_snapshot = loaded._mono() + 1000
+    advance(loaded, clock, 5, 2)
+    assert "late" not in [a["id"] for a in call(loaded, indigo, "list")["automations"]]
+
+
+def test_a_problem_appearing_or_going_publishes_at_once(loaded, indigo, clock):
+    loaded._next_snapshot = loaded._mono() + 1000
+    loaded.problems.failed("late problem", "it broke", clock())
+    advance(loaded, clock, 0.2)
+    assert call(loaded, indigo, "list")["problemCount"] == 1
+    loaded._next_snapshot = loaded._mono() + 1000
+    loaded.problems.resolved("late problem", clock())
+    advance(loaded, clock, 0.2)
+    assert call(loaded, indigo, "list")["problemCount"] == 0
+
+
+# -- bridge text -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", ["x\x00y", "a\x1fb", "a\ud800b", "a￾b"])
+def test_the_plugins_own_check_rejects_text_xml_cannot_hold(bad):
+    with pytest.raises(ValueError):
+        agent_actions.check_bridge({"a": [bad]})
+
+
+def test_a_control_character_in_a_name_is_replaced_in_list_and_get(loaded, indigo, clock):
+    write_spec(loaded, "b", dict(variable_spec("b"), name="B\u0001\u001bx"))
+    settle(loaded, clock)
+    listed = assert_envelope(call(loaded, indigo, "list"), True)
+    assert [a["name"] for a in listed["automations"] if a["id"] == "b"] == ["B��x"]
+    got = assert_envelope(call(loaded, indigo, "get", id="b"), True)
+    assert got["name"] == "B��x"
+    assert "\\u0001" in got["specJson"]  # the file text itself holds only the escape, which is carried as it is
+
+
+# -- mutants: what the summary says --------------------------------------------------------------------------
+
+
+def test_last_trace_is_the_newest_firing(loaded, indigo, clock):
+    for value in ("1", "2", "3"):
+        fire(loaded, clock, value)
+        clock.move(10)
+    newest = json.loads(call(loaded, indigo, "traces", id="a", limit=1)["tracesJson"])[0]
+    summary = call(loaded, indigo, "get", id="a")["summary"]
+    assert summary["lastTrace"]["when"] == newest["when"]
+    oldest = json.loads(call(loaded, indigo, "traces", id="a")["tracesJson"])[-1]
+    assert oldest["when"] != newest["when"]
+
+
+def test_last_problem_and_tripped_after_a_failing_step_and_a_tripped_breaker(loaded, indigo, clock):
+    indigo.add_device(5, "Lamp", kind="relay", onState=False)
+    step = {"device": {"id": 5, "name": "Lamp"}, "turn": "on"}
+    write_spec(loaded, "bad", variable_spec("bad", then=[step]))
+    settle(loaded, clock)
+    indigo.fail["device.turnOn"] = RuntimeError("the lamp refused")
+    fire(loaded, clock, "1")
+    advance(loaded, clock, 1)
+    entry = next(a for a in call(loaded, indigo, "list")["automations"] if a["id"] == "bad")
+    assert entry["lastProblem"]["outcome"] == "failed" and entry["lastProblem"]["when"]
+    assert entry["lastTrace"]["outcome"] == "failed" and entry["tripped"] is False
+    indigo.fail.clear()
+    for i in range(40):  # past the runaway limit within one minute
+        fire(loaded, clock, f"v{i}")
+    entry = next(a for a in call(loaded, indigo, "list")["automations"] if a["id"] == "123")
+    assert entry["tripped"] is True and entry["lastProblem"]["outcome"] == "tripped"
+    assert call(loaded, indigo, "get", id="123")["summary"]["tripped"] is True
+
+
+def test_dropped_counts_what_fell_off_after_more_than_fifty_firings(loaded, indigo, clock):
+    for i in range(55):
+        fire(loaded, clock, str(i))
+        clock.move(5)  # stay under the runaway limit
+    summary = call(loaded, indigo, "get", id="a")["summary"]
+    assert summary["kept"] == 50 and summary["dropped"] == [{"outcome": "ran", "count": 5}]
+    assert call(loaded, indigo, "traces", id="a")["total"] == 50
+
+
+def test_the_unknown_id_message_caps_the_ids_it_lists(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "x")
+    for i in range(22):
+        write_spec(plugin, f"auto-{i:02d}", variable_spec(f"auto-{i:02d}"))
+    settle(plugin, clock)
+    error = call(plugin, indigo, "get", id="nope")["error"]
+    assert "auto-19" in error and "auto-20" not in error and "and 2 more" in error
+
+
+def test_the_unknown_id_message_points_at_failed_files_only_when_there_are_some(loaded, indigo, clock):
+    assert "failed to load" not in call(loaded, indigo, "get", id="nope")["error"]
+    write_spec(loaded, "broken", {"id": "broken"})
+    settle(loaded, clock)
+    assert "see failedFiles in the list action" in call(loaded, indigo, "get", id="nope")["error"]
+
+
+@pytest.mark.parametrize("content", ["", "  \n"])
+def test_an_empty_spec_reference_file_is_a_failure(tmp_path, content):
+    folder = tmp_path / "Contents" / "Server Plugin"
+    folder.mkdir(parents=True)
+    (folder / "spec-reference.md").write_text(content)
+    text, error = agent_actions.read_spec_reference(str(tmp_path))
+    assert text == "" and "is empty" in error
+    assert agent_actions.read_spec_reference(None)[1]
+
+
+# -- small things ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("limit", ["9" * 5000, "1234", "٥", "1" * 4], ids=["huge", "four", "unicode", "ones"])
+def test_a_limit_text_that_is_too_long_is_refused_cleanly(loaded, indigo, limit):
+    reply = assert_envelope(call(loaded, indigo, "traces", id="a", limit=limit), False)
+    assert "'limit'" in reply["error"] and "internal error" not in reply["error"]
+
+
+def test_bad_json_is_not_described_as_not_valid_json_twice(loaded, indigo):
+    error = call(loaded, indigo, "validate", spec="{not json")["error"]
+    assert error.count("not valid JSON") == 1
+
+
+def test_validate_looks_each_reference_up_once_per_call(loaded, indigo):
+    class Counting:
+        def __init__(self):
+            self.calls = []
+
+        def get_variable_name(self, variable_id):
+            self.calls.append(("variable", variable_id))
+            return "v"
+
+        def check_notify_route(self, route):
+            self.calls.append(("route", route))
+
+    counting = Counting()
+    loaded._agent._resolver = counting
+    spec = variable_spec("fresh", then=[{"notify": {"message": "m", "via": "log"}}] * 3)
+    spec["when"] = [{"variable": {"id": 9, "name": "v"}, "changes": True},
+                    {"variable": {"id": 9, "name": "v"}, "above": 3}]
+    reply = call(loaded, indigo, "validate", spec=json.dumps(spec))
+    assert reply["valid"] is True
+    assert sorted(counting.calls) == [("route", "log"), ("variable", 9)]
+
+
+def test_validate_does_not_cache_across_calls(loaded, indigo):
+    indigo.variables.broken.add(9)
+    assert call(loaded, indigo, "validate", spec=spec_text())["valid"] is False
+    indigo.variables.broken.clear()
+    assert call(loaded, indigo, "validate", spec=spec_text())["valid"] is True
+
+
+def test_a_spec_over_256_kilobytes_is_refused_with_a_clear_message(loaded, indigo):
+    reply = assert_envelope(call(loaded, indigo, "validate", spec=" " * (256 * 1024 + 1)), False)
+    assert "256" in reply["error"] and "too large" in reply["error"]
+    assert_envelope(call(loaded, indigo, "validate", spec=spec_text() + " " * 1000), True)
+
+
+def test_contributing_describes_the_dict_reply_rule():
+    with open(os.path.join(ROOT, "CONTRIBUTING.md"), encoding="utf-8") as handle:
+        text = " ".join(handle.read().split())
+    assert "must return a string, number, bool or `None`" not in text
+    assert "letters-only" in text

@@ -27,6 +27,8 @@ from spec_validation import ROOT, Problem, validate_spec_text
 
 SPEC_REFERENCE_FILE = "spec-reference.md"
 DEFAULT_TRACES = 10
+MAX_SPEC_CHARS = 256 * 1024
+MAX_LIMIT_CHARS = 3
 STALE_AFTER_SECONDS = 30.0  # the loop publishes at least once a second; much older means the loop is stuck
 MAX_IDS_LISTED = 20
 
@@ -37,13 +39,16 @@ _OUTCOME = {"outcome": "", "detail": "", "when": ""}
 _SUMMARY = {"tripped": False, "kept": 0, "dropped": [], "lastProblem": _OUTCOME, "lastTrace": _OUTCOME}
 _EMPTY = {
     "spec_reference": {"format": "", "text": "", "pluginVersion": ""},
-    "list": {"snapshotAt": "", "stale": False, "pluginVersion": "", "folder": "", "folderError": "",
-             "droppedEvents": 0, "count": 0, "automations": [], "failedFileCount": 0, "failedFiles": [],
-             "ignoredFiles": [], "problemCount": 0, "problems": []},
-    "get": {"snapshotAt": "", "stale": False, "id": "", "name": "", "enabled": False, "file": "",
-            "summary": _SUMMARY, "specJson": ""},
-    "traces": {"snapshotAt": "", "stale": False, "id": "", "total": 0, "returned": 0, "tracesJson": "[]"},
-    "validate": {"valid": False, "referencesChecked": False, "problemCount": 0, "problems": []},
+    "list": {"snapshotAt": "", "startedAt": "", "stale": False, "pluginVersion": "", "folder": "",
+             "folderError": "", "droppedEvents": 0, "count": 0, "automations": [], "pendingFileCount": 0,
+             "pendingFiles": [], "failedFileCount": 0, "failedFiles": [], "ignoredFiles": [], "problemCount": 0,
+             "problems": []},
+    "get": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "name": "", "enabled": False, "file": "",
+            "loadedAt": "", "summary": _SUMMARY, "specJson": ""},
+    "traces": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "loadedAt": "", "total": 0,
+               "returned": 0, "tracesJson": "[]"},
+    "validate": {"valid": False, "referencesChecked": False, "replaces": False, "fileName": "",
+                 "problemCount": 0, "problems": [], "notChecked": []},
 }
 
 
@@ -79,7 +84,10 @@ def check_bridge(value, where: str = "reply") -> None:
             check_bridge(item, f"{where}[{i}]")
     elif value is None:
         raise ValueError(f"{where}: None (an action that returns None looks like no answer at all)")
-    elif isinstance(value, (bool, int, str)):
+    elif isinstance(value, str):
+        if _XML_BAD.search(value):
+            raise ValueError(f"{where}: text holds a character XML cannot carry")
+    elif isinstance(value, (bool, int)):
         pass
     elif isinstance(value, float):
         if value != value or value in (float("inf"), float("-inf")):
@@ -107,7 +115,7 @@ def _whole_number(raw) -> Optional[int]:
     """An int, or text of one (props may arrive as text); None for anything else, including a bool or a float."""
     if isinstance(raw, int) and not isinstance(raw, bool):
         return raw
-    if isinstance(raw, str) and re.fullmatch(r"\s*[0-9]+\s*", raw):
+    if isinstance(raw, str) and len(raw.strip()) <= MAX_LIMIT_CHARS and re.fullmatch(r"\s*[0-9]+\s*", raw):
         return int(raw)
     return None
 
@@ -158,7 +166,12 @@ class AgentActions:
             raise CallError("the plugin has not published its first snapshot yet: it is still starting, or it "
                             "failed to start (see the Indigo event log). This is not an empty list of automations; "
                             "wait a few seconds and call again")
-        return snap, {"snapshotAt": snap.built_at, "stale": self._mono() - snap.built_mono > STALE_AFTER_SECONDS}
+        if snap.pending_files and not snap.first_scan_done:
+            n = len(snap.pending_files)
+            raise CallError(f"still loading {n} file{'s' if n != 1 else ''}; try again in a few seconds. This is not "
+                            "an empty list of automations")
+        return snap, {"snapshotAt": snap.built_at, "startedAt": snap.started_at,
+                      "stale": self._mono() - snap.built_mono > STALE_AFTER_SECONDS}
 
     @staticmethod
     def _text(props, name: str, what: str) -> str:
@@ -196,9 +209,13 @@ class AgentActions:
 
     def _list(self, props) -> dict:
         snap, meta = self._snapshot()
+        if snap.folder_error and not snap.entries:
+            raise CallError(f"the automations folder cannot be listed, so nothing is loaded: {snap.folder_error}. "
+                            "Fix the folder (its permissions, or that it exists) and call again")
         automations = []
         for e in snap.entries:
-            item = {"id": e.id, "name": e.name, "enabled": e.enabled, "file": e.file, "error": e.error}
+            item = {"id": e.id, "name": e.name, "enabled": e.enabled, "file": e.file, "loadedAt": e.loaded_at,
+                    "error": e.error}
             item.update(_summary(e))
             automations.append(item)
         failed = [{"file": f.file, "since": f.since, "problems": [{"path": p, "kind": k, "message": m}
@@ -207,6 +224,7 @@ class AgentActions:
         problems = [{"key": k, "message": m, "since": s, "count": n} for k, m, s, n in snap.problems]
         return dict(meta, pluginVersion=snap.plugin_version, folder=snap.folder, folderError=snap.folder_error,
                     droppedEvents=snap.dropped_events, count=len(automations), automations=automations,
+                    pendingFileCount=len(snap.pending_files), pendingFiles=[{"file": f} for f in snap.pending_files],
                     failedFileCount=len(failed), failedFiles=failed,
                     ignoredFiles=[{"file": f, "reason": r} for f, r in snap.ignored_files],
                     problemCount=len(problems), problems=problems)
@@ -214,7 +232,7 @@ class AgentActions:
     def _get(self, props) -> dict:
         entry, meta = self._entry(props)
         return dict(meta, id=entry.id, name=entry.name, enabled=entry.enabled, file=entry.file,
-                    summary=_summary(entry), specJson=entry.spec_text)
+                    loadedAt=entry.loaded_at, summary=_summary(entry), specJson=entry.spec_text)
 
     def _traces(self, props) -> dict:
         entry, meta = self._entry(props)
@@ -226,23 +244,88 @@ class AgentActions:
                 raise CallError(f"prop 'limit' must be a whole number from 1 to {TRACE_LIMIT}, got {raw!r}; "
                                 f"leave it out for the newest {DEFAULT_TRACES}")
         newest_first = list(reversed(entry.traces))[:limit]
-        return dict(meta, id=entry.id, total=len(entry.traces), returned=len(newest_first),
+        return dict(meta, id=entry.id, loadedAt=entry.loaded_at, total=len(entry.traces), returned=len(newest_first),
                     tracesJson="[" + ",".join(newest_first) + "]")
 
     def _validate(self, props) -> dict:
         text = self._text(props, "spec", "the automation spec as JSON text")
+        if len(text) > MAX_SPEC_CHARS:
+            raise CallError(f"the spec is too large: {len(text)} characters, and the limit is {MAX_SPEC_CHARS} "
+                            "(256 KB). An automation this large is not plausible; split it into several")
         problems = validate_spec_text(text)
         invalid_json = next((p for p in problems if p.kind == "invalid_json"), None)
         if invalid_json is not None:
-            raise CallError(f"the spec is not valid JSON: {invalid_json.message}. Fix the JSON text and call "
-                            "validate again (pass the document as one string)")
+            raise CallError(f"{invalid_json.message}. Fix the JSON text and call validate again (pass the "
+                            "document as one string)")
+        data = json.loads(text)  # it parses: validate_spec_text just did
+        spec_id = data.get("id") if isinstance(data, dict) else None
+        id_ok = isinstance(spec_id, str) and not any(p.path == "id" for p in problems)
+        not_checked = []
         checked = False
         if not problems:
             try:
-                problems = check_references(json.loads(text), self._resolver, check_names=True)
+                problems = check_references(data, _Once(self._resolver), check_names=True)
                 checked = True
             except Exception as exc:  # a lookup that failed in a way nobody classified is not a pass
                 problems = [Problem(ROOT, f"checking references failed unexpectedly ({type(exc).__name__}: {exc}); "
                                           "this says nothing about the spec", LOOKUP_FAILED)]
-        return {"valid": not problems, "referencesChecked": checked, "problemCount": len(problems),
-                "problems": [_problem(p) for p in problems]}
+        if checked:
+            not_checked = _skipped_by_design(data)
+        else:
+            not_checked = [{"path": ROOT, "reason": "no reference was checked, because the spec has problems that "
+                                                    "stop the check; fix them and validate again"}]
+        replaces = False
+        if id_ok:
+            snap = self._get_snapshot()
+            if snap is None or (snap.pending_files and not snap.first_scan_done):
+                not_checked.append({"path": "id", "reason": "whether an automation with this id is already loaded "
+                                                            "is unknown: the plugin is still starting or loading"})
+            else:
+                replaces = any(e.id == spec_id for e in snap.entries)
+        return {"valid": not problems, "referencesChecked": checked, "replaces": replaces,
+                "fileName": f"{spec_id}.json" if id_ok else "", "problemCount": len(problems),
+                "problems": [_problem(p) for p in problems], "notChecked": not_checked}
+
+
+class _Once:
+    """A resolver that asks Indigo once per distinct question within one validate call, failures included."""
+
+    def __init__(self, resolver):
+        self._resolver = resolver
+        self._seen: dict = {}
+
+    def __getattr__(self, name):
+        method = getattr(self._resolver, name)
+
+        def ask(*args):
+            key = (name, args)
+            if key not in self._seen:
+                try:
+                    self._seen[key] = (True, method(*args))
+                except Exception as exc:  # kept and raised again to each asker: a failure is an answer too
+                    self._seen[key] = (False, exc)
+            ok, value = self._seen[key]
+            if ok:
+                return value
+            raise value
+
+        return ask
+
+
+def _skipped_by_design(spec: dict) -> list:
+    """What the reference check does not look at in a structurally valid spec."""
+    skipped = []
+    for i, step in enumerate(spec.get("then", [])):
+        action = step.get("plugin_action")
+        if action is None:
+            continue
+        here = f"then[{i}].plugin_action"
+        skipped.append({"path": f"{here}.action_id", "reason": "only the plugin is checked (installed and enabled); "
+                        "Indigo gives no way to list another plugin's action ids, so a wrong action id is not found"})
+        if "props" in action:
+            skipped.append({"path": f"{here}.props", "reason": "prop names and values are not checked against the "
+                            "action's declared fields; Indigo silently drops a prop name the action does not know"})
+        if "device" in action:
+            skipped.append({"path": f"{here}.device", "reason": "only that the device exists is checked, not that "
+                            "this plugin's action accepts it"})
+    return skipped

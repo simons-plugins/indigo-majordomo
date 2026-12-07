@@ -42,6 +42,7 @@ class _Record:
         self.remove_failed: Optional[Problem] = None
         self.logged: Optional[tuple] = None  # the verdict last logged, so a retry does not repeat it
         self.since: Optional[str] = None  # when the file first had a problem
+        self.loaded_at: Optional[str] = None  # when the history of the loaded automation began (aware time)
         self.missing = 0  # consecutive scans on which the file was not there
         self.unsettled = 0  # consecutive scans on which a new version had not yet been seen twice
 
@@ -57,6 +58,7 @@ class SpecStore:
         its own and never changes what was loaded or removed."""
         self.folder = folder
         self.folder_error: Optional[str] = None
+        self.first_scan_complete = False  # set once a scan has left no seen file waiting to be processed
         self._engine = engine
         self._resolver = resolver
         self._log = logger
@@ -79,6 +81,19 @@ class SpecStore:
     def loaded_texts(self) -> dict:
         """Automation id -> the text of the file as it was loaded."""
         return {rec.auto_id: rec.text for rec in list(self._files.values()) if rec.auto_id and rec.text is not None}
+
+    def loaded_times(self) -> dict:
+        """Automation id -> when its current history began (the engine keeps traces across a replacement, so this
+        is the first load since the automation was last absent), with a UTC offset."""
+        return {rec.auto_id: rec.loaded_at for rec in list(self._files.values()) if rec.auto_id and rec.loaded_at}
+
+    def pending_files(self) -> list:
+        """Files seen whose current version has not been processed yet (new, edited, or still changing)."""
+        return sorted(name for name, rec in list(self._files.items()) if self._pending(rec))
+
+    @staticmethod
+    def _pending(rec: "_Record") -> bool:
+        return rec.seen_sig is not None and rec.seen_sig != rec.sig and not rec.unreadable
 
     def failed_files(self) -> list:
         """Files with problems, as plain data. A file that is loaded but now unreadable is listed too."""
@@ -134,6 +149,9 @@ class SpecStore:
                 self._forget(name)
         for name, rec in self._files.items():
             self._touch_since(rec)
+        if not self.first_scan_complete and not any(self._pending(r) and r.unsettled < UNSETTLED_SCANS
+                                                    for r in self._files.values()):
+            self.first_scan_complete = True  # a file that never settles is reported as a problem, not waited for
 
     def _ensure_folder(self) -> None:
         if os.path.isdir(self.folder):
@@ -236,6 +254,8 @@ class SpecStore:
             rec.remove_failed = None
             self._problems.resolved(f"remove:{name}", self._now)
         self._problems.resolved(f"lookup:{name}", self._now)
+        if rec.auto_id is None or rec.loaded_at is None:  # a replacement keeps the engine's trace history
+            rec.loaded_at = self._now.astimezone().isoformat(timespec="seconds")
         rec.auto_id, rec.name, rec.enabled, rec.text = spec["id"], spec["name"], spec.get("enabled", True), text
         self._log.info(f"{name}: loaded automation {spec['id']!r}" + ("" if rec.enabled else " (disabled)"))
         self._changed()
@@ -291,7 +311,7 @@ class SpecStore:
         log = self._log.warning if run is not None or why != "file gone" else self._log.info
         log(f"{name}: {why}, automation {auto_id!r} removed{extra}")
         name_shown = rec.name
-        rec.auto_id = rec.name = rec.text = None
+        rec.auto_id = rec.name = rec.text = rec.loaded_at = None
         self._changed()
         if self._on_removed:
             self._callback("removed", self._on_removed, auto_id, name_shown, traces, self._now)

@@ -21,7 +21,7 @@ except ImportError:  # pragma: no cover - only true outside the Indigo host
     pass
 
 from agent_actions import AgentActions, fail_reply, read_spec_reference
-from agent_snapshot import build_snapshot
+from agent_snapshot import TraceTexts, build_snapshot
 from engine import Engine
 from indigo_world import IndigoResolver, IndigoWorld
 from problems import Problems
@@ -36,7 +36,7 @@ STATUS_CHECK_EVERY = 5.0
 STATUS_HEARTBEAT = 60.0
 CLOCK_SET_BACK = timedelta(minutes=5)  # a wall clock this far behind the last time handed out was set back
 STATUS_TRACES = 10
-SNAPSHOT_EVERY = 1.0  # a snapshot is also published at once when a file loads or goes, or an event was handled
+SNAPSHOT_EVERY = 1.0  # a snapshot is also published at once when a file loads or goes or a problem comes or goes
 MAX_QUEUE = 5000
 
 
@@ -72,6 +72,8 @@ class Plugin(indigo.PluginBase):
         self._status_mono = None
         self._snapshot = None  # an immutable agent_snapshot.Snapshot, replaced whole by the loop; None until built
         self._snapshot_dirty = True
+        self._seen_problem_changes = -1
+        self._trace_texts = TraceTexts()
         self._next_snapshot = None
         self._agent = None  # AgentActions, set in startup
 
@@ -240,6 +242,9 @@ class Plugin(indigo.PluginBase):
             self._next_scan = mono + SCAN_EVERY
             self._guard("scanning the automations folder", self._scan, now)
         self._guard("reporting traces", self._report, now)
+        if self.problems.changes != self._seen_problem_changes:
+            self._seen_problem_changes = self.problems.changes
+            self._snapshot_dirty = True
         if self._snapshot_dirty or self._next_snapshot is None or mono >= self._next_snapshot:
             self._next_snapshot = mono + SNAPSHOT_EVERY
             self._guard("publishing the agent snapshot", self._publish, now)
@@ -284,7 +289,6 @@ class Plugin(indigo.PluginBase):
                 self.problems.failed("engine event", f"passing a {kind} change to the engine failed: "
                                      f"{type(exc).__name__}: {exc}", now, exc)
             self._handed(stamp)
-            self._snapshot_dirty = True
         if not failed:
             self.problems.ok("engine event", now)
 
@@ -295,7 +299,7 @@ class Plugin(indigo.PluginBase):
         """Build a snapshot for the agent actions and replace the old one whole. Loop only."""
         self._snapshot_dirty = False
         self._snapshot = build_snapshot(self.store, self.engine, self.problems, now, self._mono(), self._dropped,
-                                        self.pluginVersion)
+                                        self.pluginVersion, _aware(self._started_at), self._trace_texts)
 
     # -- agent actions (another thread: they read `_snapshot` and call no engine or store) --------------------
 

@@ -62,7 +62,7 @@
                 <Label>Spec JSON:</Label>
             </Field>
             <Field id="validate_help" type="label">
-                <Label>Prop spec (required): the whole automation spec as JSON text. Checks the structure, then checks every device, variable, action group and plugin it names against Indigo, and returns every problem with its path, kind and message and valid true or false. A reference that could not be looked up is a problem, never a pass. Loads and saves nothing.</Label>
+                <Label>Prop spec (required): the whole automation spec as JSON text. Checks the structure, then that each device, variable and action group it names exists with that name, that a watched device has the state, that a device a step acts on can do it, and that a plugin it names is installed and enabled. Returns every problem with its path, kind and message and valid true or false; a reference that could not be looked up is a problem, never a pass. It does NOT check a plugin action's action_id or props (notChecked lists what was skipped). replaces says an automation with this id is loaded, and fileName is the name the spec must be saved under. Loads and saves nothing.</Label>
             </Field>
         </ConfigUI>
     </Action>

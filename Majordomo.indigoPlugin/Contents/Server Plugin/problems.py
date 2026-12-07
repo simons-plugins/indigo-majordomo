@@ -34,6 +34,7 @@ class Problems:
         self._mono = mono
         self._lock = threading.Lock()  # callbacks report from Indigo's threads
         self._current: dict = {}
+        self.changes = 0  # counts problems that appeared or went (not repeats), so a reader can tell when to look
 
     def failed(self, key: str, message: str, now, exc: BaseException = None) -> None:
         """Record one more occurrence of problem `key`. `now` is wall time, kept for `since` only."""
@@ -43,6 +44,7 @@ class Problems:
             if rec is None:
                 self._current[key] = {"message": message, "since": now, "count": 1, "logged": mono,
                                       "clear_at": None}
+                self.changes += 1
                 self._log.error(message, exc_info=exc if exc is not None else None)
                 return
             rec["count"] += 1
@@ -66,6 +68,7 @@ class Problems:
             gone = [key for key, rec in self._current.items()
                     if rec["clear_at"] is not None and mono - rec["clear_at"] >= HYSTERESIS.total_seconds()]
             recs = [self._current.pop(key) for key in gone]
+            self.changes += len(recs)
         for rec in recs:
             self._say_cleared(rec)
 
@@ -73,6 +76,7 @@ class Problems:
         """Problem `key` is over: clear it at once."""
         with self._lock:
             rec = self._current.pop(key, None)
+            self.changes += rec is not None
         if rec is not None:
             self._say_cleared(rec)
 
