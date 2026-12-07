@@ -53,7 +53,7 @@ class TraceReporter:
         self._engine = engine
         self._seen: dict = {}  # id(trace) -> (trace, last outcome reported); the trace is held so its id stays unique
         self._said: dict = {}  # (automation id, line) -> when it was last written
-        self._held_back: dict = {}  # automation id -> how many identical lines were suppressed since its last line
+        self._held_back: dict = {}  # automation id -> {"count", "line", "outcome", "at"}: lines suppressed since
 
     def report(self, automations: dict, now) -> None:
         """`automations` is id -> {"name": ...}. Writes a line for every trace not yet reported.
@@ -70,6 +70,7 @@ class TraceReporter:
             self._report_traces(auto_id, info.get("name") or auto_id, traces, now)
         for key in set(self._seen) - live_keys:
             del self._seen[key]
+        self._flush_held(now)
         for key in [k for k, at in self._said.items() if not 0 <= (now - at).total_seconds() < 60]:
             del self._said[key]
 
@@ -89,15 +90,24 @@ class TraceReporter:
             self._write(auto_id, describe(name, auto_id, trace), outcome, now)
             self._seen[key] = (trace, outcome)  # only now: a line that could not be written is tried again
 
+    def _flush_held(self, now) -> None:
+        """A minute that ended with suppressed repeats and no further line: say how many there were."""
+        for auto_id, held in list(self._held_back.items()):
+            if not 0 <= (now - held["at"]).total_seconds() < RATE_LIMIT.total_seconds():
+                del self._held_back[auto_id]
+                self._log.log(LEVELS.get(held["outcome"], logging.WARNING),
+                              f"{held['line']} ({held['count']} more like the last in the past minute)")
+
     def _write(self, auto_id: str, line: str, outcome: str, now) -> None:
         key = (auto_id, line)
         said = self._said.get(key)
         if said is not None and 0 <= (now - said).total_seconds() < RATE_LIMIT.total_seconds():
-            self._held_back[auto_id] = self._held_back.get(auto_id, 0) + 1
+            held = self._held_back.setdefault(auto_id, {"count": 0, "line": line, "outcome": outcome, "at": said})
+            held["count"] += 1
             return
-        held = self._held_back.get(auto_id, 0)
+        held = self._held_back.get(auto_id)
         if held:
-            line = f"{line} ({held} more like the last in the past minute)"
+            line = f"{line} ({held['count']} more like the last in the past minute)"
         self._log.log(LEVELS.get(outcome, logging.WARNING), line)
         self._held_back.pop(auto_id, None)
         self._said[key] = now

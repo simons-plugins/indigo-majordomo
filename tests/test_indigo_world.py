@@ -319,7 +319,8 @@ def test_nested_props_reach_execute_action_as_an_indigo_dict(world, indigo):
     ("dimmer", "brightness", True), ("relay", "brightness", False), ("thermostat", "brightness", False),
     ("thermostat", "heat_setpoint", True), ("thermostat", "cool_setpoint", True),
     ("dimmer", "heat_setpoint", False), ("relay", "cool_setpoint", False),
-    ("dimmer", "turn", True), ("relay", "turn", True), ("sensor", "turn", False),
+    ("dimmer", "turn", True), ("relay", "turn", True), ("speedcontrol", "turn", True), ("sensor", "turn", False),
+    ("thermostat", "turn", False), ("speedcontrol", "brightness", False), ("sensor", "brightness", False),
 ])
 def test_device_step_capability_by_device_class(resolver, indigo, kind, step_kind, ok):
     indigo.add_device(50, "Thing", kind=kind)
@@ -380,3 +381,19 @@ def test_the_fake_dict_refuses_values_indigo_would(indigo, bad_value):
 @pytest.mark.parametrize("method", ["pop", "popitem", "setdefault", "copy"])
 def test_the_fake_dict_has_no_methods_indigo_lacks(indigo, method):
     assert not hasattr(indigo.Dict(), method)
+
+
+def test_a_whole_float_setpoint_reaches_indigo_as_an_int(world, indigo):
+    world.execute({"device": REF, "heat_setpoint": 20.0})
+    world.execute({"device": REF, "cool_setpoint": 24.0})
+    assert [type(call[2]["value"]) for call in indigo.calls] == [int, int]
+    assert [call[2]["value"] for call in indigo.calls] == [20, 24]
+
+
+def test_the_fake_device_classes_follow_the_documented_subclass_pages(indigo):
+    # scripting/reference/device-subclasses/*.md describe the dimmer, relay, speed control, sensor and thermostat
+    # classes separately; none says a dimmer is a relay, so the fake does not make it one.
+    assert not issubclass(indigo.DimmerDevice, indigo.RelayDevice)
+    assert not issubclass(indigo.RelayDevice, indigo.DimmerDevice)
+    for name in ("RelayDevice", "DimmerDevice", "SensorDevice", "SpeedControlDevice", "ThermostatDevice"):
+        assert issubclass(getattr(indigo, name), indigo.Device)

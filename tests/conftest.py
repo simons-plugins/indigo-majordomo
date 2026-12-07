@@ -136,11 +136,25 @@ class Device:
         self.enabled, self.errorState, self.supportsOnState = True, "", supports_on_state
 
 
+# The subclass pages (scripting/reference/device-subclasses/*.md) do not say that a dimmer is a relay, so these are
+# separate classes. Relay, dimmer and speed control devices have an on state; a sensor only sometimes ("None if
+# the sensor doesn't support ON/OFF"), so it is off by default; a thermostat has none.
 class RelayDevice(Device):
-    pass
+    def __init__(self, dev_id, name, states, supports_on_state=True):
+        super().__init__(dev_id, name, states, supports_on_state)
 
 
-class DimmerDevice(RelayDevice):
+class DimmerDevice(Device):
+    def __init__(self, dev_id, name, states, supports_on_state=True):
+        super().__init__(dev_id, name, states, supports_on_state)
+
+
+class SpeedControlDevice(Device):
+    def __init__(self, dev_id, name, states, supports_on_state=True):
+        super().__init__(dev_id, name, states, supports_on_state)
+
+
+class SensorDevice(Device):
     pass
 
 
@@ -214,6 +228,7 @@ class FakeIndigo(types.ModuleType):
     PluginBase = PluginBase
     Dict = FakeDict
     Device, RelayDevice, DimmerDevice, ThermostatDevice = Device, RelayDevice, DimmerDevice, ThermostatDevice
+    SensorDevice, SpeedControlDevice = SensorDevice, SpeedControlDevice
 
     def __init__(self):
         super().__init__("indigo")
@@ -228,10 +243,10 @@ class FakeIndigo(types.ModuleType):
             setattr(self, name, Namespace(self, name, commands))
 
     def add_device(self, dev_id, name="Dev", kind="dimmer", **states):
-        """`kind` is the device class: dimmer, relay, thermostat or sensor."""
-        cls = {"dimmer": DimmerDevice, "relay": RelayDevice, "thermostat": ThermostatDevice,
-               "sensor": Device}[kind]
-        self.devices[dev_id] = cls(dev_id, name, FakeDict(states), kind != "sensor")
+        """`kind` is the device class: dimmer, relay, speedcontrol, sensor or thermostat."""
+        cls = {"dimmer": DimmerDevice, "relay": RelayDevice, "speedcontrol": SpeedControlDevice,
+               "sensor": SensorDevice, "thermostat": ThermostatDevice}[kind]
+        self.devices[dev_id] = cls(dev_id, name, FakeDict(states))
         return self.devices[dev_id]
 
     def add_variable(self, var_id, name="var", value=""):

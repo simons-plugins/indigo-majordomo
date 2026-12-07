@@ -19,6 +19,7 @@ from typing import Callable, Optional
 from reference_validation import LOOKUP_FAILED, check_references
 from spec_validation import ROOT, Problem, validate_spec_text
 
+UNSETTLED_SCANS = 6
 DUPLICATE_ID = "duplicate_id"
 UNREADABLE = "unreadable"
 ENGINE_REFUSED = "engine_refused"
@@ -41,6 +42,8 @@ class _Record:
         self.remove_failed: Optional[Problem] = None
         self.logged: Optional[tuple] = None  # the verdict last logged, so a retry does not repeat it
         self.since: Optional[str] = None  # when the file first had a problem
+        self.missing = 0  # consecutive scans on which the file was not there
+        self.unsettled = 0  # consecutive scans on which a new version had not yet been seen twice
 
     def problems(self) -> list:
         return self.verdict + [p for p in (self.unreadable, self.remove_failed) if p]
@@ -48,7 +51,7 @@ class _Record:
 
 class SpecStore:
     def __init__(self, folder: str, engine, resolver, logger, problems, on_change: Optional[Callable] = None,
-                 on_removed: Optional[Callable] = None):
+                 on_removed: Optional[Callable] = None, before_load: Optional[Callable] = None):
         """`on_change()` is called after every single load or removal; `on_removed(automation_id, name, traces,
         now)` gets the traces `remove_automation` returned. Both are guarded: a failure in one is a problem of
         its own and never changes what was loaded or removed."""
@@ -60,6 +63,7 @@ class SpecStore:
         self._problems = problems
         self._on_change = on_change
         self._on_removed = on_removed
+        self._before_load = before_load
         self._files: dict = {}
         self._ignored: dict = {}
         self._now = None
@@ -95,7 +99,7 @@ class SpecStore:
             self._problems.failed("folder", f"{self.folder_error}; loaded automations keep running", now, exc)
             return
         self.folder_error = None
-        self._problems.ok("folder", now)
+        self._problems.resolved("folder", now)
         present, ignored = set(), {}
         for name in names:
             if name.startswith(".") or name.endswith("~") or name.endswith(".tmp"):
@@ -117,8 +121,13 @@ class SpecStore:
             present.add(name)
             self._visit(name, path, info)
         self._note_ignored(ignored)
+        for name in present:
+            self._files[name].missing = 0
         for name in sorted(set(self._files) - present):
-            self._forget(name)
+            rec = self._files[name]
+            rec.missing += 1
+            if rec.missing >= 2 or not rec.auto_id:  # a delete-then-recreate save must not unload a running one
+                self._forget(name)
         for name, rec in self._files.items():
             self._touch_since(rec)
 
@@ -131,7 +140,8 @@ class SpecStore:
             self._problems.failed("folder", f"the automations folder {self.folder} is missing and could not be "
                                             f"created again: {exc}", self._now, exc)
             return
-        self._log.warning(f"the automations folder {self.folder} was missing; created it again")
+        self._log.warning(f"the automations folder {self.folder} was missing; created it again. Loaded automations "
+                          "will be removed if their files do not come back by the next scan")
 
     def _note_ignored(self, ignored: dict) -> None:
         for name, reason in sorted(ignored.items()):
@@ -147,8 +157,16 @@ class SpecStore:
         changed = sig != rec.sig
         first_sight = changed and rec.seen_sig != sig
         rec.seen_sig = sig
-        if first_sight:
-            return  # wait until the same version is seen twice in a row: it may still be being written
+        if first_sight:  # wait until the same version is seen twice in a row: it may still be being written
+            rec.unsettled += 1
+            if rec.unsettled >= UNSETTLED_SCANS:
+                self._problems.failed(f"unsettled:{name}", f"{name}: still changing after {rec.unsettled} scans, "
+                                      + ("not processed; the loaded version is unchanged" if rec.auto_id
+                                         else "not loaded yet"), self._now)
+            return
+        if rec.unsettled:
+            rec.unsettled = 0
+            self._problems.resolved(f"unsettled:{name}", self._now)
         if not changed and not rec.retry and not rec.unreadable:
             return  # unchanged: never reload
         try:
@@ -159,7 +177,7 @@ class SpecStore:
             return
         if rec.unreadable:
             rec.unreadable = None
-            self._problems.ok(f"unreadable:{name}", self._now)
+            self._problems.resolved(f"unreadable:{name}", self._now)
         if rec.auto_id and not rec.retry and not rec.remove_failed and text == rec.text:
             rec.sig = sig  # touched or re-saved with the same content: nothing to do
             return
@@ -190,17 +208,20 @@ class SpecStore:
                 problems = [Problem(ROOT, f"checking references failed unexpectedly ({type(exc).__name__}: {exc})",
                                     LOOKUP_FAILED)]
         if not problems:
+            if self._before_load:
+                self._callback("before load", self._before_load, spec)
             try:
                 self._engine.load_automation(spec, self._now)
             except Exception as exc:
                 problems = [Problem(ROOT, f"the engine refused the spec ({type(exc).__name__}: {exc})",
                                     ENGINE_REFUSED)]
+                self._changed()  # the watched set was widened for a spec that did not load
         rec.sig = sig
         if problems:
             self._rejected(name, rec, problems)
             return
         rec.verdict, rec.retry, rec.logged = [], False, None
-        self._problems.ok(f"lookup:{name}", self._now)
+        self._problems.resolved(f"lookup:{name}", self._now)
         rec.auto_id, rec.name, rec.enabled, rec.text = spec["id"], spec["name"], spec.get("enabled", True), text
         self._log.info(f"{name}: loaded automation {spec['id']!r}" + ("" if rec.enabled else " (disabled)"))
         self._changed()
@@ -214,7 +235,7 @@ class SpecStore:
             self._problems.failed(f"lookup:{name}", f"{name}: not loaded yet, it could not be checked: "
                                   + "; ".join(str(p) for p in problems), self._now)
             return
-        self._problems.ok(f"lookup:{name}", self._now)
+        self._problems.resolved(f"lookup:{name}", self._now)
         key = tuple((p.path, p.message, p.kind) for p in problems)
         if rec.logged != key:
             rec.logged = key
@@ -228,8 +249,8 @@ class SpecStore:
         if rec.auto_id and not self._remove(name, rec, "file gone"):
             return  # still loaded in the engine: keep the record and try again next scan
         del self._files[name]
-        for key in ("unreadable", "lookup", "remove"):
-            self._problems.ok(f"{key}:{name}", self._now)
+        for key in ("unreadable", "lookup", "remove", "unsettled"):
+            self._problems.resolved(f"{key}:{name}", self._now)
 
     def _remove(self, name: str, rec: _Record, why: str) -> bool:
         """Remove rec's automation from the engine. True when it is gone; False (and a problem) when not."""
@@ -247,7 +268,7 @@ class SpecStore:
             self._problems.failed(f"remove:{name}", f"{name}: {message}", self._now, exc)
             return False
         rec.remove_failed = None
-        self._problems.ok(f"remove:{name}", self._now)
+        self._problems.resolved(f"remove:{name}", self._now)
         run = next((t for t in traces if t.outcome == "abandoned" and t.detail == "automation removed"), None)
         extra = ""
         if run is not None:
@@ -275,7 +296,7 @@ class SpecStore:
             self._problems.failed(f"store callback {what}", f"the {what} callback of the automation store failed "
                                   f"({type(exc).__name__}: {exc})", self._now, exc)
         else:
-            self._problems.ok(f"store callback {what}", self._now)
+            self._problems.resolved(f"store callback {what}", self._now)
 
     def _touch_since(self, rec: _Record) -> None:
         if rec.problems():

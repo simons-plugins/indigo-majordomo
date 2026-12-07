@@ -257,7 +257,7 @@ def test_deleted_file_removes_the_automation(rig):
     path = rig.write("a.json", good("a"))
     rig.scan()
     path.unlink()
-    rig.scan(1)
+    rig.scan(2)
     assert rig.engine.removed == ["a"] and rig.store.loaded() == {}
     assert any("removed" in line for line in rig.log.at("info"))
 
@@ -269,7 +269,7 @@ def test_removal_hands_the_traces_back_and_says_a_run_was_abandoned(rig):
                                 steps=[{"status": "ok"}, {"status": "not run"}, {"status": "not run"}])
     rig.engine.remove_traces["a"] = [run]
     path.unlink()
-    rig.scan(1)
+    rig.scan(2)
     assert rig.removals == [("a", "A", [run], rig.now - timedelta(seconds=5))]
     assert any("abandoned after step 1 of 3" in line for line in rig.log.at("warning"))
 
@@ -289,7 +289,7 @@ def test_a_loaded_file_replaced_by_a_directory_is_treated_as_gone(rig):
     rig.scan()
     path.unlink()
     path.mkdir()
-    rig.scan(1)
+    rig.scan(2)
     assert rig.engine.removed == ["a"]
     assert "regular" in rig.store.ignored_files()[0]["reason"]
 
@@ -519,7 +519,7 @@ def test_an_engine_that_did_not_have_it_is_a_warning_naming_the_disagreement(rig
     rig.scan()
     del rig.engine.loaded["a"]
     path.unlink()
-    rig.scan(1)
+    rig.scan(2)
     assert any("did not have automation 'a' loaded" in line for line in rig.log.at("warning"))
     assert rig.store.loaded() == {}
 
@@ -553,6 +553,106 @@ def test_a_failing_removed_callback_does_not_stop_the_removal(rig):
     path = rig.write("a.json", good("a"))
     rig.scan()
     path.unlink()
-    rig.scan(1)
+    rig.scan(2)
     assert rig.engine.removed == ["a"] and rig.store.failed_files() == []
     assert rig.problems.current()[0]["key"] == "store callback removed"
+
+
+# -- second review: missing files, files that never settle, a vanished folder, before-load -------------------
+
+
+def test_a_delete_then_recreate_save_with_a_scan_in_the_gap_does_not_unload_the_automation(rig):
+    path = rig.write("a.json", good("a"))
+    rig.scan()
+    backup = path.with_name("a.json.bak")
+    path.rename(backup)  # an editor's save: the original goes away first
+    rig.scan(1)  # this scan lands in the gap
+    assert rig.engine.removed == [] and "a" in rig.engine.loaded
+    backup.rename(path)
+    rig.scan(3)
+    assert rig.engine.removed == [] and rig.store.loaded()
+
+
+def test_a_file_missing_on_two_consecutive_scans_is_removed(rig):
+    path = rig.write("a.json", good("a"))
+    rig.scan()
+    path.unlink()
+    rig.scan(1)
+    assert rig.engine.removed == []
+    rig.scan(1)
+    assert rig.engine.removed == ["a"]
+
+
+def test_a_file_that_never_settles_is_reported_after_six_scans_and_cleared_when_it_loads(rig):
+    for i in range(6):
+        rig.write("busy.json", good("busy", description="x" * (i + 1)))
+        rig.scan(1)
+    keys = [p["key"] for p in rig.problems.current()]
+    assert keys == ["unsettled:busy.json"] and rig.engine.load_calls == []
+    assert "still changing" in rig.problems.current()[0]["message"] and "not loaded yet" in \
+        rig.problems.current()[0]["message"]
+    rig.scan(2)  # it stops changing
+    assert rig.engine.load_calls == ["busy"] and rig.problems.current() == []
+
+
+def test_a_loaded_file_that_never_settles_says_the_loaded_version_is_unchanged_and_clears_when_it_goes(rig):
+    rig.write("busy.json", good("busy"))
+    rig.scan()
+    for i in range(6):
+        rig.write("busy.json", good("busy", description="y" * (i + 1)))
+        rig.scan(1)
+    assert "loaded version is unchanged" in rig.problems.current()[0]["message"]
+    (rig.folder / "busy.json").unlink()
+    rig.scan(2)
+    assert rig.problems.current() == []
+
+
+def test_five_unsettled_scans_are_not_yet_a_problem(rig):
+    for i in range(5):
+        rig.write("busy.json", good("busy", description="x" * (i + 1)))
+        rig.scan(1)
+    assert rig.problems.current() == []
+
+
+def test_a_recreated_folder_does_not_unload_at_once_and_the_log_says_what_will_happen(rig):
+    path = rig.write("a.json", good("a"))
+    rig.scan()
+    shutil.rmtree(rig.folder)
+    rig.scan(1)
+    assert rig.engine.removed == [] and "a" in rig.engine.loaded
+    assert any("will be removed if their files do not come back" in line for line in rig.log.at("warning"))
+    rig.scan(1)  # the files did not come back
+    assert rig.engine.removed == ["a"]
+    assert path.parent.is_dir()
+
+
+def test_files_that_come_back_into_a_recreated_folder_keep_the_automation(rig):
+    rig.write("a.json", good("a"))
+    rig.scan()
+    shutil.rmtree(rig.folder)
+    rig.scan(1)
+    rig.write("a.json", good("a", name="Restored"))
+    rig.scan(3)
+    assert rig.engine.removed == [] and rig.store.loaded()["a"]["name"] == "Restored"
+
+
+def test_before_load_runs_before_the_engine_reads_the_baseline_and_a_failed_load_refreshes_again(tmp_path):
+    order = []
+    rig = Rig(tmp_path)
+    rig.engine.load_automation = lambda spec, now: order.append("load") or (_ for _ in ()).throw(ValueError("no"))
+    rig.store._before_load = lambda spec: order.append(f"before {spec['id']}")
+    rig.store._on_change = lambda: order.append("change")
+    rig.write("a.json", good("a"))
+    rig.scan()
+    assert order == ["before a", "load", "change"]
+
+
+def test_a_failed_files_since_stays_at_the_first_failure_across_scans(rig):
+    rig.write("bad.json", "{")
+    rig.scan()
+    first = rig.store.failed_files()[0]["since"]
+    rig.scan(5)
+    assert rig.store.failed_files()[0]["since"] == first
+    rig.write("bad.json", "{ again")
+    rig.scan()
+    assert rig.store.failed_files()[0]["since"] == first  # still failing, so still the first failure
