@@ -1,0 +1,188 @@
+# Spec reference
+
+The format of one automation file, as validated by the plugin. One JSON
+document per automation, saved as `<id>.json`. Examples: [`examples/`](../examples/).
+
+Rules that apply everywhere:
+
+- An unknown key is an error (a typo such as `"becoms"` is reported, never ignored).
+- Every problem is reported at once, each with a path (`if[1].any[0].variable.id`) and a reason.
+  A duplicate JSON key (even deep inside the document) is reported at document level, not at the object that holds it.
+- Numbers must be finite: `NaN`, `Infinity` and numbers too large to represent are errors.
+- A key holds exactly the type shown. `true` is not a number; `"5"` is not a number.
+- No branching, no scripts, no expressions. Two outcomes are two automations.
+
+## Top level
+
+| Key | Required | Value |
+|---|---|---|
+| `id` | yes | lowercase letters, digits, single dashes (`porch-light-evening`); must equal the file name without `.json` |
+| `name` | yes | non-empty string |
+| `description` | no | string |
+| `enabled` | no | `true` (default) or `false` |
+| `when` | yes | non-empty list of `when` items; any one fires the automation |
+| `if` | no | list of `if` items; all must hold |
+| `then` | yes | non-empty list of steps, run in order |
+| `mode` | no | `skip` (default), `restart`, `queue`: what happens if it fires while still running |
+
+## Building blocks
+
+| Name | Form |
+|---|---|
+| reference | `{"id": 123, "name": "Porch light"}`. `id` is a positive whole number and is what runs; `name` is a non-empty string, checked only when a spec is applied (a wrong name catches a wrong pick) |
+| duration | positive whole number then `s`, `m` or `h`: `"90s"`, `"10m"`, `"2h"`. At most 7 days (`"168h"`); this applies to `for`, `every` and `delay` |
+| time | `"HH:MM"` (24-hour), or `"sunrise"` / `"sunset"` with an optional offset: `"sunset-20m"`, `"sunrise+1h"` (offset uses the duration units, at most `12h` either way) |
+
+## `when` items (exactly one kind per item)
+
+| Kind | Keys |
+|---|---|
+| device state | `device` (reference), `state` (string), exactly one comparison, optional `for` (duration) |
+| variable | `variable` (reference), exactly one comparison, optional `for` |
+| time | `time` |
+| interval | `every` (duration) |
+
+Comparisons in `when` (exactly one):
+
+| Key | Value |
+|---|---|
+| `becomes` | a string, number or `true`/`false` on a device state; a **string** on a variable |
+| `above`, `below`, `at_least`, `at_most` | a number |
+| `changes` | `true` |
+
+Indigo variables hold text, so `becomes` and `equals` on a variable must be a
+string: write `"true"` or `"5"`, not `true` or `5`. `above`, `below`,
+`at_least` and `at_most` are still allowed on a variable: the engine reads the
+variable's text as a number, and if it is not a number the comparison is
+"unknown", so the automation does not act.
+
+## `if` items (exactly one kind per item)
+
+| Kind | Keys |
+|---|---|
+| device state | `device`, `state`, exactly one of `equals` (string, number or boolean), `above`, `below`, `at_least`, `at_most` |
+| variable | `variable`, exactly one of `equals` (a string), `above`, `below`, `at_least`, `at_most` |
+| time window | `after` and/or `before` (times); at least one |
+| sun | `sun`: `"up"` or `"down"` |
+| any | `any`: non-empty list of `if` items; true if one holds |
+| all | `all`: non-empty list of `if` items; true if every one holds |
+| not | `not`: one `if` item (not a list) |
+
+`any`, `all` and `not` nest at most 16 levels deep; a deeper group is one
+error at the path where the limit is passed. `for` is not allowed in `if`.
+
+A window with both `after` and `before` where `after` is later than `before`
+wraps past midnight (`"after": "22:00", "before": "06:00"` is the night).
+Identical `after` and `before` is an error: the window would be empty.
+
+## `then` steps (exactly one kind per step)
+
+| Kind | Keys |
+|---|---|
+| turn a device | `device`, `turn`: `"on"`, `"off"` or `"toggle"` |
+| dim a device | `device`, `brightness`: whole number 0 to 100 |
+| set a heating target | `device`, `heat_setpoint`: whole number (a current limit, see below) |
+| set a cooling target | `device`, `cool_setpoint`: whole number (a current limit, see below) |
+| set a variable | `variable`, `set`: string |
+| run an action group | `action_group`: reference |
+| run a plugin's action | `plugin_action`: `{"plugin_id": str, "action_id": str, "device"?: reference, "props"?: object}`. `props` must be what an `indigo.Dict` accepts: booleans, numbers, strings, and lists or objects of those (nested), never `null`; keys are ASCII with no spaces, start with a letter and do not start with `xml` |
+| wait | `delay`: duration |
+| write to the event log | `log`: non-empty string |
+| notify | `notify`: `{"message": non-empty str, "title"?: str, "via"?: route name, or non-empty list of route names}` |
+
+## How the engine reads a spec
+
+Full detail in [engine.md](engine.md). What an author needs to know:
+
+- **Baseline.** When an automation is loaded, the engine reads each device state and
+  variable it watches once and treats the value as the first value seen. A `when` never
+  fires from that first value. An automation fires on a change, not on a state. A value
+  that cannot be read at load is reported by a `trigger_unknown` trace (this is how a
+  misspelled state shows up).
+- **Fire once.** `above 5` fires when the value crosses 5, not on every reading
+  above 5. It fires again only after the value has been at or below 5 and crosses again.
+  One event that matches several `when` items causes one firing (a `for` hold that had
+  already run its time is a firing of its own).
+- **Unknown is not "stopped holding".** A reading that is not a usable number (None, NaN,
+  non-numeric text, a bool) is ignored by `above`, `below`, `at_least` and `at_most`: it
+  neither fires nor re-arms nor cancels a `for` timer, and a `trigger_unknown` trace
+  names it (at most once a day).
+- **`for`.** The timer starts when the comparison starts to hold and is cancelled if
+  it stops holding. If the value at load already holds, the timer starts then. Before
+  firing, the engine reads the value again: still holding fires, no longer holding
+  cancels, unreadable waits and says so. With `changes`, it fires after no further change
+  for the duration. A `for` comparison that already holds when the plugin starts fires D
+  after every restart, by design. Replacing an automation keeps the state of an identical
+  `when` item only when both versions are enabled; enabling starts afresh.
+- **Time.** A `time` fires once a day if the engine sees it within 15 minutes of when it
+  was due. Later than that it is recorded as `missed` and does not fire. A time that
+  passed before the automation was loaded is not fired; if it was due within the 15
+  minutes before the load, one `missed` trace says it may already have run. If sunrise
+  or sunset cannot be read, the trigger does not fire and a `trigger_unknown` trace says so.
+- **Time windows.** `after` is inclusive, `before` exclusive, and sun offsets may carry an end over
+  midnight, so each end is looked at on yesterday, today and tomorrow. With both ends, you are inside
+  when some (`after`, `before`) pair contains now. Whether the window wraps past midnight is decided by the
+  nominal order of the ends (a clock time is itself, sunrise counts as 06:00 and sunset as 18:00, plus
+  offsets): `after sunset, before 21:00` is a same-day window, empty (false) on a day when sunset is 21:00
+  or later; `after sunset+7h, before 06:00` is overnight, and with sunset at 21:30 true only from 04:30 to
+  06:00. With one end, the occurrence falling on today decides: `after sunset+7h` is true from 04:30 to
+  midnight, `before sunrise-10h` from midnight to 21:00.
+- **Unknown is not false.** An `if` item that cannot be read or compared is
+  "unknown": `not` of unknown is unknown, `all` is false if any item is false
+  and otherwise unknown if any is, `any` is true if any item is true and
+  otherwise unknown if any is. Only a true result runs the steps.
+- **One update, one firing.** When one device update changes several states an automation watches, the
+  automation fires at most once for that update; the first matching `when` item (in spec order) is recorded.
+- **Step results.** A step marked `ok` was accepted by Indigo; the effect is not checked. A plugin action is
+  "dispatched": Indigo does not say whether the other plugin acted, or whether the action id exists.
+- **Step failure.** If a step fails the remaining steps do not run and the trace
+  shows which step failed and why.
+- **`mode`.** Matters only when a `delay` keeps a run open: `skip` ignores the new
+  firing, `restart` abandons the open run, `queue` runs the new one afterwards (first in,
+  first out, at most 10 waiting; more are recorded `skipped_busy`).
+- **Traces.** Every firing leaves a trace with an `outcome`: `running`, `queued`, `ran`,
+  `conditions_false`, `conditions_unknown`, `failed`, `skipped_busy`, `abandoned`,
+  `trigger_unknown`, `missed`, `engine_error` or `tripped`. A run is visible from the moment it
+  starts and is never dropped from the kept traces while it is running or queued.
+- **Runaway breaker.** An automation that starts more than 30 runs in 60 seconds is stopped
+  (outcome `tripped`) until it is loaded again; reloading starts it from fresh state.
+- **Clock.** Durations (`delay`, `for`, `every`) follow the wall clock the engine is given, so
+  a delay that spans a daylight-saving change is an hour out.
+
+## Checks against Indigo
+
+Validation has two stages. The structure checks above need no Indigo. The
+reference checks ask Indigo about each device, variable and action group:
+
+| Problem | Meaning |
+|---|---|
+| no such object | the id does not exist |
+| name differs | the id exists but is named differently in Indigo (apply time only; both names are shown) |
+| no such state | the device exists but has no state of that name (the available states are listed) |
+| unsupported | the device exists but cannot do what a step asks (a brightness step on a relay, a setpoint on a lamp) |
+| could not be checked | the lookup itself failed; this says nothing about whether the object exists, and the spec is not accepted until it can be checked |
+
+Checked: devices (and the states named), variables, action groups, plugin actions
+and the notify routes named in `via` (a notify with no `via` uses the default
+route and is not checked). Names are not checked when the plugin loads a file
+from its folder: a rename in Indigo never stops an automation.
+
+- A plugin action is checked by its plugin only: the plugin must be installed and enabled. Indigo gives no
+  way to list another plugin's action ids, so a wrong `action_id` is **not** found at load or at run time: the
+  step is "dispatched" and Indigo does not report that the other plugin ignored it. A plugin that is installed
+  but not enabled is reported as "could not be checked" (it may not have started yet) and the file is tried again.
+- The only notify route is `log`. Any other name is reported as not found.
+- A step needs a device that can do it (problem kind `unsupported`, at the step): `brightness` needs a dimmer
+  device, `heat_setpoint` and `cool_setpoint` need a thermostat device, and `turn` (on, off, toggle) needs a device
+  that has an on state. If that cannot be looked up it is "could not be checked", never "unsupported".
+
+Not checked yet:
+
+- Whether a thermostat supports heating or cooling specifically (only that it is a thermostat).
+- A condition on another automation's state. It is not implemented; the spec
+  has no way to write one yet.
+
+Current limits:
+
+- Setpoints must be whole numbers. Indigo documents the setpoint value as an integer and a fractional value has
+  not been tried on a server, so a spec with `19.5` is rejected for now.
