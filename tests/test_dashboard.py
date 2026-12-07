@@ -871,7 +871,7 @@ def test_history_that_covers_the_due_time_with_no_record_says_it_was_stopped(tmp
     session(path, at_utc(2026, 12, 7, 11, 0))  # the plugin ran from 11:00 and stopped before 12:00:30
     h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
     row = rows_of(h)[0]
-    assert row["text"] == "due 12:00 while Majordomo was stopped; no run is recorded" and row["kind"] == "attention"
+    assert row["text"] == "due 12:00 while Majordomo was stopped or stalled; no run is recorded" and row["kind"] == "attention"
     assert row["outcome"] == "missed" and h.facts["r"]["total"] == 0
 
 
@@ -913,7 +913,7 @@ def test_with_two_time_triggers_only_the_missed_one_is_judged_missed(tmp_path):
     h, _ = session(path, at_utc(2026, 12, 7, 18, 14), [("r", "R", [missed(due=evening, loaded=evening.replace(minute=14))],
                                                          None)])
     assert [r["outcome"] for r in h.records] == ["ran", "missed"]
-    assert rows_of(h)[0]["text"] == "due 18:00 while Majordomo was stopped; no run is recorded"
+    assert rows_of(h)[0]["text"] == "due 18:00 while Majordomo was stopped or stalled; no run is recorded"
 
 
 def test_several_missed_due_times_at_one_load_are_separate_rows_with_distinct_ids(tmp_path):
@@ -923,8 +923,8 @@ def test_several_missed_due_times_at_one_load_are_separate_rows_with_distinct_id
     h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed(), missed(due=later)], None)])
     rows = rows_of(h)
     assert len(rows) == 2 and len({r["id"] for r in rows}) == 2
-    assert {r["text"] for r in rows} == {"due 12:00 while Majordomo was stopped; no run is recorded",
-                                         "due 12:05 while Majordomo was stopped; no run is recorded"}
+    assert {r["text"] for r in rows} == {"due 12:00 while Majordomo was stopped or stalled; no run is recorded",
+                                         "due 12:05 while Majordomo was stopped or stalled; no run is recorded"}
 
 
 def test_a_missed_row_does_not_count_as_a_run_or_a_check_and_the_last_line_is_unchanged(tmp_path):

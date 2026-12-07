@@ -525,7 +525,7 @@ def test_a_rule_whose_time_passed_while_the_plugin_was_stopped_says_so_once(indi
     steady.move(14 * 60)
     p2 = restart(indigo, tmp_path, steady)
     advance(p2, steady, 3)
-    assert recent_texts(tmp_path) == [("t", "due 12:01 while Majordomo was stopped; no run is recorded", "attention")]
+    assert recent_texts(tmp_path) == [("t", "due 12:01 while Majordomo was stopped or stalled; no run is recorded", "attention")]
 
 
 def test_a_first_ever_start_after_the_due_time_does_not_claim_the_plugin_was_stopped(indigo, tmp_path, steady):
