@@ -15,6 +15,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple
 
+from describe import describe_step  # noqa: F401  (the one wording of a step; explain shows it with ids)
 from engine_conditions import FALSE, TRUE, UNKNOWN, evaluate, resolve_time
 from engine_trace import plain, safe_repr
 from engine_triggers import ValueTrigger, make_trigger
@@ -308,43 +309,6 @@ def live_values_used(world: ExplainWorld) -> bool:
 
 def _clip(text: str) -> str:
     return text if len(text) <= _ECHO else text[:_ECHO] + "..."
-
-
-def _name(ref: dict) -> str:
-    return f"{ref['name']!r} ({ref['id']})"
-
-
-def describe_step(step: dict) -> tuple:
-    """(kind, a sentence saying what the step would do). Nothing is run."""
-    if "delay" in step:
-        return "delay", f"wait {step['delay']}, then carry on with the steps after it"
-    if "log" in step:
-        return "log", f"write {_clip(repr(step['log']))} to the Indigo event log"
-    if "notify" in step:
-        n = step["notify"]
-        via = n.get("via", "log")
-        routes = ", ".join(via) if isinstance(via, list) else via
-        title = f" with title {_clip(repr(n['title']))}" if n.get("title") else ""
-        return "notify", f"notify via {routes}{title}: {_clip(repr(n['message']))}"
-    if "plugin_action" in step:
-        a = step["plugin_action"]
-        on = f" on device {_name(a['device'])}" if "device" in a else ""
-        props = f", with {len(a['props'])} prop{'s' if len(a['props']) != 1 else ''}" if a.get("props") else ""
-        return "plugin_action", (f"ask plugin {a['plugin_id']!r} to run its action {a['action_id']!r}{on}{props} "
-                                 "(Indigo does not say whether it acted)")
-    if "action_group" in step:
-        return "action_group", f"run action group {_name(step['action_group'])}"
-    if "turn" in step:
-        how = step["turn"]
-        return "turn", f"{how if how == 'toggle' else 'turn ' + how} device {_name(step['device'])}"
-    if "brightness" in step:
-        return "brightness", f"set the brightness of device {_name(step['device'])} to {step['brightness']}"
-    for key, word in (("heat_setpoint", "heat"), ("cool_setpoint", "cool")):
-        if key in step:
-            return key, f"set the {word} setpoint of device {_name(step['device'])} to {step[key]}"
-    if "set" in step:
-        return "variable", f"set variable {_name(step['variable'])} to {_clip(repr(step['set']))}"
-    return "unknown", f"a step of a kind this version cannot describe: {sorted(step)}"
 
 
 def _fires_on(trig: ValueTrigger) -> str:
