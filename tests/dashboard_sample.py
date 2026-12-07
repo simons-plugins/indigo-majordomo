@@ -25,7 +25,10 @@ COFFEE, PORCH, MODE = {"id": 210, "name": "Coffee machine"}, {"id": 220, "name":
 
 SPECS = {
     "waiting-demo": {"id": "waiting-demo", "name": "Waiting demo", "when": [{"time": "18:00"}],
-                     "then": [{"device": PORCH, "turn": "on"}]},
+                     "then": [{"device": PORCH, "turn": "on"},
+                              {"plugin_action": {"plugin_id": "com.example.messenger", "action_id": "send",
+                                                 "props": {"webhook_url": "https://hooks.example.invalid/abc123",
+                                                           "phone": "+440000000000"}}}]},
     "garage-heater": {"id": "garage-heater", "name": "Garage heater", "when": [{"time": "06:30"}, {"time": "17:30"}],
                       "if": [{"calendar": {"weekday": ["weekdays"]}}],
                       "then": [{"device": {"id": 230, "name": "Garage heater plug"}, "turn": "on"}]},
@@ -113,14 +116,15 @@ def _build(now: datetime) -> dict:
     entries, view = [], {}
     for rule_id, spec in SPECS.items():
         entries.append(Entry(id=rule_id, name=spec["name"], enabled=spec.get("enabled", True), file=f"{rule_id}.json",
-                             spec_text=json.dumps(spec), switch=VIEW_SWITCH[rule_id], summary_line=summarise(spec)))
+                             spec_text=json.dumps(spec), switch=VIEW_SWITCH[rule_id], summary_line=summarise(spec),
+                             loaded_at="2026-12-05T09:00:00+00:00"))
         view[rule_id] = {"switch": VIEW_SWITCH[rule_id], "deviceId": 1, "summary": summarise(spec), "problem": ""}
     view["folder-demo"] = {"switch": "problem", "deviceId": 2, "summary": "", "problem": "Its file is missing"}
     snapshot = Snapshot(built_at="", started_at="", built_mono=0.0, plugin_version="2026.7.0", folder="", folder_error="",
                         dropped_events=0, entries=tuple(entries), failed_files=(), ignored_files=(), problems=(),
                         pending_files=(), first_scan_done=True)
     return build_dashboard(snapshot=snapshot, view=view, names={"folder-demo": "Folder demo"}, records=records, now=now,
-                           running=True, plugin_version="2026.7.0")
+                           running=True, plugin_version="2026.7.0", history_began="2026-12-05T09:00:00+00:00")
 
 
 def main() -> None:

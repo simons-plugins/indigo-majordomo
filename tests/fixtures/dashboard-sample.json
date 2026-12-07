@@ -480,35 +480,50 @@
     "steps": [],
     "when": []
    },
+   "description_note": "",
    "id": "folder-demo",
+   "last_check": null,
+   "last_failure": null,
    "last_run": null,
    "name": "Folder demo",
    "problem": "Its file is missing",
    "runs": [],
+   "runs_kept": 0,
+   "runs_note": "",
+   "runs_total": 0,
    "spec": "",
    "spec_note": "Its spec file is not loaded, so there is nothing to show here.",
    "status": "problem",
-   "summary": ""
+   "summary": "",
+   "tracked_since": "2026-12-05T09:00:00+00:00"
   },
   {
    "description": {
     "only_if": [],
     "steps": [
-     "turn on Porch light"
+     "turn on Porch light",
+     "run action send of plugin com.example.messenger"
     ],
     "when": [
      "at 18:00"
     ]
    },
+   "description_note": "",
    "id": "waiting-demo",
+   "last_check": null,
+   "last_failure": null,
    "last_run": null,
    "name": "Waiting demo",
    "problem": "",
    "runs": [],
-   "spec": "{\n  \"id\": \"waiting-demo\",\n  \"name\": \"Waiting demo\",\n  \"when\": [\n    {\n      \"time\": \"18:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 220,\n        \"name\": \"Porch light\"\n      },\n      \"turn\": \"on\"\n    }\n  ]\n}",
-   "spec_note": "",
+   "runs_kept": 0,
+   "runs_note": "",
+   "runs_total": 0,
+   "spec": "{\n  \"id\": \"waiting-demo\",\n  \"name\": \"Waiting demo\",\n  \"when\": [\n    {\n      \"time\": \"18:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 220,\n        \"name\": \"Porch light\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"plugin_action\": {\n        \"plugin_id\": \"com.example.messenger\",\n        \"action_id\": \"send\",\n        \"props\": {\n          \"webhook_url\": \"\u2026\",\n          \"phone\": \"\u2026\"\n        }\n      }\n    }\n  ]\n}",
+   "spec_note": "The values of plugin action settings are hidden here. The full file is available through the `get` action.",
    "status": "waiting",
-   "summary": "At 18:00: turn on Porch light."
+   "summary": "At 18:00: turn on Porch light and run action send of plugin com.example.messenger.",
+   "tracked_since": "2026-12-05T09:00:00+00:00"
   },
   {
    "description": {
@@ -523,7 +538,10 @@
      "at 17:30"
     ]
    },
+   "description_note": "",
    "id": "garage-heater",
+   "last_check": null,
+   "last_failure": null,
    "last_run": {
     "result": "ok",
     "when": "2026-12-07T17:30:00+00:00"
@@ -554,10 +572,14 @@
      "when": "2026-12-07T17:30:00+00:00"
     }
    ],
+   "runs_kept": 3,
+   "runs_note": "",
+   "runs_total": 3,
    "spec": "{\n  \"id\": \"garage-heater\",\n  \"name\": \"Garage heater\",\n  \"when\": [\n    {\n      \"time\": \"06:30\"\n    },\n    {\n      \"time\": \"17:30\"\n    }\n  ],\n  \"if\": [\n    {\n      \"calendar\": {\n        \"weekday\": [\n          \"weekdays\"\n        ]\n      }\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 230,\n        \"name\": \"Garage heater plug\"\n      },\n      \"turn\": \"on\"\n    }\n  ]\n}",
    "spec_note": "",
    "status": "off",
-   "summary": "At 06:30 or at 17:30, only on weekdays: turn on Garage heater plug."
+   "summary": "At 06:30 or at 17:30, only on weekdays: turn on Garage heater plug.",
+   "tracked_since": "2026-12-05T09:00:00+00:00"
   },
   {
    "description": {
@@ -569,15 +591,22 @@
      "at 22:00"
     ]
    },
+   "description_note": "",
    "id": "hall-night-light",
+   "last_check": null,
+   "last_failure": null,
    "last_run": null,
    "name": "Hall night light",
    "problem": "",
    "runs": [],
+   "runs_kept": 0,
+   "runs_note": "",
+   "runs_total": 0,
    "spec": "{\n  \"id\": \"hall-night-light\",\n  \"name\": \"Hall night light\",\n  \"enabled\": false,\n  \"when\": [\n    {\n      \"time\": \"22:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 240,\n        \"name\": \"Hall light\"\n      },\n      \"brightness\": 20\n    }\n  ]\n}",
    "spec_note": "",
    "status": "disabled",
-   "summary": "At 22:00: set Hall light to 20%."
+   "summary": "At 22:00: set Hall light to 20%.",
+   "tracked_since": "2026-12-05T09:00:00+00:00"
   },
   {
    "description": {
@@ -592,7 +621,12 @@
      "every 5m"
     ]
    },
+   "description_note": "",
    "id": "porch-when-dark",
+   "last_check": {
+    "when": "2026-12-07T15:55:00+00:00"
+   },
+   "last_failure": null,
    "last_run": {
     "result": "ok",
     "when": "2026-12-07T16:55:00+00:00"
@@ -683,10 +717,14 @@
      "when": "2026-12-07T15:55:00+00:00"
     }
    ],
+   "runs_kept": 54,
+   "runs_note": "",
+   "runs_total": 54,
    "spec": "{\n  \"id\": \"porch-when-dark\",\n  \"name\": \"Porch light when dark\",\n  \"when\": [\n    {\n      \"every\": \"5m\"\n    }\n  ],\n  \"if\": [\n    {\n      \"sun\": \"down\"\n    },\n    {\n      \"variable\": {\n        \"id\": 300,\n        \"name\": \"house_mode\"\n      },\n      \"equals\": \"home\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 220,\n        \"name\": \"Porch light\"\n      },\n      \"turn\": \"on\"\n    }\n  ]\n}",
    "spec_note": "",
    "status": "on",
-   "summary": "Every 5m, if the sun is down and variable house_mode is 'home': turn on Porch light."
+   "summary": "Every 5m, if the sun is down and variable house_mode is 'home': turn on Porch light.",
+   "tracked_since": "2026-12-05T09:00:00+00:00"
   },
   {
    "description": {
@@ -700,7 +738,13 @@
      "at 16:00"
     ]
    },
+   "description_note": "",
    "id": "xmas-trees-on",
+   "last_check": null,
+   "last_failure": {
+    "outcome": "failed",
+    "when": "2026-12-07T07:00:00+00:00"
+   },
    "last_run": {
     "result": "ok",
     "when": "2026-12-07T16:00:00+00:00"
@@ -793,10 +837,14 @@
      "when": "2026-12-06T16:00:00+00:00"
     }
    ],
+   "runs_kept": 4,
+   "runs_note": "",
+   "runs_total": 4,
    "spec": "{\n  \"id\": \"xmas-trees-on\",\n  \"name\": \"Xmas trees on\",\n  \"when\": [\n    {\n      \"time\": \"07:00\"\n    },\n    {\n      \"time\": \"16:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 201,\n        \"name\": \"Tree plug left\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"device\": {\n        \"id\": 202,\n        \"name\": \"Tree plug right\"\n      },\n      \"turn\": \"on\"\n    }\n  ]\n}",
    "spec_note": "",
    "status": "on",
-   "summary": "At 07:00 or at 16:00: turn on Tree plug left and Tree plug right."
+   "summary": "At 07:00 or at 16:00: turn on Tree plug left and Tree plug right.",
+   "tracked_since": "2026-12-05T09:00:00+00:00"
   },
   {
    "description": {
@@ -808,7 +856,12 @@
      "when Coffee machine waterLevel goes below 20"
     ]
    },
+   "description_note": "",
    "id": "coffee-tank-low",
+   "last_check": {
+    "when": "2026-12-07T17:38:00+00:00"
+   },
+   "last_failure": null,
    "last_run": null,
    "name": "Coffee tank low",
    "problem": "",
@@ -893,10 +946,14 @@
      "when": "2026-12-06T19:30:00+00:00"
     }
    ],
+   "runs_kept": 6,
+   "runs_note": "",
+   "runs_total": 6,
    "spec": "{\n  \"id\": \"coffee-tank-low\",\n  \"name\": \"Coffee tank low\",\n  \"when\": [\n    {\n      \"device\": {\n        \"id\": 210,\n        \"name\": \"Coffee machine\"\n      },\n      \"state\": \"waterLevel\",\n      \"below\": 20\n    }\n  ],\n  \"then\": [\n    {\n      \"notify\": {\n        \"message\": \"The coffee tank is low\",\n        \"via\": \"log\"\n      }\n    }\n  ]\n}",
    "spec_note": "",
    "status": "on",
-   "summary": "When Coffee machine waterLevel goes below 20: send a notification."
+   "summary": "When Coffee machine waterLevel goes below 20: send a notification.",
+   "tracked_since": "2026-12-05T09:00:00+00:00"
   }
  ],
  "running": true,

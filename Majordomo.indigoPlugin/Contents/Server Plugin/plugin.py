@@ -14,7 +14,7 @@ import json
 import os
 import queue
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 try:
     import indigo
@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - only true outside the Indigo host
 from agent_actions import AgentActions, fail_reply, read_spec_reference
 from agent_snapshot import TraceTexts, build_snapshot
 from automation_devices import DEVICE_TYPE, LEDGER_FILE, DeviceManager, Settings
-from dashboard import build_dashboard
+from dashboard import build_dashboard, skeleton
 from dashboard_files import DashboardFiles
 from engine import Engine
 from indigo_world import IndigoReader, IndigoResolver, IndigoWorld
@@ -47,7 +47,8 @@ MAX_QUEUE = 5000
 DASHBOARD_EVERY = 2.0  # the dashboard data is built this often (it is written only when it changed, or as a heartbeat)
 PAGE_CHECK_EVERY = 60.0  # the installed dashboard page is compared with the bundled one this often
 PAGE_RETRY_EVERY = 30.0  # ... and this often while installing it fails
-HISTORY_SAVE_EVERY = 5.0  # the run history is saved at most this often, and only when it changed
+HISTORY_SAVE_EVERY = 5.0  # a new record is saved within about this long
+HISTORY_COUNT_SAVE_EVERY = 30.0  # a change that only moves counts and times of records that exist is saved this seldom
 
 
 def _aware(moment: datetime) -> str:
@@ -101,6 +102,8 @@ class Plugin(indigo.PluginBase):
         self._history = None  # run_history.RunHistory (the dashboard's "Recently"), set in startup
         self._dash = None  # dashboard_files.DashboardFiles, set in startup
         self._next_dashboard = self._next_page = self._next_history_save = None  # monotonic deadlines
+        self._last_history_save = None  # monotonic time of the last save of the run history
+        self._utc = None  # the aware clock the dashboard stamps with (a test sets it); None means the real one
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -509,11 +512,24 @@ class Plugin(indigo.PluginBase):
 
     # -- dashboard (docs/dashboard.md): a page in Web Assets and a data file it polls ---------------------------
 
+    def _utc_now(self) -> datetime:
+        """Now with a UTC offset, read at call time. The engine's naive local times are ambiguous in the hour a clock
+        change repeats, so everything the dashboard writes is stamped from this."""
+        return self._utc() if self._utc is not None else datetime.now(timezone.utc)
+
+    def _aware_when(self, when: datetime, now: datetime, utc: datetime) -> str:
+        """A trace's naive local time as text with a UTC offset: how long before this pass it was, taken from `utc`.
+        A time from the future or more than a day back (the wall clock was moved) is read as local instead."""
+        ago = now - when
+        if timedelta(0) <= ago < timedelta(days=1):
+            return (utc - ago).astimezone().isoformat(timespec="seconds")
+        return when.astimezone().isoformat(timespec="seconds")
+
     def _start_dashboard(self, now):
         """Load the run history and make the file helper. Nothing here may stop startup."""
         try:
             self._history = RunHistory(os.path.join(self._prefs_folder, HISTORY_FILE))
-            failure = self._history.load(now)
+            failure = self._history.load(self._utc_now())
             if failure:
                 self.problems.failed("run history", failure, now)
         except Exception as exc:
@@ -531,7 +547,7 @@ class Plugin(indigo.PluginBase):
     def _dashboard_steps(self, now, mono):
         if self._history is not None and self.store is not None:
             self._guard("recording run history", self._record_history, now)
-            if self._history.dirty and (self._next_history_save is None or mono >= self._next_history_save):
+            if self._history_save_due(mono):
                 self._next_history_save = mono + HISTORY_SAVE_EVERY
                 self._guard("saving run history", self._save_history, now)
         if self._dash is None:
@@ -543,30 +559,47 @@ class Plugin(indigo.PluginBase):
             self._next_dashboard = mono + DASHBOARD_EVERY
             self._guard("writing the dashboard data", self._write_dashboard, now)
 
+    def _history_save_due(self, mono) -> bool:
+        """A new record is saved within HISTORY_SAVE_EVERY; a change that only moves counts and times waits for
+        HISTORY_COUNT_SAVE_EVERY since the last save, so a chatty rule does not rewrite the file every few seconds."""
+        history = self._history
+        if not history.dirty or (self._next_history_save is not None and mono < self._next_history_save):
+            return False
+        if history.urgent or self._last_history_save is None:
+            return True
+        return mono - self._last_history_save >= HISTORY_COUNT_SAVE_EVERY or mono < self._last_history_save
+
     def _record_history(self, now):
-        texts, live = self.store.loaded_texts(), set()
-        loaded = self.store.loaded()
+        texts, loaded = self.store.loaded_texts(), self.store.loaded()
+        utc, live, batch = self._utc_now(), set(), []
         for auto_id, info in loaded.items():
             try:
                 traces = self.engine.traces(auto_id)
             except KeyError:
                 continue
             live.update(id(t) for t in traces)
-            self._history.ingest(auto_id, info.get("name") or auto_id, traces, texts.get(auto_id))
+            batch.append((auto_id, info.get("name") or auto_id, traces, texts.get(auto_id)))
+        self._history.observe(loaded, utc)
+        self._history.ingest_all(batch, lambda trace: self._aware_when(trace.when, now, utc))
         self._history.forget_except(live, set(loaded))
+        if self.store.first_scan_complete:  # before then the rules are not all known, and none may be forgotten
+            self._history.prune_facts(set(loaded) | set(self._devices.rules))
 
     def _record_removed(self, auto_id, name, traces, now):
         """The traces of a rule the store just unloaded, before they are lost. Never raises."""
         if self._history is None:
             return
         try:
-            self._history.ingest(auto_id, name or auto_id, traces, None)
+            utc = self._utc_now()
+            self._history.ingest(auto_id, name or auto_id, traces, None,
+                                 lambda trace: self._aware_when(trace.when, now, utc))
         except Exception as exc:
             self.problems.failed("recording run history", f"recording run history failed: "
                                  f"{type(exc).__name__}: {exc}", now, exc)
 
     def _save_history(self, now):
-        self._history.save(now)
+        self._history.save(self._utc_now())
+        self._last_history_save = self._mono()
         self.problems.ok("run history", now)  # a load problem clears once the new file is written
 
     def _install_page(self, now):
@@ -580,22 +613,25 @@ class Plugin(indigo.PluginBase):
             return None
         view = self._devices.view(self.engine)
         names = {auto_id: rule.name for auto_id, rule in self._devices.rules.items()}
-        history = self._history
+        history, utc = self._history, self._utc_now()
+        lost = history.lost_notice(utc) if history else {
+            "since": utc.astimezone().isoformat(timespec="seconds"),
+            "message": "The run history could not be set up, so Recently is empty. It does not mean nothing happened."}
         return build_dashboard(
-            snapshot=snapshot, view=view, names=names, records=history.records if history else [], now=now,
-            running=running, plugin_version=self.pluginVersion,
-            history_lost=history.lost_notice(now) if history else None,
-            plugin_problems=self.problems.current())
+            snapshot=snapshot, view=view, names=names, records=history.records if history else [], now=utc,
+            running=running, plugin_version=self.pluginVersion, history_lost=lost,
+            plugin_problems=self.problems.current(), facts=history.facts if history else {},
+            history_began=history.began if history else "")
 
     def _write_dashboard(self, now):
         document = self._dashboard_document(now, True)
         if document is not None:
-            self._dash.write_data(document, self._mono())
+            self._dash.write_data(document, self._mono(), stable=skeleton(document))
 
     def _finish_dashboard(self, now):
         """At shutdown: the last runs, the history on disk, and the data file saying the plugin is not running."""
         for label, step in (("record the last runs", lambda: self._history and self._record_history(now)),
-                            ("save the run history", lambda: self._history and self._history.save(now)),
+                            ("save the run history", lambda: self._history and self._history.save(self._utc_now())),
                             ("write the final dashboard data", self._write_final_dashboard)):
             try:
                 step()
@@ -605,4 +641,4 @@ class Plugin(indigo.PluginBase):
     def _write_final_dashboard(self):
         document = self._dashboard_document(self._clock(), False) if self._dash is not None else None
         if document is not None:
-            self._dash.write_data(document, self._mono(), force=True)
+            self._dash.write_data(document, self._mono(), force=True, stable=skeleton(document))

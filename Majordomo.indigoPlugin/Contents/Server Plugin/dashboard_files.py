@@ -16,6 +16,14 @@ HEARTBEAT = 30.0  # seconds: the data file is rewritten at least this often, so 
 ADDRESS = "http(s)://<your Indigo server>/static/pages/" + PAGE_FILE
 
 
+def _remove(path: str) -> None:
+    """Best effort: a failed write must not leave its temporary file in the folder the web server serves."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 class DashboardFiles:
     def __init__(self, install_folder: str, bundle_folder: Optional[str], logger):
         self._log = logger
@@ -60,25 +68,37 @@ class DashboardFiles:
             return
         os.makedirs(self.directory, exist_ok=True)
         temp = self.page_path + ".tmp"
-        with open(temp, "wb") as handle:
-            handle.write(wanted)
-        os.replace(temp, self.page_path)
+        try:
+            with open(temp, "wb") as handle:
+                handle.write(wanted)
+            os.replace(temp, self.page_path)
+        except OSError:
+            _remove(temp)
+            raise
         self._log.info(f"installed the dashboard page at {ADDRESS}")
 
     # -- the data --------------------------------------------------------------------------------------------------
 
-    def write_data(self, document: dict, mono: float, force: bool = False) -> bool:
-        """Write the data file atomically when its content (leaving out `written_at`) changed, or when HEARTBEAT seconds
-        passed since the last write, or when `force`. Returns True when it wrote. Raises OSError on failure, leaving
-        what was last written as it was, so the next call tries again."""
-        text = json.dumps({k: v for k, v in document.items() if k != "written_at"}, sort_keys=True, allow_nan=False)
+    def write_data(self, document: dict, mono: float, force: bool = False, stable: Optional[dict] = None) -> bool:
+        """Write the data file atomically when its content changed, or when HEARTBEAT seconds passed since the last
+        write, or when `force`. Returns True when it wrote. Raises OSError on failure, leaving what was last written
+        as it was (and no temporary file behind), so the next call tries again.
+
+        What counts as a change is `stable` when given (see `dashboard.skeleton`: a change that only moves the count or
+        latest time of a row that already exists waits for the heartbeat), else the document without `written_at`."""
+        text = json.dumps(stable if stable is not None else {k: v for k, v in document.items() if k != "written_at"},
+                          sort_keys=True, allow_nan=False)
         due = self._last_mono is None or not 0 <= mono - self._last_mono < HEARTBEAT
         if text == self._last_text and not due and not force:
             return False
         os.makedirs(self.directory, exist_ok=True)
         temp = self.data_path + ".tmp"
-        with open(temp, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(document, indent=1, sort_keys=True, allow_nan=False))
-        os.replace(temp, self.data_path)
+        try:
+            with open(temp, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(document, indent=1, sort_keys=True, allow_nan=False))
+            os.replace(temp, self.data_path)
+        except OSError:
+            _remove(temp)
+            raise
         self._last_text, self._last_mono = text, mono
         return True

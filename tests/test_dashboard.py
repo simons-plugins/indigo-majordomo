@@ -46,10 +46,12 @@ def record(rule="r", outcome="ran", minute=0, **kw):
     return compact_trace(trace(rule, outcome, minute, **kw).to_dict(), rule.upper(), SPEC)
 
 
-def build(entries=(), records=(), view=None, names=None, failed=(), problems=(), lost=None, running=True):
+def build(entries=(), records=(), view=None, names=None, failed=(), problems=(), lost=None, running=True, facts=None,
+          began=""):
     view = view if view is not None else {e.id: {"switch": e.switch, "summary": "", "problem": ""} for e in entries}
     return build_dashboard(snapshot=snapshot(entries, failed), view=view, names=names or {}, records=list(records),
-                           now=NOW, running=running, plugin_version="9.9", history_lost=lost, plugin_problems=problems)
+                           now=NOW, running=running, plugin_version="9.9", history_lost=lost, plugin_problems=problems,
+                           facts=facts, history_began=began)
 
 
 def names_of(doc):
@@ -247,12 +249,6 @@ def test_the_spec_is_shown_pretty_printed_as_loaded_and_the_description_is_in_pa
     rule = build([entry("r")])["rules"][0]
     assert rule["spec"].startswith("{\n  ") and '"then"' in rule["spec"]
     assert rule["description"] == {"when": ["at 07:00"], "only_if": [], "steps": ["write to the log"] * 2}
-
-
-def test_a_spec_that_will_not_describe_is_listed_without_a_description_not_dropped():
-    odd = entry("r", spec={"when": "nonsense", "then": 3})
-    rule = build([odd])["rules"][0]
-    assert rule["description"] == {"when": [], "only_if": [], "steps": []} and rule["spec"]
 
 
 def test_starting_and_history_lost_are_carried():
@@ -558,3 +554,239 @@ def test_the_page_carries_the_tags_apps_that_list_pages_read():
     assert re.search(r'<meta name="indigo-page-description" content="[^"]{10,}">', html)
     assert '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">' in html
     assert "safe-area-inset-top" in html and "prefers-color-scheme: dark" in html
+
+
+# -- review round: per-rule facts outside the cap --------------------------------------------------------------------
+
+
+def aware_for(t):
+    return t.when.replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
+
+
+def test_a_rules_last_run_does_not_depend_on_the_capped_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_history, "MAX_STORED", 4)
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.observe(["a", "b", "c"], NOW)
+    h.ingest_all([("a", "A", [trace("a", "ran", 0)], None)], aware_for)
+    for minute in range(1, 40):  # two other rules alternate, pushing a's run out of the 4 records kept
+        rule = "b" if minute % 2 else "c"
+        h.ingest_all([(rule, rule.upper(), [trace(rule, "conditions_false", minute)], None)], aware_for)
+    assert all(r["rule_id"] != "a" for r in h.records)
+    doc = build([entry("a"), entry("b"), entry("c")], h.records, facts=h.facts)
+    rule = next(r for r in doc["rules"] if r["id"] == "a")
+    assert rule["last_run"] == {"when": "2026-12-07T12:00:00+00:00", "result": "ok"}
+    assert rule["runs_total"] == 1 and rule["runs_kept"] == 0 and "no longer kept" in rule["runs_note"]
+
+
+def test_a_rule_that_was_only_checked_says_so_and_one_never_seen_say_since_when():
+    entries = [entry("c", "Checked"), entry("n", "Never")]
+    entries[1] = entry("n", "Never")
+    doc = build(entries, [record("c", "conditions_false", 5)], facts=None, began="2026-12-01T00:00:00+00:00")
+    checked = next(r for r in doc["rules"] if r["id"] == "c")
+    never = next(r for r in doc["rules"] if r["id"] == "n")
+    assert checked["last_run"] is None and checked["last_check"] == {"when": "2026-12-07T12:05:00+00:00"}
+    assert never["last_run"] is None and never["last_check"] is None
+    assert never["tracked_since"] == "2026-12-01T00:00:00+00:00"
+    assert never["runs_note"] == ""
+
+
+def test_the_last_failure_is_kept_apart_from_the_last_run(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.ingest_all([("r", "R", [trace("r", "failed", 1), trace("r", "ran", 2)], None)], aware_for)
+    rule = build([entry("r")], h.records, facts=h.facts)["rules"][0]
+    assert rule["last_run"]["result"] == "ok" and rule["last_failure"]["outcome"] == "failed"
+
+
+def test_facts_survive_a_restart_and_are_dropped_for_rules_that_no_longer_exist(tmp_path):
+    path = str(tmp_path / "h.json")
+    h = RunHistory(path)
+    h.load(NOW)  # a first run: the history begins now
+    h.observe(["keep", "gone"], NOW)
+    h.ingest_all([("keep", "K", [trace("keep", "ran", 1)], None), ("gone", "G", [trace("gone", "ran", 2)], None)],
+                 aware_for)
+    h.prune_facts({"keep"})
+    h.save(NOW)
+    again = RunHistory(path)
+    assert again.load(NOW) == "" and set(again.facts) == {"keep"} and again.facts["keep"]["acted"]["outcome"] == "ran"
+    assert again.facts["keep"]["since"] == h.facts["keep"]["since"] and again.began == h.began
+
+
+def test_a_run_that_raised_the_count_of_a_merged_record_still_counts_in_the_total(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.ingest_all([("r", "R", [trace("r", "conditions_false", m) for m in range(5)], None)], aware_for)
+    assert h.facts["r"]["total"] == 5 and h.records[0]["count"] == 5
+
+
+# -- review round: a file that cannot be parsed never raises ---------------------------------------------------------
+
+
+def good_file(**changes):
+    data = {"version": 1, "saved_at": "t", "lost": None, "records": [], "rules": {}, "began": "2026-12-07T10:00:00+00:00"}
+    data.update(changes)
+    return json.dumps(data)
+
+
+@pytest.mark.parametrize("content", [
+    good_file(lost={"since": "garbage", "message": "m"}),
+    good_file(lost={"since": "2026-12-07T10:00:00", "message": "m"}),  # naive: cannot be compared
+    good_file(began="garbage"),
+    good_file(rules=[1]),
+    good_file(rules={"r": {"acted": {"when": "garbage", "outcome": "ran"}, "checked": None, "failed": None,
+                           "total": 1, "since": "2026-12-07T10:00:00+00:00"}}),
+    good_file(rules={"r": {"acted": None, "checked": None, "failed": None, "total": -1, "since": "x"}}),
+])
+def test_unparseable_times_and_facts_are_lost_history_not_an_exception(tmp_path, content):
+    path = tmp_path / "h.json"
+    path.write_text(content)
+    h = RunHistory(str(path))
+    problem = h.load(NOW)
+    assert "could not be used" in problem and h.records == [] and h.lost and (tmp_path / "h.json.bad").exists()
+
+
+def test_a_record_with_an_unparseable_time_is_lost_history(tmp_path):
+    bad = dict(record("r"), last_when="garbage")
+    path = tmp_path / "h.json"
+    path.write_text(good_file(records=[bad]))
+    assert "could not be used" in RunHistory(str(path)).load(NOW)
+
+
+# -- review round: the order of one pass ---------------------------------------------------------------------------
+
+
+def test_one_pass_across_rules_is_recorded_in_time_order_and_merges_only_what_is_adjacent(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    batch = [("a", "A", [trace("a", "ran", 0), trace("a", "ran", 2)], None), ("b", "B", [trace("b", "ran", 1)], None)]
+    h.ingest_all(batch, aware_for)
+    assert [(r["rule_id"], r["count"]) for r in h.records] == [("a", 1), ("b", 1), ("a", 1)]
+    doc = build([entry("a"), entry("b")], h.records)
+    assert [r["rule_id"] for r in doc["recent"]] == ["a", "b", "a"]  # newest first: a at 12:02
+
+
+# -- review round: privacy -------------------------------------------------------------------------------------------
+
+SECRET_SPEC = {"id": "s", "name": "S", "when": [{"time": "07:00"}], "then": [
+    {"plugin_action": {"plugin_id": "com.example.notify", "action_id": "send", "device": {"id": 5, "name": "Hub"},
+                       "props": {"webhook": "https://hooks.example.invalid/SECRET1", "nested": {"token": "SECRET2"},
+                                 "list": ["SECRET3"], "n": 42}}}]}
+
+
+def test_plugin_action_settings_are_hidden_everywhere_in_the_file_but_their_names_stay():
+    e = entry("s", spec=SECRET_SPEC)
+    steps = [{"plugin_action": SECRET_SPEC["then"][0]["plugin_action"]}]
+    t = trace("s", "failed", 1, steps=steps)
+    t.steps[0]["status"], t.steps[0]["error"] = "failed", "it did not answer"
+    doc = build([e], [compact_trace(t.to_dict(), "S", SECRET_SPEC)])
+    text = json.dumps(doc)
+    for secret in ("SECRET1", "SECRET2", "SECRET3", "42,"):
+        assert secret not in text
+    rule = doc["rules"][0]
+    for key in ("webhook", "nested", "token", "list", '"n"'):
+        assert key in rule["spec"]
+    assert "hidden" in rule["spec_note"] and "get" in rule["spec_note"]
+    shown = json.loads(rule["spec"])["then"][0]["plugin_action"]["props"]
+    assert shown == {"webhook": "…", "nested": {"token": "…"}, "list": ["…"], "n": "…"}
+
+
+def test_a_spec_with_no_action_settings_has_no_hidden_note_and_a_spec_that_will_not_parse_is_not_shown_raw():
+    assert build([entry("r")])["rules"][0]["spec_note"] == ""
+    broken = Entry(id="r", name="R", enabled=True, file="r.json", spec_text='{"props": {"k": "SECRET"', switch="on")
+    rule = build([broken])["rules"][0]
+    assert rule["spec"] == "" and "SECRET" not in json.dumps(rule) and rule["spec_note"]
+
+
+def test_a_spec_that_will_not_describe_says_so():
+    odd = entry("r", spec={"when": "nonsense", "then": 3})
+    rule = build([odd])["rules"][0]
+    assert rule["description"] == {"when": [], "only_if": [], "steps": []}
+    assert "could not be described" in rule["description_note"] and rule["spec"]
+    assert build([entry("r")])["rules"][0]["description_note"] == ""
+
+
+# -- review round: files ---------------------------------------------------------------------------------------------
+
+
+def test_a_failed_data_write_leaves_no_temp_file_in_the_served_folder(tmp_path, monkeypatch):
+    files = dashboard_files.DashboardFiles(str(tmp_path), None, Log())
+
+    def boom(src, dst):
+        raise OSError("denied")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        files.write_data({"a": 1}, 1.0)
+    assert os.listdir(files.directory) == []
+
+
+def test_a_failed_page_copy_leaves_no_temp_file_in_the_served_folder(tmp_path, monkeypatch):
+    files = dashboard_files.DashboardFiles(str(tmp_path / "i"), bundle(tmp_path), Log())
+
+    def boom(src, dst):
+        raise OSError("denied")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        files.sync_page(True)
+    assert os.listdir(files.directory) == []
+
+
+def test_a_change_that_only_moves_counts_waits_for_the_heartbeat_but_a_new_row_does_not(tmp_path):
+    files = dashboard_files.DashboardFiles(str(tmp_path), None, Log())
+    row = {"id": "r|t|ran", "count": 1}
+    doc = {"recent": [row], "rules": [], "running": True}
+    assert files.write_data(doc, 100.0, stable=dashboard.skeleton(doc)) is True
+    busier = {"recent": [dict(row, count=9)], "rules": [], "running": True}
+    assert files.write_data(busier, 102.0, stable=dashboard.skeleton(busier)) is False
+    assert files.write_data(busier, 100.0 + dashboard_files.HEARTBEAT, stable=dashboard.skeleton(busier)) is True
+    assert json.load(open(files.data_path))["recent"][0]["count"] == 9
+    newer = {"recent": [{"id": "r|t2|failed", "count": 1}, row], "rules": [], "running": True}
+    assert files.write_data(newer, 140.0, stable=dashboard.skeleton(newer)) is True
+
+
+# -- review round: the page --------------------------------------------------------------------------------------
+
+
+def test_the_page_polls_with_one_timer_and_not_while_hidden():
+    html = page_text()
+    assert "pollTimer" in html and "clearTimeout(pollTimer)" in html
+    assert not re.search(r"setTimeout\(poll", html)  # every schedule goes through the one timer
+    handler = html[html.index('addEventListener("visibilitychange"'):]
+    handler = handler[:handler.index("});")]
+    assert "load()" not in handler and "schedule" in handler
+
+
+def test_the_page_words_old_data_as_not_updated_and_a_clean_stop_as_stopped():
+    html = page_text()
+    assert "Majordomo has not updated this page since" in html and "the Indigo event log will say" in html
+    assert "Majordomo is not running; this is how things stood at" in html
+
+
+def test_the_page_keeps_focus_and_open_spec_scroll_and_skips_an_unchanged_render():
+    html = page_text()
+    assert "aria-live" in html and "aria-controls" in html
+    assert "document.activeElement" in html and "scrollTop" in html and "signature" in html
+
+
+# -- review round: two tabs ----------------------------------------------------------------------------------------
+
+
+def test_recently_and_rules_are_two_tabs_with_the_right_roles_and_a_hash_to_remember_the_choice():
+    html = page_text()
+    assert 'role="tablist"' in html and html.count('role="tab"') == 2 and html.count('role="tabpanel"') == 2
+    assert "aria-selected" in html and re.search(r'role="tab"[^>]*aria-controls="panel-recently"', html)
+    assert re.search(r'role="tab"[^>]*aria-controls="panel-rules"', html)
+    assert "aria-labelledby" in html and "ArrowRight" in html and "ArrowLeft" in html
+    assert 'location.hash' in html and '"recently"' in html and '"rules"' in html and "hashchange" in html
+    assert "localStorage" not in html and "sessionStorage" not in html and "document.cookie" not in html
+
+
+def test_the_tab_bar_is_sticky_and_both_panels_show_side_by_side_on_a_wide_screen():
+    html = page_text()
+    assert "position: sticky" in html and "safe-area-inset-top" in html
+    assert "min-width: 900px" in html and "grid-template-columns: 1fr 1fr" in html
+    wide = html[html.index("@media (min-width: 900px)"):]
+    assert ".tabbar { display: none; }" in wide
+
+
+def test_the_banner_switches_to_the_rules_tab_and_highlights_the_rule():
+    html = page_text()
+    assert "function goToRule" in html and 'setTab("rules"' in html and "flash" in html
