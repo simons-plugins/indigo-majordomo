@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!-- Both items only ask the plugin's loop to do the work and return at once; the result is in the event log. -->
+<MenuItems>
+    <MenuItem id="recreateDevices">
+        <Name>Recreate Missing Automation Devices</Name>
+        <CallbackMethod>menuRecreateDevices</CallbackMethod>
+    </MenuItem>
+    <MenuItem id="removeGoneDevices">
+        <Name>Remove Devices of Deleted Automations</Name>
+        <CallbackMethod>menuRemoveGoneDevices</CallbackMethod>
+    </MenuItem>
+</MenuItems>

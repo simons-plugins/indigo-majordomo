@@ -232,6 +232,23 @@ The steps run only when the result is **true**. False and unknown both mean
 "do not act", but they are different outcomes: `conditions_false` and
 `conditions_unknown`.
 
+## Switched on and off
+
+Each loaded rule has a switch, the state of its Indigo device (see [running.md](running.md#automation-devices)). The
+engine only knows the flag. `Engine(world, switch_of)` asks `switch_of(automation_id)` each time a rule loads (the
+adapter keeps that answer); `set_switch(id, on, now)` changes it afterwards. A rule runs only when its spec is enabled
+**and** it is switched on.
+
+- **Off.** The rule's current run and queued runs are abandoned (outcome `abandoned`, "switched off"), its triggers are not
+  looked at, and it is not in `watched()`. Nothing is recorded for the changes and times that pass while it is off.
+- **On.** The rule starts afresh, as a load does: each watched value is read again and becomes the new baseline, so a
+  change made while it was off never fires it; each `time` item ignores every occurrence up to now, so a time that passed
+  while it was off does not fire late (and is not reported as `missed`); an `every` item counts from now; a `for` hold
+  starts again; a runaway stop is cleared (as a reload clears it).
+- **Loading while off** (a rule whose device is off, at startup or after a reload) reads no baselines; the rule is seeded
+  when it is switched on. A reload keeps the identical `when` items' state only when both versions are on and enabled.
+- `summary(id)` has `switched`, and `runs`: how many runs finished with outcome `ran`, counted beyond the 50 traces kept.
+
 ## Steps and modes
 
 Steps run in order through the world. A step's status `ok` means the world *accepted* it (Indigo took the command), not that the device did it: the engine cannot see the effect, and the result text says what is known. A `delay` suspends the run; `tick` (or any

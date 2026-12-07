@@ -146,6 +146,12 @@ How it is evaluated:
 | write to the event log | `log`: non-empty string |
 | notify | `notify`: `{"message": non-empty str, "title"?: str, "via"?: route name, or non-empty list of route names}` |
 
+A step may not act on a **Majordomo automation device** (the Indigo device the plugin makes for each automation; it is its
+on/off switch): a `device` in a step, or in a `plugin_action`, that is one is refused, with the path of the step. That keeps
+the switch and the runaway breaker out of any rule's reach. Watching another automation's device in `when` or `if` is
+allowed; watching the rule's own device is refused (its run states change every time it runs, so it would fire itself). An
+action group, or another plugin's action, that switches such a device is not seen and not prevented.
+
 ## How the engine reads a spec
 
 Full detail in [engine.md](engine.md). What an author needs to know:

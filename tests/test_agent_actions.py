@@ -399,7 +399,7 @@ def start_with_files(indigo, tmp_path, clock, stems=("porch", "hall")):
     indigo.add_variable(9, "v", "x")
     for stem in stems:
         (folder / f"{stem}.json").write_text(json.dumps(variable_spec(stem)))
-    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.2.0", {})
+    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.2.0", {"startMode": "on", "changeMode": "keep"})
     p._clock, p._mono = clock, clock.monotonic
     assert p.startup() is None
     return p

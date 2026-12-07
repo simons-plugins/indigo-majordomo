@@ -77,6 +77,154 @@ Files in the folder that are not loaded for a reason other than a problem in the
 `.json` (so `A.JSON` and `a.json.bak` are ignored), a directory, a file that is not a regular file. Names that
 start with a dot or end with `~` or `.tmp` are ignored silently.
 
+## Automation devices
+
+Each automation has an Indigo device, made by the plugin in a device folder named "Majordomo" and named after the
+automation (a name already taken gets the automation id added). Any Indigo client, trigger, schedule or control page can
+switch it. The decision behind it is [ADR-0004](adr/0004-each-automation-is-an-indigo-device-with-a-soft-gate.md).
+
+### The model
+
+A rule has three facts that are kept apart, and one answer that is worked out from them in one place and shown
+everywhere.
+
+* **Its spec**: *loaded*; *being checked* (the only problem is a lookup that failed, so it is retried); *failing* (the
+  file is there and does not load); *absent* (there is no file). Only the spec store knows, and it is asked on every pass.
+* **Its device**: *present* (and enabled or disabled), *missing* (looked up and not there), *unknown* (the lookup itself
+  failed, which is neither present nor missing), or *not made yet*.
+* **Its intent**: whether it is meant to be on, and whether the plugin put it off (`waiting`) or a person did (`off`). The
+  intent is kept **in the ledger**, written when it changes, and read from there at start. That is what lets a rule that
+  was running come back running after one or two restarts while its spec could not be checked, even though its device was
+  left showing `problem` meanwhile. **When the device and the ledger disagree, the answer is off.** The ledger decides alone
+  only where the device could not show the truth: it was left showing `problem`, or was never written. If the device plainly
+  shows `off` or `waiting` and the ledger says on (a ledger write failed, or an old ledger was restored), the rule is taken
+  as off, keeping the device's off or waiting; if the device shows `on` and the ledger says off or waiting, the ledger's off
+  wins. Either way the ledger is rewritten to match and the log says once that they disagreed. The device's own state is the
+  fallback only when the ledger has nothing for the rule. **An off is always accepted**: a person's switch-off is recorded
+  whatever the device or spec is doing (unknown, disabled, failing, absent, being checked, a decision error) and survives
+  recovery and a restart; only a switch **on** can be refused.
+* **The answer**: the rule runs only when its spec is loaded **and** enabled **and** the intent is on **and** the device is
+  present and enabled. The one exception is a rule that was running when devices arrived and whose device cannot be made
+  yet (below). That answer is what the engine is told, what the device's status shows, what `status.json` says and what
+  `list`, `get` and `explain` report: they cannot disagree.
+
+| Spec | Device | The rule | The device and the replies show |
+|---|---|---|---|
+| loaded | present, on | runs | `on` |
+| loaded | present, off | does not run | `off` (a person switched it off) or `waiting` (the plugin did) |
+| loaded, `enabled: false` | present, on | never runs | the relay is on and `status` is `on`, but its display text is `disabled` (not `on`: it is not running) |
+| loaded, tripped by the runaway breaker | present, on | stopped | `problem`, with the reason; switching the device off and on, or on again, restarts it |
+| loaded | present, disabled in Indigo | does not run | `problem`: its device is disabled (the device itself is not written while it is disabled; the replies and `status.json` say so) |
+| loaded | missing (deleted) | does not run, and the plugin does not make a new one | no device; a persistent problem; the menu item recreates it off |
+| loaded | unknown (lookup failed) | a rule being loaded or not running stays off until it can be checked; **a rule that is running keeps its last known answer for up to 30 seconds** of consecutive failed lookups (a blip must not abandon a run), then stops with a problem and starts again by itself, as it was, when the lookup works. **A switch off during the failure is accepted and kept** (the rule stays off after recovery and a restart); a switch on is refused until the lookup works | `problem` / a persistent problem (after the 30 seconds) |
+| loaded, the step that decides its switch failed, or the decision could not be applied | does not run; tried again every few seconds, so a transient error heals without an edit | `problem` with the cause; its intent and stored hash are left as they were |
+| loaded | not made yet, and the rule is from the upgrade | **runs**, creation is retried; if its spec is edited the changed-automation setting applies (it may stop) | `on_no_device` in the agent replies and `status.json`; a persistent problem |
+| loaded | not made yet, any other rule | does not run, creation is retried | `none`; a persistent problem |
+| being checked | present | does not run (it is not loaded); the intent is kept | `problem`; it comes back as it was when it loads |
+| failing, or absent | present | does not run; the intent is cleared | `problem` and off; when the spec loads again it is `waiting`; a person cannot switch it on (an off is accepted) |
+| a file that never settles (it changes before every scan, for more than 6 scans) | present | not loaded; counted as being checked | `problem` (it does not keep showing `on`); a persistent problem names the file |
+| absent | present | - | the menu item "Remove Devices of Deleted Automations" deletes the device |
+| any | several devices for one rule | the one in the ledger is used; **a device with another id is never adopted when the ledger names one**, even if that one is gone (a stray copy cannot bring back a rule a person stopped) | the others get an error state saying they are duplicates and are reported until deleted |
+| any, the plugin has just started and the files have not all been loaded yet | present | nothing is decided about the spec yet | the device is left exactly as it was; nothing is written to it until the rule's spec state is known |
+
+To bring back a deleted device, or to give a rule that lost its ledger a device, there is one way: the menu item "Recreate
+Missing Automation Devices" in the Mac client. There is no way to do it from an agent or a phone in this version.
+
+The same table in words: **a failed lookup is never read as an answer.** If the plugin cannot work out a rule's switch (the
+lookup of its own device fails, the device list cannot be read, the step that decides raises an error) the rule is switched
+off and a persistent problem names the cause; it is tried again. The only rule that runs without a device is one that was
+present the first time this version started.
+
+**What on means.** A spec with `enabled: false` never runs, whatever the device says; the device shows "disabled"
+(not "on") so a person switching it on is not misled. A rule cannot switch a Majordomo automation device, its own or
+another's, with a step (see "What a rule cannot do to the gate" below).
+
+**Status** (the display state): `on`, `off`, `waiting to be switched on`, `problem`. The relay's own display text, which a phone tile cuts at about 18 characters, is one short word: `on`, `off`, `waiting`, `problem`, or `disabled` for a device that is on whose spec says `enabled: false` (the rule is not running, so the text does not say `on`). Waiting is an off device that the
+plugin switched off (or created off) and nobody has switched on since; one a person switched off is plain `off`. The
+relay's on/off shows `on` only for a running or tripped-and-switched-on rule. Other states: `summary` (one plain-English
+line, such as "At 09:00 on weekdays: turn off Kitchen lights and Hall lights."; when a rule is long it is the part that
+says when that is cut, and the steps that control something are always kept: repeated log, notify and delay steps are
+written once ("write to the log (14 times)"), what is still left out is counted ("and 3 more steps"), and a plugin action
+names its device), `specEnabled`, `lastFired`, `lastResult`, `runCount` (written at most every 10
+seconds per rule, only for firings that started a run, and never blanked by a restart: the count carries on from the
+device's). Only values that changed are written, a failed write is retried, and a problem stays visible on the device
+(a state write clears an Indigo error state, so it is set again).
+
+**Settings** (Plugins, Majordomo, Configure):
+
+| Setting | Choices | Default |
+|---|---|---|
+| New automations | start off only if they control devices / start on / start off | off only if they control devices |
+| Changed automations | switch off only if they now control devices / keep their state / switch off | switch off only if they now control devices |
+| Setting a variable | counts as controlling devices / does not count | counts |
+
+A rule **controls devices** when it has any step other than `log`, `notify` or `delay` (device steps, action groups and
+other plugins' actions always count; a variable write counts per the third setting). **Changed** means the file was
+reloaded with different text (a hash of the text is kept in the device); a touch with the same text and a plugin restart
+are not changes, and an edit made while the plugin was off is one. A new version that the engine refuses is not a change
+and moves nothing. When the plugin switches a rule off under these settings, the device becomes `waiting` and the log says
+which rule and why. Switching a rule on or off is logged too.
+
+### The ledger, the first run and a lost ledger
+
+The plugin keeps `automation-devices.json` next to `status.json`. It is the record of identity: it holds the **names of the
+spec files present the first time this version started** (the upgrade), and for each rule the id of the device it was
+given, how it started, whether on, and the rule's intent (on or off, waiting or not). Those rules are the upgrade whenever
+they load, however long that takes (a lookup that fails at first start does not turn them into new rules): their devices
+start **on**, whatever the settings say, so nothing you rely on stops. The settings apply to rules added or changed
+afterwards. **An upgrade is used up** when the rule's entry is written, or when its device is removed with the menu item, so
+a new spec that later reuses the id is new, not an upgrade. A file that did not **load** when this version first started
+(not valid; a lookup that merely failed does not count) could never have been running, so it is not an upgrade either. The
+folder is listed before any name is recorded: a listing that fails is tried again, never read as "no rules".
+
+* A rule's entry is written **before** its device is made, and a found device's id is written into an entry that lacks it,
+  so a crash at any point leaves the rule known and the creation is simply retried (a device made but never written to
+  starts as decided).
+* A failed device listing at start is retried every pass, and every rule is off until it works; it is never read as "no
+  devices".
+* **A lost, unreadable, corrupt or newer-version ledger** is never silently overwritten: the bad file is kept as
+  `automation-devices.json.bad` (`.bad.1`, ...) and the plugin says so. The devices that exist are used as they are (their
+  on/off and waiting state are in Indigo, so nothing is switched on), and a rule that has no device and no entry is **not
+  given one by itself**, because it might have been deleted on purpose: it loads off, a persistent problem says why, and the
+  menu item makes its device, off and waiting. Every spec file present when the ledger was found lost is recorded at once with
+  such an entry, so this does not depend on how soon it loads, and it holds for every file that appears later in that run
+  too (the plugin does not stop being careful after a while). This costs a convenience (such a rule needs one menu click)
+  and is the price of never bringing a deleted device back or switching a waiting rule on.
+
+### Creating, deleting and removing
+
+* A device is made only after the engine has accepted the spec; a spec that fails or is refused leaves no device, no ledger
+  entry and no changed hash. Deciding a rule's switch only reads.
+* **A device that cannot be created** (an Indigo error; a name clash is handled by adding the id) is a persistent problem.
+  The rule does not run until it has a device, except one from the upgrade, which keeps running and shows as
+  `on_no_device`. Creation is tried again every few seconds.
+* **Deleting a device** stops the rule, and the plugin reports the mismatch (log, `problems`, and `device_mismatches` in
+  `status.json`). The spec file is untouched, and the device is **not** recreated by itself. The menu item Recreate Missing
+  Automation Devices makes it again, switched off and waiting (a rule whose device is only waiting to be created is left
+  alone).
+* **A removed or failing spec file** does not delete its device (triggers or control pages may refer to it): the device is
+  marked `problem` and off, including when that is already so at start. Remove Devices of Deleted Automations deletes only
+  the devices whose spec file is **absent**, only after the first complete scan, and never one whose spec is present but
+  failing or still loading.
+
+### What a rule cannot do to the gate
+
+A rule may not switch a Majordomo automation device, its own or another's, with a `turn`, `brightness` or setpoint step, or
+with the device of a `plugin_action`: validation refuses it with a message naming the step, so neither a person's switch nor
+the runaway breaker can be bypassed by a rule. A rule may watch another rule's device in `when` or `if`, but not its own (its
+run states change every time it runs, so it would fire itself). **Not prevented:** an action group, or another plugin's
+action, that switches the device is out of sight (Indigo does not let the plugin read its contents), so a rule that runs
+such an action can still do it. The gate is soft by design: anyone who can switch an Indigo device can switch a rule on.
+
+### Threads and cost
+
+The device callbacks (`actionControlDevice`, `deviceDeleted`, `deviceStartComm`, `deviceStopComm`, the menu items) only put an
+event on the loop's own queue, which is never trimmed (updates of watched devices and variables have another, which drops
+its oldest when more than 5000 wait). The loop writes the states and tells the engine, so a switch takes effect within a
+fifth of a second; a toggle is worked out by the loop from what it knows, so two toggles in one pass cancel. The plugin's
+own state writes arrive back as device updates, which are ignored unless a rule watches that device state. Changing the
+stored spec hash does not restart the device. A disabled device means the rule does not run and nothing is written to it.
+
 ## Persistent problems
 
 A problem that repeats every pass (a failing tick, a folder that cannot be read, an unreadable file) is not
@@ -124,8 +272,9 @@ written once more with `running` false. Fields:
 | `folder`, `folder_error` | the automations folder, and why it cannot be listed (null when it can) |
 | `problems` | the current persistent problems: `key`, `message`, `since`, `count`. A problem stays listed until it has stayed clear for 10 minutes, and one that comes back in that time continues the old entry |
 | `ignored_files` | files not loaded for a reason other than a problem in the spec: `file`, `reason` |
-| `automations` | per loaded automation: `file`, `enabled`, the engine's `summary` (kept and dropped trace counts, the last problem, whether it is tripped) and its last 10 traces. An entry that could not be built is `{"error": ...}` and the others are still written |
+| `automations` | per loaded automation: `file`, `enabled`, `switch` (`on`, `off`, `waiting`, `problem` or `none`: no device), `device_id` (0 for none), `plain_english` (the one-line summary), the engine's `summary` (kept and dropped trace counts, the last problem, whether it is tripped) and its last 10 traces. An entry that could not be built is `{"error": ...}` and the others are still written |
 | `failed_files` | files that failed to load: `file`, `since`, and the `problems` with their path in the spec |
+| `device_mismatches` | rules whose device is missing or whose spec is gone: `automation`, `name`, `problem`, `device_id` |
 
 Every time the plugin writes itself (`written_at`, `started_at`, `last_drop_at`, `problems[].since`,
 `failed_files[].since`) carries a UTC offset. Times inside traces come from the engine and are naive local time.
@@ -146,10 +295,9 @@ erroring device is treated as an ordinary value. Gate such an automation on a co
 
 - Actions an AI agent can call to write, delete or enable an automation (the read-only ones, including the
   `explain` dry run, exist: see [agent-actions.md](agent-actions.md)).
-- Approval of new or changed automations before they act.
+- A hard approval gate (a code the agent cannot read); the device switch is a soft gate.
 - The device safety policy (a deny list for locks, doors, alarms).
 - Notify routes other than `log`.
-- Automations as Indigo devices, with their own states.
 - Persistence of engine state: a restart re-reads baselines, and `for` timers start again.
 - Checking that a plugin action id exists (only the plugin is checked).
 - A watched device or variable being deleted: nothing notices, and the automation simply stops seeing changes.

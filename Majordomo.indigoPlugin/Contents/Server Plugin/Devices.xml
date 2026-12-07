@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<!-- One device per automation, created by the plugin (never by a person: allowUserCreation is false). It is a relay,
+     so every Indigo client can switch it on and off natively; on means the rule may run. The states are written by
+     the plugin's loop only. State ids are camelCase ASCII (no underscores). New states added here reach existing
+     devices when the plugin calls stateListOrDisplayStateIdChanged() as the device starts. -->
+<Devices>
+    <Device type="relay" id="automation" subType="kRelayDeviceSubType.Switch" allowUserCreation="false">
+        <Name>Majordomo Automation</Name>
+        <ConfigUI>
+            <Field id="automationNote" type="label">
+                <Label>Created and managed by Majordomo. Switch it on or off to let the automation run or not.</Label>
+            </Field>
+            <Field id="automationId" type="textfield" hidden="true" defaultValue="">
+                <Label>Automation id:</Label>
+            </Field>
+            <Field id="specHash" type="textfield" hidden="true" defaultValue="">
+                <Label>Spec hash:</Label>
+            </Field>
+        </ConfigUI>
+        <UiDisplayStateId>status</UiDisplayStateId>
+        <States>
+            <State id="status">
+                <ValueType>
+                    <List>
+                        <Option value="on">on</Option>
+                        <Option value="off">off</Option>
+                        <Option value="waiting">waiting to be switched on</Option>
+                        <Option value="problem">problem</Option>
+                    </List>
+                </ValueType>
+                <TriggerLabel>Status Changed</TriggerLabel>
+                <TriggerLabelPrefix>Status Changed to</TriggerLabelPrefix>
+                <ControlPageLabel>Status</ControlPageLabel>
+                <ControlPageLabelPrefix>Status is</ControlPageLabelPrefix>
+            </State>
+            <State id="summary">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Summary</TriggerLabel>
+                <ControlPageLabel>Summary</ControlPageLabel>
+            </State>
+            <State id="specEnabled">
+                <ValueType boolType="YesNo">Boolean</ValueType>
+                <TriggerLabel>Enabled In Its Spec</TriggerLabel>
+                <ControlPageLabel>Enabled In Its Spec</ControlPageLabel>
+            </State>
+            <State id="lastFired">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last Fired</TriggerLabel>
+                <ControlPageLabel>Last Fired</ControlPageLabel>
+            </State>
+            <State id="lastResult">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last Result</TriggerLabel>
+                <ControlPageLabel>Last Result</ControlPageLabel>
+            </State>
+            <State id="runCount">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Run Count</TriggerLabel>
+                <ControlPageLabel>Run Count</ControlPageLabel>
+            </State>
+        </States>
+    </Device>
+</Devices>

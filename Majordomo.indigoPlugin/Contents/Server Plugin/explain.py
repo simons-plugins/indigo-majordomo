@@ -13,8 +13,9 @@ change would fire it.
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Optional
 
+from describe import describe_step  # noqa: F401  (the one wording of a step; explain shows it with ids)
 from engine_conditions import FALSE, TRUE, UNKNOWN, evaluate, resolve_time
 from engine_trace import plain, safe_repr
 from engine_triggers import ValueTrigger, make_trigger
@@ -310,43 +311,6 @@ def _clip(text: str) -> str:
     return text if len(text) <= _ECHO else text[:_ECHO] + "..."
 
 
-def _name(ref: dict) -> str:
-    return f"{ref['name']!r} ({ref['id']})"
-
-
-def describe_step(step: dict) -> tuple:
-    """(kind, a sentence saying what the step would do). Nothing is run."""
-    if "delay" in step:
-        return "delay", f"wait {step['delay']}, then carry on with the steps after it"
-    if "log" in step:
-        return "log", f"write {_clip(repr(step['log']))} to the Indigo event log"
-    if "notify" in step:
-        n = step["notify"]
-        via = n.get("via", "log")
-        routes = ", ".join(via) if isinstance(via, list) else via
-        title = f" with title {_clip(repr(n['title']))}" if n.get("title") else ""
-        return "notify", f"notify via {routes}{title}: {_clip(repr(n['message']))}"
-    if "plugin_action" in step:
-        a = step["plugin_action"]
-        on = f" on device {_name(a['device'])}" if "device" in a else ""
-        props = f", with {len(a['props'])} prop{'s' if len(a['props']) != 1 else ''}" if a.get("props") else ""
-        return "plugin_action", (f"ask plugin {a['plugin_id']!r} to run its action {a['action_id']!r}{on}{props} "
-                                 "(Indigo does not say whether it acted)")
-    if "action_group" in step:
-        return "action_group", f"run action group {_name(step['action_group'])}"
-    if "turn" in step:
-        how = step["turn"]
-        return "turn", f"{how if how == 'toggle' else 'turn ' + how} device {_name(step['device'])}"
-    if "brightness" in step:
-        return "brightness", f"set the brightness of device {_name(step['device'])} to {step['brightness']}"
-    for key, word in (("heat_setpoint", "heat"), ("cool_setpoint", "cool")):
-        if key in step:
-            return key, f"set the {word} setpoint of device {_name(step['device'])} to {step[key]}"
-    if "set" in step:
-        return "variable", f"set variable {_name(step['variable'])} to {_clip(repr(step['set']))}"
-    return "unknown", f"a step of a kind this version cannot describe: {sorted(step)}"
-
-
 def _fires_on(trig: ValueTrigger) -> str:
     t, op = json.dumps(plain(trig.target)), trig.op  # as JSON: true, 50, "on"
     if op == "becomes":
@@ -568,20 +532,34 @@ def _inputs(spec: dict, world: ExplainWorld, names: dict) -> list:
 # -- the whole thing ------------------------------------------------------------------------------------------------
 
 
-def explain(spec: dict, world: ExplainWorld, at: datetime, enabled: bool, tripped: bool) -> dict:
-    """The payload of the explain action for a structurally valid `spec`. Reads only; acts on nothing."""
-    silenced = "disabled" if not enabled else "tripped" if tripped else ""
+SWITCH_WORDS = {"off": ("switched_off", "switched off"), "waiting": ("waiting", "waiting to be switched on"),
+                "problem": ("problem", "in a problem state (its device or spec is wrong)"),
+                "none": ("no_device", "without a device")}
+
+
+def explain(spec: dict, world: ExplainWorld, at: datetime, enabled: bool, tripped: bool,
+            switch: Optional[str] = None) -> dict:
+    """The payload of the explain action for a structurally valid `spec`. Reads only; acts on nothing.
+
+    `switch` is the state of the rule's Indigo device (on, off, waiting, problem, none) for a loaded rule, None for a
+    spec that is not loaded. A rule that is not on does not run, whatever its conditions say.
+    """
+    held = SWITCH_WORDS.get(switch or "on")
+    silenced = ("disabled" if not enabled else "tripped" if tripped else held[1] if held else "")
     whens = [_when(i, item, world, at, silenced, spec.get("if", [])) for i, item in enumerate(spec["when"])]
     verdict, tree = evaluate(spec.get("if", []), world, at)
     names: dict = {}
     conditions = _tree(tree, {"all": spec.get("if", [])}, "if", world, names, top=True)
     steps = spec["then"]
-    would_act = verdict == TRUE and enabled and not tripped
+    would_act = verdict == TRUE and enabled and not tripped and not held
     if not enabled:
         outcome, why = "disabled", "The automation is disabled, so it watches nothing and nothing can fire it."
     elif tripped:
         outcome, why = "tripped", ("The runaway breaker has stopped this automation until it is loaded again, so "
                                   "it would not act.")
+    elif held:
+        outcome, why = held[0], (f"The automation is {held[1]}, so it does not run, whatever its conditions say "
+                                 f"(they would be {verdict} at {at.isoformat()}). Switch its device on to let it run.")
     else:
         outcome = {TRUE: "would_run", FALSE: "conditions_false", UNKNOWN: "conditions_unknown"}[verdict]
         ending = {TRUE: f"so its {len(steps)} step{'s' if len(steps) != 1 else ''} would run, in order",
@@ -589,6 +567,9 @@ def explain(spec: dict, world: ExplainWorld, at: datetime, enabled: bool, trippe
                   UNKNOWN: "so it would not act (an unknown condition never passes)"}[verdict]
         why = (f"If one of its when clauses fired at {at.isoformat()}, its conditions would be {verdict}, {ending}. "
                "That is about the conditions only: whenJson says what would fire each when clause.")
+        if switch == "on_no_device":
+            why += (" It has no device yet, so there is no switch for it (it was running when devices arrived, so it "
+                    "keeps running); making its device is being retried.")
     described = []
     for i, step in enumerate(steps):
         kind, text = describe_step(step)

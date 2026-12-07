@@ -787,8 +787,8 @@ def test_not_checked_in_id_mode_lists_exactly_these(world, indigo, clock):
 def test_not_checked_in_spec_mode_lists_exactly_these(world, indigo):
     notes = paths_of(ok(world, indigo, spec=full_spec()))
     assert set(notes) == {"then[6].plugin_action.action_id", "then[6].plugin_action.props", "tripped", "when",
-                          "runaway", "mode", "then"}
-    assert "not loaded" in notes["tripped"] and "in progress" in notes["mode"]
+                          "runaway", "mode", "then", "switch"}
+    assert "not loaded" in notes["tripped"] and "no device yet" in notes["switch"] and "in progress" in notes["mode"]
     assert "only the plugin is checked" in notes["then[6].plugin_action.action_id"]
     assert "nothing is sent to Indigo" in notes["then"]
 

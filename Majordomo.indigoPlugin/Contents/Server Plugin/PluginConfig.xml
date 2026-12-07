@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<!-- Keep each Label short: the longest Label sets the width of the label column. The explanation of each menu is a label
+     field of its own right under it (<Description> is documented only for checkboxes). -->
+<PluginConfig>
+    <Field id="startMode" type="menu" defaultValue="auto">
+        <Label>New automations:</Label>
+        <List>
+            <Option value="auto">start off only if they control devices</Option>
+            <Option value="on">start on</Option>
+            <Option value="off">start off</Option>
+        </List>
+    </Field>
+    <Field id="startModeHelp" type="label" fontSize="small" fontColor="darkgray">
+        <Label>A new automation's Indigo device is made on or off. Off means "waiting to be switched on": it does not run until you switch the device on.</Label>
+    </Field>
+    <Field id="changeMode" type="menu" defaultValue="auto">
+        <Label>Changed automations:</Label>
+        <List>
+            <Option value="auto">switch off only if they now control devices</Option>
+            <Option value="keep">keep their state</Option>
+            <Option value="off">switch off</Option>
+        </List>
+    </Field>
+    <Field id="changeModeHelp" type="label" fontSize="small" fontColor="darkgray">
+        <Label>When an automation's file changes (different text), its device is switched off or left as it is. A plugin restart or a touch with the same text is not a change.</Label>
+    </Field>
+    <Field id="variablesControl" type="menu" defaultValue="yes">
+        <Label>Setting a variable:</Label>
+        <List>
+            <Option value="yes">counts as controlling devices</Option>
+            <Option value="no">does not count</Option>
+        </List>
+    </Field>
+    <Field id="variablesControlHelp" type="label" fontSize="small" fontColor="darkgray">
+        <Label>An automation controls devices if it has any step other than log, notify or delay. Choose whether a step that sets a variable counts.</Label>
+    </Field>
+</PluginConfig>

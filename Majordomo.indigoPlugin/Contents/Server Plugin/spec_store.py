@@ -52,10 +52,13 @@ class _Record:
 
 class SpecStore:
     def __init__(self, folder: str, engine, resolver, logger, problems, on_change: Optional[Callable] = None,
-                 on_removed: Optional[Callable] = None, before_load: Optional[Callable] = None):
+                 on_removed: Optional[Callable] = None, before_load: Optional[Callable] = None,
+                 decide: Optional[Callable] = None, on_loaded: Optional[Callable] = None):
         """`on_change()` is called after every single load or removal; `on_removed(automation_id, name, traces,
         now)` gets the traces `remove_automation` returned. Both are guarded: a failure in one is a problem of
-        its own and never changes what was loaded or removed."""
+        its own and never changes what was loaded or removed. `decide(spec, text, now)` is called with a spec that is
+        about to be loaded, before `before_load` and before the engine sees it (the plugin sets the rule's switch
+        there)."""
         self.folder = folder
         self.folder_error: Optional[str] = None
         self.first_scan_complete = False  # set once a scan has left no seen file waiting to be processed
@@ -66,6 +69,8 @@ class SpecStore:
         self._on_change = on_change
         self._on_removed = on_removed
         self._before_load = before_load
+        self._decide = decide
+        self._on_loaded = on_loaded
         self._files: dict = {}
         self._ignored: dict = {}
         self._now = None
@@ -94,6 +99,25 @@ class SpecStore:
     @staticmethod
     def _pending(rec: "_Record") -> bool:
         return rec.seen_sig is not None and rec.seen_sig != rec.sig and not rec.unreadable
+
+    def file_state(self, name: str) -> str:
+        """What the store knows about a spec file: `loaded`; `checking` (a lookup failed, or the file could not be read,
+        so it is retried: it may be fine); `failing` (there is a file and it is not valid); `pending` (not processed
+        yet); `absent` (no file). A file that has still not settled after UNSETTLED_SCANS scans counts as `checking`."""
+        rec = self._files.get(name)
+        if rec is None or (rec.missing and not rec.auto_id):
+            return "absent"
+        if rec.auto_id and rec.missing:
+            return "absent"
+        if rec.auto_id and not rec.problems():
+            return "loaded"
+        if rec.retry or rec.unreadable:
+            return "checking"
+        if rec.verdict:
+            return "failing"
+        if rec.unsettled >= UNSETTLED_SCANS:
+            return "checking"  # it never settles: not known to be bad, not loaded either, and reported as a problem
+        return "pending"
 
     def failed_files(self) -> list:
         """Files with problems, as plain data. A file that is loaded but now unreadable is listed too."""
@@ -237,6 +261,8 @@ class SpecStore:
                 problems = [Problem(ROOT, f"checking references failed unexpectedly ({type(exc).__name__}: {exc})",
                                     LOOKUP_FAILED)]
         if not problems:
+            if self._decide:
+                self._callback("decide", self._decide, spec, text, self._now)
             if self._before_load:
                 self._callback("before load", self._before_load, spec)
             try:
@@ -258,6 +284,8 @@ class SpecStore:
             rec.loaded_at = self._now.astimezone().isoformat(timespec="seconds")
         rec.auto_id, rec.name, rec.enabled, rec.text = spec["id"], spec["name"], spec.get("enabled", True), text
         self._log.info(f"{name}: loaded automation {spec['id']!r}" + ("" if rec.enabled else " (disabled)"))
+        if self._on_loaded:  # the engine has accepted it: the plugin may now record the rule and make its device
+            self._callback("loaded", self._on_loaded, spec, text, self._now)
         self._changed()
 
     def _rejected(self, name: str, rec: _Record, problems: list) -> None:

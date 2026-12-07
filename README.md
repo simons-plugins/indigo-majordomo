@@ -99,17 +99,26 @@ readable so that you can check what it wrote.
 - An automation that starts more than 30 times in a minute is stopped.
 - Nothing fires merely because the plugin started.
 
+**Each automation is an Indigo device**
+
+- The plugin creates one on/off device per automation, in a "Majordomo" device
+  folder, with a one-line plain-English summary of what it does.
+- An automation runs only while its device is on, so you can see it and switch it
+  from any Indigo client.
+- The plugin's settings choose whether new and changed automations start switched
+  on, or wait for you to switch them on. By default, one that controls devices waits.
+- This is a soft gate: it makes switching on a separate, visible act, but Indigo
+  cannot tell your tap from an assistant's request. See
+  [the decision record](docs/adr/0004-each-automation-is-an-indigo-device-with-a-soft-gate.md).
+
 ## What is coming
 
 In this order:
 
-1. **Each automation as an Indigo device**, so you can see it and switch it on or
-   off from any Indigo client, with settings for whether new and changed automations
-   start switched on or wait for you.
-2. **A page that shows your automations in plain English**, with their recent runs.
-3. **Saving from the assistant**: create, change, delete and roll back, so an
+1. **A page that shows your automations in plain English**, with their recent runs.
+2. **Saving from the assistant**: create, change, delete and roll back, so an
    assistant can author an automation end to end.
-4. **More notification routes**, and a stricter approval option for sensitive setups.
+3. **More notification routes**, and a stricter approval option for sensitive setups.
 
 Not planned: a visual rule editor, and creating or editing Indigo's own triggers
 and schedules. Majordomo does its own watching and leaves yours alone.
@@ -143,9 +152,10 @@ that can write files on the Indigo Mac) put the finished file in the folder.
 
 - Start with automations that only write to the log or notify, then move on to ones
   that switch things.
-- An automation acts on real devices as soon as its file loads. There is no approval
-  step yet.
-- To stop one, delete its file or set `"enabled": false` in it.
+- With the default settings, a new automation that controls devices waits until you
+  switch its device on. One that only logs or notifies starts straight away.
+- To stop one, switch its device off. Deleting its file, or setting
+  `"enabled": false` in it, also stops it.
 - [Running it](docs/running.md) explains the log lines and the `status.json` file
   that shows what the plugin is doing.
 

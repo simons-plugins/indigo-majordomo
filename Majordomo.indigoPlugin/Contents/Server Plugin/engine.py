@@ -19,7 +19,7 @@ from typing import Any
 from engine_conditions import FALSE, TRUE, evaluate
 from engine_model import Automation, InvalidSpec, Run, Watched
 from engine_trace import STEP_FAILED, STEP_OK, Ring, Trace, plain
-from engine_triggers import FIRE, HOLD, MISSED, UNKNOWN, UNSET, ValueTrigger
+from engine_triggers import FIRE, HOLD, MISSED, UNKNOWN, UNSET, ValueTrigger, make_trigger
 from engine_world import reason_of
 from spec_validation import parse_duration, validate_spec
 
@@ -69,8 +69,11 @@ def _due_day(fired_by: dict):
 
 
 class Engine:
-    def __init__(self, world):
+    def __init__(self, world, switch_of=None):
+        """`switch_of(automation_id) -> bool` says whether a rule being loaded is switched on (the adapter keeps that
+        in the rule's Indigo device); without it every rule is on. It is asked on every load, never later."""
         self.world = world
+        self._switch_of = switch_of or (lambda automation_id: True)
         self._autos: dict = {}
         self._rings: dict = {}
         self._lock = threading.RLock()
@@ -94,12 +97,13 @@ class Engine:
         if problems:
             raise InvalidSpec(problems)
         auto = Automation(copy.deepcopy(spec), now)
+        auto.switched = bool(self._switch_of(auto.id))
         old = self._autos.get(auto.id)
         self._rings.setdefault(auto.id, Ring(TRACE_LIMIT))
         carried = set()
         if old is not None:
             self._drop_runs(old, "replaced by a new version")
-        if old is not None and old.enabled and not old.tripped and auto.enabled:
+        if old is not None and old.enabled and old.switched and not old.tripped and auto.enabled and auto.switched:
             unused = list(old.triggers)
             for trig in auto.triggers:
                 match = next((o for o in unused if type(o) is type(trig) and o.item == trig.item), None)
@@ -109,7 +113,7 @@ class Engine:
                     if not isinstance(trig, ValueTrigger) or match.prev is not UNSET:
                         carried.add(trig.index)
         self._autos[auto.id] = auto
-        if auto.enabled:
+        if auto.enabled and auto.switched:
             self._seed(auto, carried, now)
 
     @_locked
@@ -122,12 +126,35 @@ class Engine:
         self._drop_runs(auto, "automation removed")
         return list(self._rings.pop(automation_id).items)
 
+    @_locked
+    def set_switch(self, automation_id: str, on: bool, now) -> None:
+        """Switch a loaded rule off or on (its Indigo device was). KeyError if not loaded; the same switch is a no-op.
+
+        Off: its runs and queue are abandoned and its triggers stop being looked at (so it is no longer watched).
+        On: it starts afresh, as a load does: each watched value is read again and becomes the baseline (a change made
+        while it was off never fires it), each time item ignores occurrences up to `now` (a time that passed while it
+        was off never fires late) and an interval counts from `now`. A runaway stop is cleared, as a reload clears it.
+        The spec's own `enabled: false` is separate: such a rule never runs, whatever the switch.
+        """
+        auto = self._autos[automation_id]
+        if auto.switched == bool(on):
+            return
+        auto.switched = bool(on)
+        if not auto.switched:
+            self._drop_runs(auto, "the automation was switched off")
+            return
+        auto.tripped = False
+        auto.starts = deque()
+        auto.triggers = [make_trigger(i, item, now) for i, item in enumerate(auto.spec["when"])]
+        if auto.enabled:  # only values are read again; a time that passed while it was off is not a "missed" firing
+            self._seed(auto, {t.index for t in auto.triggers if not isinstance(t, ValueTrigger)}, now)
+
     @_reading
     def watched(self) -> Watched:
-        """The device states and variables the enabled automations need to be told about."""
+        """The device states and variables the running automations (enabled and switched on) need to hear about."""
         states, variables = set(), set()
         for auto in self._autos.values():
-            if auto.enabled:
+            if auto.enabled and auto.switched:
                 for trig in auto.triggers:
                     if isinstance(trig, ValueTrigger):
                         (states if trig.kind == "device" else variables).add(trig.key)
@@ -148,7 +175,7 @@ class Engine:
         (the most recent `failed`, `engine_error` or `tripped` trace as a dict, or None) and `tripped` (the runaway
         breaker stopped it). KeyError if not loaded."""
         auto = self._autos[automation_id]
-        return dict(self._rings[automation_id].summary(), tripped=auto.tripped)
+        return dict(self._rings[automation_id].summary(), tripped=auto.tripped, switched=auto.switched)
 
     def _seed(self, auto: Automation, carried: set, now) -> None:
         for trig in auto.triggers:
@@ -196,7 +223,7 @@ class Engine:
         """Drop the new event and say so on each automation that watches it, at most once a minute each."""
         now = event[-1]
         for auto in list(self._autos.values()):
-            watching = auto.enabled and (event[0] == "tick" or any(
+            watching = auto.enabled and auto.switched and (event[0] == "tick" or any(
                 isinstance(t, ValueTrigger) and t.kind == event[0] and self._matches(t, event) for t in auto.triggers))
             last = auto.overflow_at
             if watching and (last is None or not 0 <= (now - last).total_seconds() < 60):
@@ -225,7 +252,7 @@ class Engine:
     def _on_value(self, kind: str, key: Any, value: Any, now) -> None:
         """`key` is a variable id, or for kind "device" the device id and `value` the {state: value} dict."""
         for auto in list(self._autos.values()):
-            if self._live(auto) and auto.enabled and not auto.tripped:
+            if self._live(auto) and auto.enabled and auto.switched and not auto.tripped:
                 self._guard(auto, now, f"{kind} event", lambda auto=auto: self._value_for(auto, kind, key, value, now))
 
     def _value_for(self, auto: Automation, kind: str, key: Any, value: Any, now) -> None:
@@ -254,7 +281,7 @@ class Engine:
 
     def _tick_auto(self, auto: Automation, now) -> None:
         self._pump(auto, now)
-        if auto.enabled:
+        if auto.enabled and auto.switched:
             for trig in auto.triggers:
                 self._dispatch(auto, [(trig, signal) for signal in trig.tick(self.world, now)], now, False)
 
