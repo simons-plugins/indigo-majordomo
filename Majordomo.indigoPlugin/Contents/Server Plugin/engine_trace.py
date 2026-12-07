@@ -5,7 +5,8 @@ from datetime import datetime
 from typing import Any, Optional
 
 OUTCOMES = ("running", "queued", "ran", "conditions_false", "conditions_unknown", "failed", "skipped_busy",
-            "abandoned", "trigger_unknown", "missed", "engine_error")
+            "abandoned", "trigger_unknown", "missed", "engine_error", "tripped")
+LIVE_OUTCOMES = ("running", "queued")
 PROBLEM_OUTCOMES = ("failed", "engine_error")
 
 STEP_OK = "ok"
@@ -77,7 +78,11 @@ class Trace:
 
 
 class Ring:
-    """The last `limit` traces of one automation, a count of what fell off by outcome, and the last problem."""
+    """The last `limit` traces of one automation, a count of what fell off by outcome, and the last problem.
+
+    A trace that is still `running` or `queued` is never evicted: the oldest finished one goes instead,
+    so what is dropped is always counted under a final outcome.
+    """
 
     def __init__(self, limit: int):
         self.limit = limit
@@ -88,7 +93,8 @@ class Ring:
     def add(self, trace: Trace) -> None:
         self.items.append(trace)
         if len(self.items) > self.limit:
-            gone = self.items.pop(0)
+            finished = [i for i, old in enumerate(self.items) if old.outcome not in LIVE_OUTCOMES]
+            gone = self.items.pop(finished[0] if finished else 0)
             self.dropped[gone.outcome] = self.dropped.get(gone.outcome, 0) + 1
         self.note(trace)
 

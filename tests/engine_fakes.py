@@ -119,3 +119,20 @@ def logs(world):
 def load_example(name):
     with open(os.path.join(EXAMPLES, name), encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def self_toggling(mode, then, limit):
+    """An automation on state `s` whose first step changes `s` again, `limit` times."""
+    world = FakeWorld()
+    world.devices[(1, "s")] = 0
+    engine = Engine(world)
+    engine.load_automation(spec([{"device": DEV, "state": "s", "changes": True}], then, mode=mode), at())
+    seen = {"n": 0}
+
+    def toggle(step):
+        if step["log"] == "one" and (limit is None or seen["n"] < limit):
+            seen["n"] += 1
+            engine.on_device_state(1, "s", seen["n"], at(12, 0, 0) + timedelta(seconds=seen["n"]))
+
+    world.on_execute = toggle
+    return engine, world

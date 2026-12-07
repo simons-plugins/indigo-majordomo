@@ -9,7 +9,7 @@ import pytest
 import engine as engine_module
 from engine import Engine, TRACE_LIMIT
 from engine_fakes import (DEV, VAR, FakeWorld, ExplodingWorld, at, engine_with, leaf, load_example, logs, outcomes,
-                          ran_values, spec, temp)
+                          ran_values, self_toggling, spec, temp)
 from engine_trace import OUTCOMES
 
 
@@ -310,23 +310,6 @@ def test_one_automations_unexpected_failure_in_an_event_does_not_stop_the_others
 # ---- re-entry and threads --------------------------------------------------------------------------
 
 
-def self_toggling(mode, then, limit):
-    """An automation on state `s` whose first step changes `s` again, `limit` times."""
-    world = FakeWorld()
-    world.devices[(1, "s")] = 0
-    engine = Engine(world)
-    engine.load_automation(spec([{"device": DEV, "state": "s", "changes": True}], then, mode=mode), at())
-    seen = {"n": 0}
-
-    def toggle(step):
-        if step["log"] == "one" and (limit is None or seen["n"] < limit):
-            seen["n"] += 1
-            engine.on_device_state(1, "s", seen["n"], at(12, 0, 0) + timedelta(seconds=seen["n"]))
-
-    world.on_execute = toggle
-    return engine, world
-
-
 @pytest.mark.parametrize("mode", ["skip", "restart", "queue"])
 def test_a_step_that_changes_a_watched_state_runs_each_run_once_in_every_mode(mode):
     engine, world = self_toggling(mode, [{"log": "one"}, {"log": "two"}], limit=3)
@@ -352,14 +335,77 @@ def test_a_re_entrant_event_while_a_run_waits_is_handled_after_the_call_in_each_
     assert "running" not in outcomes(engine) and "queued" not in outcomes(engine)
 
 
+def burst_engine(count=60, spacing=3, value="10"):
+    """An automation `loop` whose step sends `count` events for variable 2, which `watcher` (above 50) watches."""
+    world = FakeWorld(var="0")
+    world.variables[9] = "0"
+    engine = Engine(world)
+
+    def burst(step):
+        if step.get("log") == "burst":
+            for i in range(count):
+                engine.on_variable(2, value, at(12, 0, 0) + timedelta(seconds=spacing * i))
+
+    world.on_execute = burst
+    engine.load_automation(spec([{"variable": {"id": 9, "name": "go"}, "becomes": "1"}], [{"log": "burst"}],
+                                id="loop"), at(12))
+    engine.load_automation(spec([{"variable": VAR, "above": 50}], id="t"), at(12))
+    return engine, world
+
+
 def test_at_most_fifty_pending_events_are_handled_per_outermost_call_and_the_rest_wait():
-    engine, world = self_toggling("skip", [{"log": "one"}], limit=None)
-    engine.on_device_state(1, "s", 100, at())
-    assert len(world.executed) == 51  # the call itself, then fifty from the pending list
-    engine.tick(at(13, 0, 0))  # any later call handles what was left over
-    assert len(world.executed) == 101
-    assert engine.summary("t")["dropped"] == {"ran": 51}
-    assert all(t.outcome == "ran" for t in engine.traces("t"))
+    engine, world = self_toggling("skip", [{"log": "one"}], limit=25)
+    engine.on_device_state(1, "s", 100, at())  # 26 runs in all: the call's own event, then 25 re-entrant ones
+    assert len(world.executed) == 26 and engine._pending == []
+
+    engine, world = burst_engine()
+    engine.on_variable(9, "1", at(12, 0, 1))
+    assert len(engine._pending) == 11  # 60 sent; the loop's own event and 49 of them were handled
+    engine.tick(at(12, 5))
+    assert engine._pending == []
+
+
+def test_pending_events_are_handled_in_order_a_new_event_never_jumps_the_queue():
+    engine, _ = burst_engine()
+    engine.on_variable(9, "1", at(12, 0, 1))  # leaves 11 older events pending
+    engine.on_variable(2, "99", at(12, 0, 2))
+    engine.on_variable(2, "60", at(12, 0, 3))  # 99 came last, so it already holds: no second firing
+    assert outcomes(engine) == ["ran"] and ran_values(engine) == ["99"]
+
+
+def test_the_pending_list_holds_at_most_200_and_an_overflow_is_recorded_once_a_minute():
+    engine, world = engine_with(spec([{"variable": VAR, "above": 50}]), world=FakeWorld(var="0"))
+    world.variables[9] = "0"
+    engine.load_automation(spec([{"variable": {"id": 9, "name": "go"}, "becomes": "1"}], [{"log": "burst"}],
+                                id="loop"), at(12))
+
+    def burst(step):
+        for i in range(250):
+            late = 0 if i < 225 else 120  # the events beyond the cap arrive in two different minutes
+            engine.on_variable(2, "10", at(12, 0, 0) + timedelta(seconds=late))
+
+    world.on_execute = burst
+    engine.on_variable(9, "1", at(12, 0, 1))
+    assert len(engine._pending) <= 200
+    errors = [t for t in engine.traces("t") if t.outcome == "engine_error"]
+    assert len(errors) == 2
+    assert "pending list full" in errors[0].detail and "possible loop" in errors[0].detail
+    assert outcomes(engine, "loop") == ["ran"]  # the loop does not watch variable 2
+
+
+def test_read_accessors_never_handle_events_or_run_steps():
+    engine, world = burst_engine(spacing=3, value="10")
+    engine.load_automation(spec([{"variable": VAR, "changes": True}], id="runner"), at(12))
+    engine.on_variable(9, "1", at(12, 0, 1))
+    left = len(engine._pending)
+    ran = len(world.executed)
+    assert left > 0
+    engine.watched()
+    engine.traces("runner")
+    engine.summary("runner")
+    assert len(engine._pending) == left and len(world.executed) == ran
+    engine.tick(at(12, 5))
+    assert len(engine._pending) < left
 
 
 def test_loading_replacing_or_removing_from_inside_a_step_is_safe():
@@ -466,7 +512,7 @@ def test_trace_ring_keeps_the_last_fifty_and_counts_what_it_dropped_by_outcome()
 
 def test_summary_of_a_quiet_automation_and_of_an_unknown_one():
     engine, _ = engine_with(spec([{"every": "1m"}]))
-    assert engine.summary("t") == {"kept": 0, "dropped": {}, "last_problem": None}
+    assert engine.summary("t") == {"kept": 0, "dropped": {}, "last_problem": None, "tripped": False}
     with pytest.raises(KeyError):
         engine.summary("nope")
 
@@ -535,17 +581,21 @@ def test_to_dict_serialises_for_every_outcome_with_nan_reaching_fired_by_and_obs
     load(spec([{"time": "12:30"}], id="missed"), at())
     load(spec([{"every": "1m"}], id="boom", if_=[{"device": {"id": 99, "name": "x"}, "state": "s", "equals": 1}]),
          at())
+    world.variables[2] = "v"
+    load(spec([{"variable": VAR, "changes": True}], [{"delay": "1h"}], id="trip", mode="restart"), at())
     seen = set()
 
     def collect():
         for automation_id in ("ran", "failed", "cfalse", "cunk", "busy", "q", "rep", "nanfire", "tunk", "missed",
-                              "boom"):
+                              "boom", "trip"):
             for trace in engine.traces(automation_id):
                 seen.add(trace.outcome)
                 text = json.dumps(trace.to_dict(), allow_nan=False)
                 assert json.loads(text)["outcome"] == trace.outcome
 
     engine.on_device_state(1, "t2", nan, at(12, 0, 30))
+    for n in range(31):
+        engine.on_variable(2, f"v{n}", at(12, 0, 0) + timedelta(seconds=n))
     engine.tick(at(12, 1))
     engine.tick(at(12, 2))
     collect()

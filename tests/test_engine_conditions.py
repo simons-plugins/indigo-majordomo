@@ -292,3 +292,32 @@ def test_sun_times_of_the_wrong_shape_are_unknown():
     engine, _ = engine_with(spec([{"every": "1m"}], if_=[{"sun": "up"}]), world=Garbage())
     engine.tick(at(12, 1))
     assert outcomes(engine) == ["conditions_unknown"]
+
+
+def test_an_overnight_window_with_a_sun_offset_uses_each_ends_own_anchor_days():
+    world = FakeWorld()
+    world.sunset_at = (21, 30)  # `after sunset+7h` is 04:30 the next morning: the window is 04:30 to 06:00
+    window = {"after": "sunset+7h", "before": "06:00"}
+    for hour, minute, expected in ((23, 0, "conditions_false"), (2, 0, "conditions_false"),
+                                   (4, 0, "conditions_false"), (4, 30, "ran"), (5, 0, "ran"),
+                                   (5, 59, "ran"), (6, 0, "conditions_false"), (6, 30, "conditions_false")):
+        result, _ = condition_outcome(window, at(hour, minute, 0), world=world)
+        assert result == expected, (hour, minute)
+
+
+def test_a_sun_offset_can_flip_the_nominal_order_of_the_ends():
+    world = FakeWorld()  # sunrise 07:00, sunset 16:00
+    # nominal `after` 18:00 (sunrise+12h) is later than 17:00: overnight, from 19:00 until 17:00 next day
+    window = {"after": "sunrise+12h", "before": "17:00"}
+    for hour, expected in ((20, "ran"), (3, "ran"), (16, "ran"), (18, "conditions_false")):
+        result, _ = condition_outcome(window, at(hour, 0, 0), world=world)
+        assert result == expected, hour
+    # without the offset it is a plain same-day window, 07:00 until 17:00
+    for hour, expected in ((6, "conditions_false"), (7, "ran"), (16, "ran"), (17, "conditions_false"),
+                           (20, "conditions_false")):
+        result, _ = condition_outcome({"after": "sunrise", "before": "17:00"}, at(hour, 0, 0), world=world)
+        assert result == expected, hour
+    # sunset-12h is nominally 06:00, before 07:00: same-day, 04:00 until 07:00 here
+    for hour, expected in ((3, "conditions_false"), (4, "ran"), (6, "ran"), (7, "conditions_false")):
+        result, _ = condition_outcome({"after": "sunset-12h", "before": "07:00"}, at(hour, 0, 0), world=world)
+        assert result == expected, hour

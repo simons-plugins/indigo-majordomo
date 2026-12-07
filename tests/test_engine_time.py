@@ -53,14 +53,14 @@ def test_ticks_that_stop_across_the_time_record_it_as_missed():
     assert engine.traces("t")[0].fired_by["occurrence"] == at(23, 30, 0).isoformat()
 
 
-def test_a_time_equal_to_the_load_time_does_not_fire_and_is_not_missed():
+def test_a_time_equal_to_the_load_time_does_not_fire_it_is_recorded_as_missed_at_load():
     engine, world = engine_with(spec([{"time": "15:00"}]), now=at(15, 0, 0))
     engine.tick(at(15, 0, 0))
     engine.tick(at(15, 0, 1))
     engine.tick(at(15, 10, 0))
-    assert engine.traces("t") == [] and world.executed == []
+    assert outcomes(engine) == ["missed"] and world.executed == []
     engine.tick(at(15, 0, 0, day=8))
-    assert outcomes(engine) == ["ran"]
+    assert outcomes(engine) == ["missed", "ran"]
 
 
 def test_time_that_passed_before_the_load_is_not_fired_late_nor_reported_missed():

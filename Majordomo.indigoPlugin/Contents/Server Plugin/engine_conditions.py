@@ -171,11 +171,26 @@ def _sun(want: str, world, now: datetime) -> dict:
     return node
 
 
+def _occurrences(tod: TimeOfDay, world, now: datetime) -> list:
+    """The occurrences anchored on yesterday, today and tomorrow (an offset can move one a day either way)."""
+    return [resolve_time(tod, world, now, now.date() + timedelta(days=offset)) for offset in (-1, 0, 1)]
+
+
+def _inside_overnight(after_tod: TimeOfDay, before_tod: TimeOfDay, world, now: datetime) -> bool:
+    """Inside when the most recent `after` at or before `now` has no `before` between it and `now`."""
+    starts = [occurrence for occurrence in _occurrences(after_tod, world, now) if occurrence <= now]
+    if not starts:
+        return False
+    start = max(starts)
+    return not any(start < end <= now for end in _occurrences(before_tod, world, now))
+
+
 def _window(item: dict, world, now: datetime) -> dict:
     """`after` is inclusive, `before` exclusive.
 
     With both ends, whether it wraps past midnight is decided by the NOMINAL order of the ends (a clock time
-    is itself, sunrise is 06:00 and sunset 18:00, each plus its offset), never by today's sun times. A same-day
+    is itself, sunrise is 06:00 and sunset 18:00, each plus its offset), never by today's sun times. An
+    overnight window is resolved on yesterday's, today's and tomorrow's occurrences of each end. A same-day
     window whose actual `after` is not before its actual `before` is empty that day.
     """
     node = {"kind": "window", "detail": " ".join(f"{k} {item[k]}" for k in ("after", "before") if k in item)}
@@ -189,7 +204,7 @@ def _window(item: dict, world, now: datetime) -> dict:
         elif before is None:
             inside = now >= after
         elif nominal_seconds(after_tod) > nominal_seconds(before_tod):  # wraps past midnight
-            inside = now >= after or now < before
+            inside = _inside_overnight(after_tod, before_tod, world, now)
         elif after >= before:
             node.update(verdict=FALSE, detail=f"{node['detail']} (empty today: after {after.isoformat()} "
                                               f"is not before {before.isoformat()})")

@@ -380,13 +380,19 @@ def test_changes_with_for_fires_after_no_further_change_and_re_reads_the_value()
     assert outcomes(engine) == ["ran"]
 
 
-def test_changes_with_for_is_cancelled_when_the_re_read_shows_another_value():
+def test_changes_with_for_treats_a_different_re_read_as_a_change_seen_now_and_waits_again():
     world = FakeWorld(var="a")
     engine, _ = engine_with(spec([{"variable": VAR, "changes": True, "for": "5m"}]), world=world)
     engine.on_variable(2, "b", at(12, 31, 0))
     world.variables[2] = "z"  # changed again, event lost
     engine.tick(at(12, 36, 0))
     assert engine.traces("t") == []
+    engine.tick(at(12, 40, 59))
+    assert engine.traces("t") == []
+    engine.tick(at(12, 41, 0))
+    assert outcomes(engine) == ["ran"]
+    fired_by = engine.traces("t")[0].fired_by
+    assert (fired_by["value"], fired_by["since"]) == ("z", at(12, 36, 0).isoformat())
 
 
 # ---- replacing ---------------------------------------------------------------------
@@ -462,11 +468,18 @@ def test_one_event_matching_two_when_items_causes_one_firing_and_both_keep_their
     assert len(world.executed) == 2
 
 
-def test_a_hold_that_ends_on_an_event_and_a_plain_match_still_make_one_firing():
-    items = [temp(above=5, **{"for": "10m"}), temp(below=3)]
-    engine, _ = engine_with(spec(items), world=FakeWorld(temp=9), now=at(12, 0))
-    engine.on_device_state(1, "temp", 1, at(12, 20))  # the hold ended and the plain one matches
-    assert outcomes(engine) == ["ran"] and engine.traces("t")[0].fired_by["when_index"] == 0
+def test_a_hold_that_ended_before_an_event_is_not_absorbed_by_the_one_firing_rule():
+    items = [temp(above=25, **{"for": "5m"}), temp(becomes=40)]
+    engine, _ = engine_with(spec(items), world=FakeWorld(temp=30))
+    engine.on_device_state(1, "temp", 40, at(12, 6))  # no tick came: the hold ended before this event
+    assert outcomes(engine) == ["ran", "ran"]
+    assert [t.fired_by["when_index"] for t in engine.traces("t")] == [0, 1]
+
+    world = FakeWorld(temp=30)
+    engine, _ = engine_with(spec(items), world=world)
+    engine.tick(at(12, 5, 30))  # a tick came first: the same two firings
+    engine.on_device_state(1, "temp", 40, at(12, 6))
+    assert [t.fired_by["when_index"] for t in engine.traces("t")] == [0, 1]
 
 
 def test_exploding_world_is_never_touched_by_a_trigger_that_does_not_fire():
