@@ -1,0 +1,533 @@
+"""The explain action (dry run): that it acts on nothing, changes nothing, fails honestly and says what it read."""
+
+import json
+import types
+from datetime import datetime
+
+import pytest
+
+import explain as explain_module
+from bridge_check import assert_envelope
+from conftest import COMMANDS, FakeDict, FakePlugin
+from engine_conditions import evaluate
+from indigo_world import IndigoReader, IndigoWorld
+from test_agent_actions import Explodes, call, loaded, start_with_files, variable_spec  # noqa: F401
+from test_plugin import PLUGIN_ID, advance, clock, plugin, settle, write_spec  # noqa: F401
+
+LAMP = {"id": 5, "name": "Lamp"}
+HEAT = {"id": 6, "name": "Heat"}
+VAR = {"id": 9, "name": "v"}
+
+
+def full_spec(stem="full", **changes):
+    spec = {
+        "id": stem, "name": "Full",
+        "when": [{"device": LAMP, "state": "brightnessLevel", "above": 50},
+                 {"variable": VAR, "becomes": "on", "for": "5m"},
+                 {"time": "23:00"}, {"time": "sunset-20m"}, {"every": "10m"}],
+        "if": [{"device": LAMP, "state": "onState", "equals": False},
+               {"any": [{"variable": VAR, "equals": "x"}, {"not": {"sun": "up"}}]},
+               {"after": "22:00", "before": "06:00"}],
+        "then": [{"device": LAMP, "turn": "on"}, {"device": LAMP, "brightness": 40},
+                 {"device": HEAT, "heat_setpoint": 20}, {"device": HEAT, "cool_setpoint": 25},
+                 {"variable": VAR, "set": "done"}, {"action_group": {"id": 3, "name": "Ag"}},
+                 {"plugin_action": {"plugin_id": "com.x.y", "action_id": "go", "props": {"a": 1}}},
+                 {"delay": "30s"}, {"log": "hello"}, {"notify": {"message": "hi", "via": "log"}}]}
+    spec.update(changes)
+    return spec
+
+
+@pytest.fixture
+def world(loaded, indigo):
+    """`loaded`, plus a lamp with states, a thermostat, an action group and a plugin, as full_spec needs."""
+    indigo.add_device(5, "Lamp", brightnessLevel=30, onState=False)
+    indigo.add_device(6, "Heat", kind="thermostat", temp=1)
+    indigo.actionGroups[3] = types.SimpleNamespace(id=3, name="Ag")
+    indigo.server.plugins["com.x.y"] = FakePlugin(installed=True, enabled=True)
+    return loaded
+
+
+def explain(plugin, indigo, **kwargs):
+    kwargs = {k: (json.dumps(v) if isinstance(v, (dict, list)) and k in ("spec", "assume") else v)
+              for k, v in kwargs.items()}
+    return call(plugin, indigo, "explain", **kwargs)
+
+
+def ok(plugin, indigo, **kwargs):
+    reply = assert_envelope(explain(plugin, indigo, **kwargs), True)
+    for key in ("whenJson", "conditionsJson", "stepsJson"):
+        json.loads(reply[key])
+    return reply
+
+
+def fails(plugin, indigo, fragment, **kwargs):
+    reply = assert_envelope(explain(plugin, indigo, **kwargs), False)
+    assert fragment in reply["error"], reply["error"]
+    return reply
+
+
+def whens(reply):
+    return json.loads(reply["whenJson"])
+
+
+def tree(reply):
+    return json.loads(reply["conditionsJson"])
+
+
+def fingerprint(plugin):
+    """Everything the engine remembers: triggers' state, traces, run counts, loaded specs."""
+    out = {}
+    for auto_id, auto in plugin.engine._autos.items():
+        out[auto_id] = (auto.tripped, list(auto.starts), auto.current, list(auto.queue),
+                        [(type(t).__name__, sorted((k, repr(v)) for k, v in vars(t).items())) for t in auto.triggers],
+                        [t.to_dict() for t in plugin.engine.traces(auto_id)], plugin.engine.summary(auto_id))
+    return repr((out, sorted(plugin.store.loaded()), plugin.store.loaded_texts()))
+
+
+def load_full(world, clock):
+    write_spec(world, "full", full_spec())
+    settle(world, clock)
+
+
+# -- it never acts -------------------------------------------------------------------------------------------------
+
+
+def break_every_command(indigo):
+    for namespace, names in COMMANDS.items():
+        for name in names:
+            indigo.fail[f"{namespace}.{name}"] = AssertionError("explain commanded a device")
+
+
+@pytest.mark.parametrize("mode", ["spec", "id"])
+def test_explain_never_acts_over_every_step_type(world, indigo, clock, mode):
+    if mode == "id":
+        load_full(world, clock)
+        kwargs = {"id": "full"}
+    else:
+        kwargs = {"spec": full_spec()}
+    indigo.calls.clear()
+    break_every_command(indigo)
+    reply = ok(world, indigo, **kwargs)
+    assert indigo.calls == [] and indigo.server.logged == []
+    assert indigo.server.plugins["com.x.y"].actions == []
+    assert [s["kind"] for s in json.loads(reply["stepsJson"])] == [
+        "turn", "brightness", "heat_setpoint", "cool_setpoint", "variable", "action_group", "plugin_action", "delay",
+        "log", "notify"]
+
+
+def test_the_world_explain_reads_through_cannot_execute_anything(indigo):
+    assert not hasattr(IndigoReader(indigo), "execute") and hasattr(IndigoWorld(indigo), "execute")
+    assert not hasattr(explain_module.ExplainWorld(IndigoReader(indigo)), "execute")
+
+
+def test_the_steps_are_described_in_order_and_run_only_when_the_conditions_pass(world, indigo):
+    passing = ok(world, indigo, spec=full_spec(), at="2026-12-07T23:00")
+    steps = json.loads(passing["stepsJson"])
+    assert [s["index"] for s in steps] == list(range(10))
+    assert steps[0]["description"] == "turn on device 'Lamp' (5)"
+    assert steps[7]["description"].startswith("wait 30s") and "ask plugin 'com.x.y'" in steps[6]["description"]
+    assert passing["verdict"] == "true" and passing["wouldAct"] is True and passing["outcome"] == "would_run"
+    assert all(s["wouldRun"] for s in steps)
+    failing = ok(world, indigo, spec=full_spec(), at="2026-12-07T12:00")
+    assert failing["wouldAct"] is False and not any(s["wouldRun"] for s in json.loads(failing["stepsJson"]))
+    assert len(json.loads(failing["stepsJson"])) == 10  # still described
+
+
+# -- it never changes anything ---------------------------------------------------------------------------------------
+
+
+def test_explain_changes_no_engine_state_baselines_traces_or_counts(world, indigo, clock):
+    load_full(world, clock)
+    world.variableUpdated(types.SimpleNamespace(id=9, value="old"), types.SimpleNamespace(id=9, value="x"))
+    advance(world, clock, 1)
+    before = fingerprint(world)
+    queued = world._queue.qsize()
+    for kwargs in ({"id": "full"}, {"id": "full", "at": "2026-12-07T23:00"},
+                   {"spec": full_spec("other"), "assume": {"variables": [{"variable": VAR, "value": "zzz"}]}}):
+        ok(world, indigo, **kwargs)
+    assert fingerprint(world) == before and world._queue.qsize() == queued
+    assert "other" not in world.engine._autos
+
+
+def test_explain_answers_from_the_snapshot_and_never_calls_the_engine_or_the_store(world, indigo, clock):
+    load_full(world, clock)
+    world.engine, world.store = Explodes(), Explodes()
+    ok(world, indigo, id="full")
+    ok(world, indigo, spec=full_spec("other"))
+
+
+def test_assumptions_are_marked_assumed_and_written_nowhere(world, indigo):
+    assume = {"devices": [{"device": LAMP, "state": "onState", "value": True}],
+              "variables": [{"variable": {"id": 9}, "value": "y"}]}
+    reply = ok(world, indigo, spec=full_spec(), assume=assume, at="2026-12-07T23:00")
+    by_key = {(i["kind"], i["id"], i["state"]): i for i in reply["inputs"]}
+    assert by_key[("device", 5, "onState")]["source"] == "assumed"
+    assert by_key[("device", 5, "onState")]["valueJson"] == "true"
+    assert by_key[("variable", 9, "")]["source"] == "assumed" and by_key[("variable", 9, "")]["valueJson"] == '"y"'
+    assert by_key[("device", 5, "brightnessLevel")]["source"] == "live"
+    first = tree(reply)["children"][0]
+    assert first["source"] == "assumed" and first["observed"] is True and first["verdict"] == "false"
+    assert reply["verdict"] == "false" and reply["wouldAct"] is False
+    assert whens(reply)[1]["source"] == "assumed" and whens(reply)[0]["source"] == "live"
+    # nothing was written: the live objects, the command log
+    assert indigo.variables[9].value == "x" and indigo.devices[5].states["onState"] is False and indigo.calls == []
+    again = ok(world, indigo, spec=full_spec(), at="2026-12-07T23:00")  # a later call sees live values only
+    assert {(i["kind"], i["id"], i["state"]): i["source"] for i in again["inputs"]}[("variable", 9, "")] == "live"
+
+
+def test_an_assumption_stands_in_for_a_live_value_that_could_not_be_read(world, indigo, clock):
+    load_full(world, clock)
+    del indigo.devices[5]
+    unread = ok(world, indigo, id="full", at="2026-12-07T23:00")
+    assert unread["verdict"] == "unknown"
+    assumed = ok(world, indigo, id="full", at="2026-12-07T23:00",
+                 assume={"devices": [{"device": LAMP, "state": "onState", "value": False},
+                                     {"device": LAMP, "state": "brightnessLevel", "value": 10}]})
+    assert assumed["verdict"] == "true" and assumed["wouldAct"] is True
+    assert all(i["source"] == "assumed" for i in assumed["inputs"] if i["kind"] == "device")
+
+
+def test_an_assumption_nothing_reads_is_reported_not_silently_ignored(world, indigo):
+    reply = ok(world, indigo, spec=full_spec(),
+               assume={"devices": [{"device": LAMP, "state": "onStat", "value": True}],
+                       "variables": [{"variable": {"id": 77}, "value": "q"}]})
+    assert len(reply["unusedAssumptions"]) == 2
+    assert "device 5 state 'onStat'" in reply["unusedAssumptions"][0] and "variable 77" in reply["unusedAssumptions"][1]
+    assert ok(world, indigo, spec=full_spec())["unusedAssumptions"] == []
+
+
+# -- unreadable is unknown ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["missing", "lookup_failed", "disabled", "error_state", "no_such_state"])
+def test_an_unreadable_device_is_unknown_not_false_and_the_automation_would_not_act(world, indigo, clock, how):
+    load_full(world, clock)
+    if how == "missing":
+        del indigo.devices[5]
+    elif how == "lookup_failed":
+        indigo.devices.broken.add(5)
+    elif how == "disabled":
+        indigo.devices[5].enabled = False
+    elif how == "error_state":
+        indigo.devices[5].errorState = "offline"
+    else:
+        del indigo.devices[5].states._data["onState"]
+    reply = ok(world, indigo, id="full", at="2026-12-07T23:00")
+    node = tree(reply)["children"][0]
+    assert node["verdict"] == "unknown" and "observed" not in node and node["reason"].startswith("cannot read")
+    assert node["source"] == "unreadable"
+    assert reply["verdict"] == "unknown" and reply["wouldAct"] is False and reply["outcome"] == "conditions_unknown"
+    assert "would not act" in reply["summary"]
+    bad = [i for i in reply["inputs"] if i["kind"] == "device" and i["state"] == "onState"][0]
+    assert bad["source"] == "unreadable" and bad["valueJson"] == "" and bad["reason"]
+    assert {"missing": "does not exist", "lookup_failed": "lookup of device 5 failed",
+            "disabled": "disabled", "error_state": "error state", "no_such_state": "no state"}[how] in bad["reason"]
+
+
+def test_a_failed_lookup_is_never_reported_as_a_value(world, indigo, clock):
+    load_full(world, clock)
+    indigo.variables.broken.add(9)
+    reply = ok(world, indigo, id="full", at="2026-12-07T23:00")
+    var_input = [i for i in reply["inputs"] if i["kind"] == "variable"][0]
+    assert var_input["source"] == "unreadable" and "lookup of variable 9 failed" in var_input["reason"]
+    when_var = whens(reply)[1]
+    assert when_var["source"] == "unreadable" and when_var["value"] is None and when_var["holdsNow"] == "unknown"
+
+
+def test_unreadable_sun_times_make_sun_and_window_conditions_unknown_and_the_next_time_unknown(world, indigo):
+    indigo.server.sun_error = RuntimeError("no sun")
+    reply = ok(world, indigo, spec=full_spec(), at="2026-12-07T23:00")
+    sun_node = tree(reply)["children"][1]["children"][1]["children"][0]
+    assert sun_node["kind"] == "sun" and sun_node["verdict"] == "unknown"
+    assert "cannot read sun times" in sun_node["reason"]
+    sunset_when = whens(reply)[3]
+    assert sunset_when["nextFire"] == "" and "no sun" in sunset_when["reason"]
+    assert any(i["kind"] == "sun" and i["source"] == "unreadable" for i in reply["inputs"])
+    assert whens(reply)[2]["nextFire"] == "2026-12-08T23:00:00"  # a clock time needs no sun
+
+
+# -- the clock ---------------------------------------------------------------------------------------------------------------
+
+
+def test_at_changes_the_window_and_sun_conditions(world, indigo):
+    spec = variable_spec("fresh")
+    spec["if"] = [{"after": "22:00", "before": "06:00"}, {"sun": "down"}]
+    night = ok(world, indigo, spec=spec, at="2026-12-07T23:00")
+    noon = ok(world, indigo, spec=spec, at="2026-12-07T12:00")
+    assert [c["verdict"] for c in tree(night)["children"]] == ["true", "true"] and night["wouldAct"] is True
+    assert [c["verdict"] for c in tree(noon)["children"]] == ["false", "false"] and noon["wouldAct"] is False
+    assert night["at"] == "2026-12-07T23:00:00" and night["atAssumed"] is True
+
+
+def test_the_default_is_the_plugins_clock_and_is_not_marked_assumed(world, indigo, clock):
+    reply = ok(world, indigo, spec=full_spec())
+    assert reply["at"] == clock.now.isoformat() and reply["atAssumed"] is False
+    clock.move(3600)
+    assert ok(world, indigo, spec=full_spec())["at"] == clock.now.isoformat()
+
+
+@pytest.mark.parametrize("at, clock_time, sunset", [
+    ("2026-12-07T12:00", "2026-12-07T23:00:00", "2026-12-07T15:40:00"),
+    ("2026-12-07T23:00", "2026-12-08T23:00:00", "2026-12-08T15:40:00"),  # at the time exactly: the next one
+    ("2026-12-07 15:59", "2026-12-07T23:00:00", "2026-12-08T15:40:00"),
+    ("23:30", "2026-12-08T23:00:00", "2026-12-08T15:40:00")])
+def test_at_moves_the_next_time_a_time_clause_would_fire(world, indigo, at, clock_time, sunset):
+    w = whens(ok(world, indigo, spec=full_spec(), at=at))
+    assert w[2]["nextFire"] == clock_time and w[3]["nextFire"] == sunset and w[2]["kind"] == "time"
+
+
+def test_an_interval_gives_no_invented_next_time(world, indigo):
+    interval = whens(ok(world, indigo, spec=full_spec()))[4]
+    assert interval["kind"] == "interval" and interval["nextFire"] == "" and "engine state" in interval["fires"]
+
+
+@pytest.mark.parametrize("at", ["2026-12-07T23:00:00+00:00", "2026-12-07T23:00:00Z", "2026-12-07 23:00:30", "07:05"])
+def test_at_accepts_these_forms(world, indigo, at):
+    assert ok(world, indigo, spec=full_spec(), at=at)["at"]
+
+
+@pytest.mark.parametrize("at", ["tomorrow", "2026-12-07", "2026-13-01T10:00", "2026-02-30T10:00", "25:00", "23:61",
+                                "12/07/2026 10:00", "x" * 80, "2026-12-07T23:00+1"])
+def test_a_bad_at_is_refused_precisely(world, indigo, at):
+    reply = fails(world, indigo, "prop 'at'", spec=full_spec(), at=at)
+    assert "use" in reply["error"] and reply["verdict"] == "" and reply["whenJson"] == "[]"
+
+
+def test_at_given_as_a_number_is_refused(world, indigo):
+    fails(world, indigo, "must be text", spec=full_spec(), at=5)
+
+
+# -- the when clauses are edge based ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("brightness, holds", [(30, "false"), (80, "true")])
+def test_a_state_trigger_says_what_change_would_fire_it_and_never_that_it_fires_now(world, indigo, brightness, holds):
+    indigo.devices[5].states = FakeDict({"brightnessLevel": brightness, "onState": False})
+    reply = ok(world, indigo, spec=full_spec())
+    device_when, variable_when = whens(reply)[:2]
+    assert device_when["holdsNow"] == holds and device_when["value"] == brightness and device_when["source"] == "live"
+    assert device_when["fires"].startswith("fires on the value crossing from at or below 50 to above 50")
+    assert "does not fire it" in device_when["fires"] and device_when["edgeTriggered"] is True
+    assert "staying that way for 5m" in variable_when["fires"]
+    if holds == "true":
+        assert "fires only after the value stops holding" in device_when["note"]
+    text = json.dumps(reply).lower()
+    for phrase in ("fire now", "fires now", "firing now", "would fire now", "fires immediately"):
+        assert phrase not in text
+
+
+def test_the_comparisons_are_each_described_as_a_change(world, indigo):
+    spec = variable_spec("fresh")
+    spec["when"] = [{"device": LAMP, "state": "brightnessLevel", op: 50}
+                    for op in ("above", "below", "at_least", "at_most")]
+    spec["when"] += [{"device": LAMP, "state": "onState", "becomes": False},
+                     {"device": LAMP, "state": "onState", "changes": True}]
+    got = whens(ok(world, indigo, spec=spec))
+    fires = [w["fires"] for w in got]
+    assert "from at or below 50 to above 50" in fires[0] and "from at or above 50 to below 50" in fires[1]
+    assert "from below 50 to at or above 50" in fires[2] and "from above 50 to at or below 50" in fires[3]
+    assert "from something other than False to False" in fires[4] and "to a different value" in fires[5]
+    assert got[5]["holdsNow"] == "not applicable"
+
+
+def test_a_value_that_is_not_a_number_is_said_not_compared(world, indigo):
+    indigo.devices[5].states = FakeDict({"brightnessLevel": "high", "onState": False})
+    first = whens(ok(world, indigo, spec=full_spec()))[0]
+    assert first["holdsNow"] == "unknown" and "not a number" in first["reason"]
+
+
+# -- the if tree is the engine's ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("on, var, at", [(False, "x", "23:00"), (True, "x", "23:00"), (False, "q", "12:00"),
+                                          (False, "q", "23:00")])
+def test_the_verdict_is_what_the_engines_own_evaluation_gives(world, indigo, on, var, at):
+    indigo.devices[5].states = FakeDict({"brightnessLevel": 1, "onState": on})
+    indigo.variables[9].value = var
+    reply = ok(world, indigo, spec=full_spec(), at=at)
+    when = explain_module.parse_at(at, datetime(2026, 12, 7, 12, 0))
+    expected, expected_tree = evaluate(full_spec()["if"], IndigoWorld(indigo), when)
+    assert reply["verdict"] == expected and tree(reply)["verdict"] == expected
+    assert [c["verdict"] for c in tree(reply)["children"]] == [c["verdict"] for c in expected_tree["children"]]
+
+
+def test_the_tree_mirrors_the_spec_with_paths_and_per_node_values(world, indigo):
+    reply = ok(world, indigo, spec=full_spec(), at="23:00")
+    root = tree(reply)
+    assert root["path"] == "if" and [c["path"] for c in root["children"]] == ["if[0]", "if[1]", "if[2]"]
+    any_node = root["children"][1]
+    assert [c["path"] for c in any_node["children"]] == ["if[1].any[0]", "if[1].any[1]"]
+    assert any_node["children"][1]["children"][0]["path"] == "if[1].any[1].not"
+    assert root["children"][0]["observed"] is False and root["children"][0]["source"] == "live"
+    assert root["children"][2]["source"] == "clock"
+
+
+def test_no_conditions_is_true_and_says_so(world, indigo):
+    reply = ok(world, indigo, spec=variable_spec("fresh"))
+    assert reply["verdict"] == "true" and tree(reply)["detail"] == "no conditions" and reply["wouldAct"] is True
+
+
+# -- loaded automations: disabled, tripped, the snapshot -------------------------------------------------------------------
+
+
+def test_a_disabled_automation_would_not_act_whatever_its_conditions_say(world, indigo, clock):
+    write_spec(world, "off", dict(variable_spec("off"), enabled=False))
+    settle(world, clock)
+    for kwargs in ({"id": "off"}, {"spec": dict(variable_spec("off"), enabled=False)}):
+        reply = ok(world, indigo, **kwargs)
+        assert reply["verdict"] == "true" and reply["wouldAct"] is False and reply["outcome"] == "disabled"
+        assert reply["enabled"] is False and "disabled" in reply["summary"]
+
+
+def test_a_tripped_automation_would_not_act(world, indigo, clock):
+    world.engine._autos["a"].tripped = True
+    advance(world, clock, 1)
+    reply = ok(world, indigo, id="a")
+    assert reply["tripped"] is True and reply["wouldAct"] is False and reply["outcome"] == "tripped"
+
+
+def test_a_loaded_automation_carries_the_snapshot_fields_and_a_spec_does_not(world, indigo, clock):
+    reply = ok(world, indigo, id="a")
+    assert reply["source"] == "loaded" and reply["id"] == "a" and reply["name"] == "A"
+    assert reply["snapshotAt"] and reply["startedAt"] and reply["stale"] is False
+    clock.mono += 31
+    assert ok(world, indigo, id="a")["stale"] is True
+    spec = ok(world, indigo, spec=variable_spec("fresh"))
+    assert spec["source"] == "spec" and spec["snapshotAt"] == "" and spec["id"] == "fresh"
+
+
+# -- bad calls ----------------------------------------------------------------------------------------------------------------------
+
+
+def test_exactly_one_of_id_and_spec(world, indigo):
+    fails(world, indigo, "both were given", id="a", spec=full_spec())
+    fails(world, indigo, "neither was given")
+    fails(world, indigo, "neither was given", id="", spec="")
+    fails(world, indigo, "neither was given", at="23:00")
+
+
+def test_an_unknown_id_names_the_loaded_ones(world, indigo):
+    reply = fails(world, indigo, "no automation with id 'nope' is loaded", id="nope")
+    assert "123, a" in reply["error"]
+
+
+def test_an_id_that_is_not_text_is_refused(world, indigo):
+    fails(world, indigo, "must be text", id=5)
+
+
+def test_an_oversize_spec_is_refused_with_the_limit(world, indigo):
+    fails(world, indigo, "too large", spec=json.dumps(variable_spec("fresh", then=[{"log": "x" * 300_000}])))
+
+
+def test_an_oversize_assume_is_refused(world, indigo):
+    fails(world, indigo, "limit is 65536", spec=full_spec(), assume=json.dumps({"devices": "x" * 70_000}))
+
+
+@pytest.mark.parametrize("assume, fragment", [
+    ("{not json", "not valid JSON"), ("[]", "assume must be an object"), ("{}", "lists no values"),
+    ('{"devices": []}', "lists no values"), ('{"devs": []}', "unknown key 'devs'"),
+    ('{"devices": {}}', "must be a list"),
+    ('{"devices": [{"device": {"id": 5}, "state": "s"}]}', "needs the key 'value'"),
+    ('{"devices": [{"device": {"id": true}, "state": "s", "value": 1}]}', "positive whole number"),
+    ('{"devices": [{"device": {"id": 5, "x": 1}, "state": "s", "value": 1}]}', "must be {"),
+    ('{"devices": [{"device": 5, "state": "s", "value": 1}]}', "must be {"),
+    ('{"devices": [{"device": {"id": 5}, "state": "s", "value": null}]}', "assume.devices[0].value"),
+    ('{"devices": [{"device": {"id": 5}, "state": "s", "value": [1]}]}', "assume.devices[0].value"),
+    ('{"devices": [{"device": {"id": 5}, "state": "s", "value": 1, "extra": 1}]}', "unknown key 'extra'"),
+    ('{"devices": [{"device": {"id": 5}, "state": "s", "value": 1}, {"device": {"id": 5}, "state": "s", "value": 2}]}',
+     "a second time"),
+    ('{"variables": [{"variable": {"id": 9}, "value": 5}]}', 'write "5", not 5'),
+    ('{"variables": [{"variable": {"id": 0}, "value": "5"}]}', "positive whole number"),
+    ('{"variables": [{"variable": {"id": 9}, "value": "a"}, {"variable": {"id": 9}, "value": "b"}]}',
+     "a second time")])
+def test_a_bad_assume_is_refused_precisely(world, indigo, assume, fragment):
+    reply = fails(world, indigo, "assume", spec=full_spec(), assume=assume)
+    assert fragment in reply["error"]
+    assert reply["verdict"] == "" and reply["inputs"] == []
+
+
+def test_an_invalid_spec_is_refused_with_its_problems_and_no_partial_explanation(world, indigo):
+    reply = fails(world, indigo, "cannot be explained", spec=json.dumps({"id": "x", "bogus": 1}))
+    assert reply["problemCount"] == len(reply["problems"]) >= 2
+    assert all(set(p) == {"path", "kind", "message"} for p in reply["problems"])
+    assert reply["verdict"] == "" and reply["stepsJson"] == "[]" and reply["whenJson"] == "[]"
+    assert reply["inputs"] == []
+
+
+def test_a_spec_whose_reference_is_missing_or_unlookable_is_refused_like_validate(world, indigo):
+    missing = fails(world, indigo, "cannot be explained", spec=variable_spec("fresh", var_id=77))
+    assert [p["kind"] for p in missing["problems"]] == ["not_found"]
+    indigo.variables.broken.add(9)
+    broken = fails(world, indigo, "cannot be explained", spec=variable_spec("fresh"))
+    assert [p["kind"] for p in broken["problems"]] == ["lookup_failed"]
+
+
+def test_a_spec_that_is_not_json_or_not_text_is_refused(world, indigo):
+    fails(world, indigo, "not valid JSON", spec="{nope")
+    reply = assert_envelope(world._agent.run("explain", {"spec": variable_spec("fresh")}), False)
+    assert "must be text" in reply["error"]
+
+
+# -- not ready --------------------------------------------------------------------------------------------------------------------
+
+
+def test_an_id_before_the_first_snapshot_is_not_answered_with_nothing(plugin, indigo):
+    indigo.add_variable(9, "v", "x")
+    assert plugin._snapshot is None
+    assert "not an empty list" in fails(plugin, indigo, "first snapshot", id="a")["error"]
+    assert ok(plugin, indigo, spec=variable_spec("fresh"))["source"] == "spec"  # a spec needs no loaded automation
+
+
+def test_an_id_while_files_are_still_loading_says_so(indigo, tmp_path, clock):
+    p = start_with_files(indigo, tmp_path, clock)
+    advance(p, clock, 0.2)
+    fails(p, indigo, "still loading 2 files; try again in a few seconds", id="porch")
+    assert ok(p, indigo, spec=variable_spec("fresh"))["verdict"] == "true"
+    advance(p, clock, 5)
+    assert ok(p, indigo, id="porch")["id"] == "porch"
+
+
+def test_a_plugin_that_failed_to_start_answers_with_a_failure(indigo, tmp_path):
+    import plugin as plugin_module
+    (tmp_path / "Preferences").write_text("a file, not a folder")
+    indigo.server.install_folder = str(tmp_path)
+    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.3.0", {})
+    assert p.startup()
+    assert "still starting, or failed to start" in assert_envelope(explain(p, indigo, id="a"), False)["error"]
+
+
+def test_an_agent_without_a_reader_refuses_rather_than_guessing(world, indigo):
+    world._agent._reader_factory = None
+    fails(world, indigo, "no way to read Indigo", id="a")
+
+
+# -- the reply -------------------------------------------------------------------------------------------------------------------------
+
+
+def test_every_reply_passes_the_bridge_check_and_has_the_same_keys(world, indigo, clock):
+    load_full(world, clock)
+    good = [explain(world, indigo, id="full"), explain(world, indigo, spec=json.dumps(full_spec("s"))),
+            explain(world, indigo, id="full", at="23:00", assume=json.dumps(
+                {"devices": [{"device": LAMP, "state": "onState", "value": 1.5}]}))]
+    bad = [explain(world, indigo), explain(world, indigo, id="zz"), explain(world, indigo, id="a", at="x"),
+           explain(world, indigo, spec=json.dumps({"id": "x"}))]
+    for reply in good:
+        assert_envelope(reply, True)
+    for reply in bad:
+        assert_envelope(reply, False)
+    assert len({frozenset(r) for r in good + bad}) == 1
+
+
+def test_user_text_is_never_a_key_and_unsafe_characters_are_replaced(world, indigo):
+    spec = full_spec("fresh")
+    spec["name"] = "x\x00y"
+    spec["then"][6]["plugin_action"]["props"] = {"abc": {"d": 1}}
+    spec["then"][8]["log"] = "<&>\x1f"
+    reply = ok(world, indigo, spec=spec)
+    assert "\x00" not in reply["name"] and "\x00" not in json.dumps(reply, ensure_ascii=False)
+
+
+def test_the_worked_example(world, indigo):
+    reply = ok(world, indigo, spec=variable_spec("fresh", then=[{"log": "hi"}]), at="2026-12-07T23:00")
+    assert reply["outcome"] == "would_run"
+    assert json.loads(reply["stepsJson"])[0]["description"] == "write 'hi' to the Indigo event log"
