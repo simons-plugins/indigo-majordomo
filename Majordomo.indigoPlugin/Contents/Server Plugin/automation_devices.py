@@ -45,7 +45,10 @@ RUN_STATE_EVERY = 10.0  # seconds: run-related states are written at most this o
 RUN_OUTCOMES = ("ran", "failed", "abandoned", "tripped", "engine_error")  # a firing that started a run
 
 ON, OFF, WAITING, PROBLEM, NONE, ON_NO_DEVICE = "on", "off", "waiting", "problem", "none", "on_no_device"
-STATUS_TEXT = {ON: "on", OFF: "off", WAITING: "waiting to be switched on", PROBLEM: "problem"}
+# The display text of the relay (the uiValue of onOffState): one short word, because a phone tile cuts it at about 18
+# characters. The `status` state keeps its longer labels (Devices.xml).
+STATUS_TEXT = {ON: "on", OFF: "off", WAITING: "waiting", PROBLEM: "problem"}
+DISABLED_TEXT = "disabled"  # on, but the spec says enabled: false, so the rule is not running (the text must not say on)
 NO_STEP_CONTROL = ("log", "notify", "delay")
 
 # the spec of a rule, as the store sees it
@@ -934,7 +937,7 @@ class DeviceManager:
         if problem:
             return PROBLEM, bool(rule.on and self._running(rule)), STATUS_TEXT[PROBLEM]
         status = ON if rule.on else (WAITING if rule.waiting else OFF)
-        shown = STATUS_TEXT[status] + (" (disabled in its spec)" if status == ON and not rule.spec_enabled else "")
+        shown = DISABLED_TEXT if status == ON and not rule.spec_enabled else STATUS_TEXT[status]
         return status, rule.on, shown
 
     def _write(self, rule: Rule, engine, mono: float, now) -> None:

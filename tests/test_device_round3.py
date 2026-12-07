@@ -8,6 +8,7 @@ import types
 import pytest
 
 import automation_devices
+from test_agent_actions import call  # noqa: E402
 from test_automation_devices import (add, device_of, device_rule, fire, folder_of, log_rule, new_plugin, ran, start,
                                      status, switch, world)  # noqa: F401
 from test_device_invariants import ledger, one_answer, problem_keys
@@ -274,3 +275,40 @@ def test_a_device_found_outside_the_folder_is_not_moved_and_later_devices_are_fi
     assert device_of(indigo, "early").folderId == 0  # a person may have moved it on purpose: left alone
     assert device_of(indigo, "late").folderId == folder_ids(indigo)[0]
     assert not [m for m in indigo.managed if "move" in m[0]]
+
+
+# -- the display text on a phone tile is one short word -------------------------------------------------------------------------
+
+
+def ui_values(indigo):
+    return {w[2][0]["uiValue"] for w in indigo.state_writes if "onOffState" in w[1]
+            for c in [w[2][0]] if "uiValue" in c}
+
+
+def test_every_display_text_the_code_can_produce_is_one_short_word():
+    texts = set(automation_devices.STATUS_TEXT.values()) | {automation_devices.DISABLED_TEXT}
+    assert texts == {"on", "off", "waiting", "problem", "disabled"}
+    assert all(len(t) <= 12 and " " not in t for t in texts)
+
+
+def test_the_display_texts_written_to_a_device_in_every_state_are_short_and_a_disabled_rule_does_not_say_on(
+        indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {})
+    add(p, clock, "on", log_rule("on"))
+    add(p, clock, "wait", device_rule("wait"))
+    add(p, clock, "off", log_rule("off"))
+    add(p, clock, "dis", log_rule("dis", enabled=False))
+    add(p, clock, "bad", log_rule("bad"))
+    switch(p, clock, indigo, "off", "TurnOff")
+    os.remove(folder_of(tmp_path) / "bad.json")
+    advance(p, clock, 5, 3)
+    shown = {}
+    for auto_id in ("on", "wait", "off", "dis", "bad"):
+        dev = device_of(indigo, auto_id)
+        shown[auto_id] = [w[2][0]["uiValue"] for w in indigo.state_writes
+                          if w[0] == dev.id and "onOffState" in w[1]][-1]
+    assert shown == {"on": "on", "wait": "waiting", "off": "off", "dis": "disabled", "bad": "problem"}
+    assert all(len(t) <= 12 for t in ui_values(indigo))
+    dis = device_of(indigo, "dis")  # the real values and the status are unchanged by the shorter text
+    assert dis.states["onOffState"] is True and dis.states["status"] == "on" and dis.states["specEnabled"] is False
+    assert {a["id"]: a for a in call(p, indigo, "list")["automations"]}["dis"]["switch"] == "on"

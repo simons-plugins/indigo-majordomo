@@ -124,7 +124,7 @@ def test_the_four_statuses_and_how_they_map_to_the_relay(indigo, tmp_path, clock
         return dev.states["status"], dev.states["onOffState"], ui
 
     assert shown("r") == ("on", True, "on")
-    assert shown("x") == ("waiting", False, "waiting to be switched on")
+    assert shown("x") == ("waiting", False, "waiting")
     switch(p, clock, indigo, "r", "TurnOff")
     assert shown("r") == ("off", False, "off")
     os.remove(folder_of(tmp_path) / "x.json")
@@ -415,7 +415,7 @@ def test_a_spec_with_enabled_false_never_runs_whatever_the_device_says_and_the_d
     dev = device_of(indigo, "r")
     assert dev.states["onOffState"] is True and dev.states["specEnabled"] is False
     ui = [w for w in indigo.state_writes if w[1][0] == "onOffState"][-1][2][0]["uiValue"]
-    assert ui == "on (disabled in its spec)"
+    assert ui == "disabled"  # not "on...": it is not running; the real value and the status stay on
     fire(p, clock)
     assert not ran(p, "r") and p.engine.watched().variables == frozenset()
     switch(p, clock, indigo, "r", "TurnOff")

@@ -112,7 +112,7 @@ everywhere.
 |---|---|---|---|
 | loaded | present, on | runs | `on` |
 | loaded | present, off | does not run | `off` (a person switched it off) or `waiting` (the plugin did) |
-| loaded, `enabled: false` | present, on | never runs | `on (disabled in its spec)` |
+| loaded, `enabled: false` | present, on | never runs | the relay is on and `status` is `on`, but its display text is `disabled` (not `on`: it is not running) |
 | loaded, tripped by the runaway breaker | present, on | stopped | `problem`, with the reason; switching the device off and on, or on again, restarts it |
 | loaded | present, disabled in Indigo | does not run | `problem`: its device is disabled (the device itself is not written while it is disabled; the replies and `status.json` say so) |
 | loaded | missing (deleted) | does not run, and the plugin does not make a new one | no device; a persistent problem; the menu item recreates it off |
@@ -139,7 +139,7 @@ present the first time this version started.
 its spec)" so a person switching it on is not misled. A rule cannot switch a Majordomo automation device, its own or
 another's, with a step (see "What a rule cannot do to the gate" below).
 
-**Status** (the display state): `on`, `off`, `waiting to be switched on`, `problem`. Waiting is an off device that the
+**Status** (the display state): `on`, `off`, `waiting to be switched on`, `problem`. The relay's own display text, which a phone tile cuts at about 18 characters, is one short word: `on`, `off`, `waiting`, `problem`, or `disabled` for a device that is on whose spec says `enabled: false` (the rule is not running, so the text does not say `on`). Waiting is an off device that the
 plugin switched off (or created off) and nobody has switched on since; one a person switched off is plain `off`. The
 relay's on/off shows `on` only for a running or tripped-and-switched-on rule. Other states: `summary` (one plain-English
 line, such as "At 09:00 on weekdays: turn off Kitchen lights and Hall lights."; when a rule is long it is the part that
