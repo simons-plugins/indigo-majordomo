@@ -672,3 +672,44 @@ def test_an_exploding_world_is_never_asked_to_run_a_step_when_nothing_fires():
     engine, _ = engine_with(load_example("freezer-too-warm.json"), world=world)
     engine.tick(at(18, 0, 0))
     assert world.touched == []
+
+
+# -- one device update, several watched states ---------------------------------------------------------------
+
+
+def two_state_engine(**extra):
+    world = FakeWorld()
+    world.devices[(1, "on")] = False
+    world.devices[(1, "level")] = 0
+    data = spec([{"device": DEV, "state": "on", "becomes": True}, {"device": DEV, "state": "level", "above": 0}],
+                [{"log": "came on"}], **extra)
+    return engine_with(data, world=world)
+
+
+def test_one_update_changing_two_watched_states_fires_once_and_records_the_first_when_item():
+    engine, world = two_state_engine()
+    engine.on_device_states(1, {"level": 60, "on": True}, at(12, 1))
+    assert logs(world) == ["came on"]
+    assert outcomes(engine) == ["ran"]
+    assert engine.traces("t")[0].fired_by["when_index"] == 0  # spec order, not the order of the dict
+
+
+def test_two_separate_single_state_events_still_fire_twice_in_skip_mode_when_the_run_has_finished():
+    engine, world = two_state_engine()
+    engine.on_device_state(1, "on", True, at(12, 1))
+    engine.on_device_state(1, "level", 60, at(12, 2))
+    assert logs(world) == ["came on", "came on"]  # the baseline for the second state is untouched by the first
+
+
+def test_a_state_in_the_update_that_nothing_watches_is_ignored():
+    engine, world = two_state_engine()
+    engine.on_device_states(1, {"other": 5}, at(12, 1))
+    engine.on_device_states(2, {"on": True}, at(12, 1))
+    assert world.executed == [] and outcomes(engine) == []
+
+
+def test_every_matching_item_still_updates_its_own_state_when_one_firing_is_recorded():
+    engine, world = two_state_engine()
+    engine.on_device_states(1, {"on": True, "level": 60}, at(12, 1))
+    engine.on_device_states(1, {"on": True, "level": 70}, at(12, 2))  # neither crosses again
+    assert logs(world) == ["came on"]
