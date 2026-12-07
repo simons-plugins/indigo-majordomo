@@ -208,7 +208,7 @@ Props, all text. Exactly one of `id` and `spec`:
 |---|---|
 | `id` | a loaded automation, as listed by `list` |
 | `spec` | the JSON text of a spec that is not loaded, with the same 256 KB limit and the same checks as `validate` (structure, then every reference). A spec with a problem is `ok: false` with `problemCount` and `problems` filled in and nothing else: there is never a partial explanation |
-| `at` | optional hypothetical local time: `YYYY-MM-DDTHH:MM[:SS]` (a space may replace the `T`; an offset or `Z` is converted to local time), or `HH:MM` for that time today. Default: the plugin's clock now. A date alone, or anything else, is refused. **`at` moves only the clock.** Device and variable values not given in `assume` are still read now, not as they will be at `at`: when `at` is given and any such value was used, `summary` and a `notChecked` entry (path `at`) say so |
+| `at` | optional hypothetical local time: `YYYY-MM-DDTHH:MM[:SS]` (a space may replace the `T`; an offset or `Z` is converted to local time), or `HH:MM` for that time today. Default: the plugin's clock now. A local time that does not exist (the hour skipped when clocks go forward) is refused; one that happens twice (when clocks go back) is taken as its first occurrence. An offset is at most `+-23:59`. A date alone, or anything else, is refused. **`at` moves only the clock.** Device and variable values not given in `assume` are still read now, not as they will be at `at`: when `at` is given and any such value was used, `summary` and a `notChecked` entry (path `at`) say so |
 | `assume` | optional JSON text of values that replace live reads (below) |
 
 `assume` mirrors how a spec names things. The id is authoritative; a `name` is accepted but never checked.
@@ -240,7 +240,7 @@ Keys of the reply, after `ok` and `error` (all always present):
 | `whenJson` | JSON text, a list with one object per `when` item (below) |
 | `conditionsJson` | JSON text, the `if` tree: each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
 | `stepsJson` | JSON text, the `then` steps in order: `index`, `kind`, `description` and `wouldRun`. They are described, never run |
-| `inputs` | every value read: `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name` (for `sun`, the date the times are for), `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
+| `inputs` | every value read (a value longer than 500 characters of JSON is cut and ends with `...[truncated: ...]`, in `whenJson`, `conditionsJson` and `valueJson` alike; the comparison itself used the whole value):  `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name` (for `sun`, the date the times are for), `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
 | `unusedAssumptions` | always empty when `ok`: an assumption nothing reads fails the call, and the failed reply lists them here |
 | `problemCount`, `problems` | only when a `spec` is refused: `path`, `kind`, `message` |
 | `notChecked` | what explain did not look at, each `path` and `reason`: whether a run is already in progress (what `mode` would do), whether a step would succeed in Indigo, whether a spec that is not loaded is tripped, and what `validate` skips. Always present: path `when` (each `when` item's engine state: its baseline, a hold being timed, time occurrences already handled; explain does not read it, so whether a change would fire a trigger depends on it) and path `runaway` (the breaker could stop a run that `wouldAct` reports) |
@@ -308,6 +308,7 @@ bounded (at most 256 KB of spec, each distinct lookup once), and its lookups are
 `explain` reads live values on that same thread, through a reader of its own, made new for each call, that can look
 at devices, variables and sunrise and sunset but has no way to command anything. It evaluates conditions with the
 engine's own evaluation code (`engine_conditions.evaluate`), so the two cannot drift, and describes the `when`
-items through fresh trigger objects, never the engine's. It makes one Indigo lookup for each value the spec reads
-(a value read in both a `when` and an `if` is looked up twice), plus, for a `spec`, the reference lookups
-`validate` makes, so it holds the callback thread about as long as `validate` does.
+items through fresh trigger objects, never the engine's. It makes one Indigo lookup for each distinct value the spec reads
+(the first read is kept for the call, so a value used in both a `when` and an `if` is one lookup and one answer,
+and the reply agrees with itself), plus, for a `spec`, the reference lookups `validate` makes, and one more per
+assumed value to check its kind, so it holds the callback thread about as long as `validate` does.

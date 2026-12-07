@@ -661,3 +661,86 @@ def test_a_stale_snapshot_is_said_in_the_summary(world, indigo, clock):
     stale = ok(world, indigo, id="a")
     assert stale["stale"] is True and "snapshot more than 30 seconds old" in stale["summary"]
     assert "snapshot" not in ok(world, indigo, spec=variable_spec("fresh"))["summary"]
+
+
+# == review round, group C: reads and limits =================================================================
+
+
+def test_a_value_read_by_a_when_and_an_if_is_read_once_so_the_reply_agrees_with_itself(world, indigo, clock):
+    load_full(world, clock)
+    lookups = []
+    variable = indigo.variables[9]  # held now: looking it up inside the hook would call the hook
+
+    def hook(key):
+        if key == 9:
+            lookups.append(key)
+            variable.value = f"v{len(lookups)}"
+
+    indigo.variables.hook = hook
+    reply = ok(world, indigo, id="full", at="2026-12-07T23:00")
+    assert len(lookups) == 1
+    var_when = whens(reply)[1]
+    var_input = [i for i in reply["inputs"] if i["kind"] == "variable"]
+    leaf = tree(reply)["children"][1]["children"][0]
+    assert len(var_input) == 1 and json.loads(var_input[0]["valueJson"]) == var_when["value"] == leaf["observed"] == "v1"
+
+
+@pytest.mark.parametrize("n", [200_000])
+def test_a_long_live_value_is_clipped_visibly_and_still_compared_in_full(world, indigo, n):
+    big = "x" * n
+    indigo.devices[5].states = FakeDict({"brightnessLevel": big, "onState": big})
+    spec = full_spec()
+    spec["if"] = [{"device": LAMP, "state": "onState", "equals": big[:-1]}]
+    reply = ok(world, indigo, spec=spec)
+    assert len(json.dumps(reply)) < 20_000
+    assert reply["verdict"] == "false"  # compared in full: one character short is not equal
+    leaf = tree(reply)["children"][0]
+    assert "truncated" in leaf["observed"] and "200002" in leaf["observed"]
+    assert "truncated" in whens(reply)[0]["value"]
+    assert any("truncated" in i["valueJson"] for i in reply["inputs"])
+    spec["if"][0]["equals"] = big
+    assert ok(world, indigo, spec=spec)["verdict"] == "true"  # and equal in full when equal
+
+
+def test_a_long_assumed_value_and_a_long_target_are_clipped_too(world, indigo):
+    big = "y" * 50_000
+    spec = full_spec()
+    spec["if"] = [{"variable": VAR, "equals": big}]
+    reply = ok(world, indigo, spec=spec, assume={"variables": [{"variable": VAR, "value": big}]})
+    assert reply["verdict"] == "true" and len(json.dumps(reply)) < 20_000
+
+
+@pytest.fixture
+def tz(monkeypatch):
+    import time
+
+    def use(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield use
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize("at, local", [("2026-12-07T23:00:00+05:30", "2026-12-07T12:30:00"),
+                                       ("2026-12-07T23:00:00Z", "2026-12-07T18:00:00"),
+                                       ("2026-12-07T23:00:00-03:30", "2026-12-07T21:30:00")])
+def test_a_time_with_an_offset_is_converted_to_local_time(world, indigo, tz, at, local):
+    tz("America/New_York")
+    assert ok(world, indigo, spec=full_spec(), at=at)["at"] == local
+
+
+@pytest.mark.parametrize("at", ["2026-12-07T23:00+05:99", "2026-12-07T23:00+24:00", "2026-12-07T23:00+05:60",
+                                "２０２６-12-07T23:00", "2026-12-07T２３:00"])
+def test_an_offset_or_digits_that_are_not_real_are_refused(world, indigo, at):
+    fails(world, indigo, "prop 'at'", spec=full_spec(), at=at)
+
+
+def test_a_local_time_that_does_not_exist_is_refused_and_an_ambiguous_one_is_the_first(world, indigo, tz):
+    tz("Europe/London")
+    reply = fails(world, indigo, "does not exist", spec=full_spec(), at="2026-03-29T01:30")
+    assert "clocks" in reply["error"]
+    assert ok(world, indigo, spec=full_spec(), at="2026-03-29T00:30")["at"] == "2026-03-29T00:30:00"
+    assert ok(world, indigo, spec=full_spec(), at="2026-10-25T01:30")["at"] == "2026-10-25T01:30:00"
+    fails(world, indigo, "does not exist", spec=full_spec(), at="2026-03-29 01:00:00")

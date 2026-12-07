@@ -25,11 +25,12 @@ LIVE, ASSUMED, UNREADABLE = "live", "assumed", "unreadable"
 MAX_ASSUME_CHARS = 64 * 1024
 MAX_ASSUME_ENTRIES = 200
 MAX_AT_CHARS = 64
+MAX_VALUE_CHARS = 500  # the longest value echoed in a reply; longer ones are cut and say so
 NEXT_FIRE_ANCHORS = (-1, 0, 1, 2)  # an offset of up to 12 hours can move an occurrence a day either way
 _ECHO = 200
 
-_AT = re.compile(r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2})?")
-_CLOCK = re.compile(r"(\d{2}):(\d{2})")
+_AT = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?(Z|[+-][0-9]{2}:[0-9]{2})?")
+_CLOCK = re.compile(r"([0-9]{2}):([0-9]{2})")
 
 
 # -- inputs given by the caller -----------------------------------------------------------------------------
@@ -39,7 +40,9 @@ def parse_at(text: str, today: datetime) -> datetime:
     """The hypothetical clock as naive local time. Raises ValueError saying what is wrong.
 
     Accepts `YYYY-MM-DDTHH:MM[:SS]` (a space may replace the T; a UTC offset or Z is converted to local time) and
-    `HH:MM`, which is that time today. A date alone is refused: it would silently mean midnight.
+    `HH:MM`, which is that time today. A date alone is refused: it would silently mean midnight. A local time that
+    does not exist (the hour skipped when clocks go forward) is refused. One that happens twice (when clocks go
+    back) is taken as its first occurrence.
     """
     if len(text) > MAX_AT_CHARS:
         raise ValueError(f"prop 'at' is {len(text)} characters long; use a date and time such as "
@@ -49,21 +52,32 @@ def parse_at(text: str, today: datetime) -> datetime:
     full = _AT.fullmatch(text)
     try:
         if clock:
-            return today.replace(hour=int(clock.group(1)), minute=int(clock.group(2)), second=0, microsecond=0)
+            return _existing(today.replace(hour=int(clock.group(1)), minute=int(clock.group(2)), second=0,
+                                           microsecond=0), text)
         if full:
             year, month, day, hour, minute = (int(g) for g in full.groups()[:5])
             moment = datetime(year, month, day, hour, minute, int(full.group(6) or 0))
             zone = full.group(7)
-            if zone:
-                sign = -1 if zone[0] == "-" else 1
-                offset = timedelta(hours=int(zone[1:3]), minutes=int(zone[4:6])) * sign if zone != "Z" else timedelta()
-                moment = moment.replace(tzinfo=timezone(offset)).astimezone().replace(tzinfo=None)
-            return moment
-    except (ValueError, OverflowError) as exc:
+            if not zone:
+                return _existing(moment, text)
+            hours, minutes = (0, 0) if zone == "Z" else (int(zone[1:3]), int(zone[4:6]))
+            if minutes > 59:
+                raise ValueError(f"the offset {zone} has {minutes} minutes")
+            offset = timedelta(hours=hours, minutes=minutes) * (-1 if zone[0] == "-" else 1)
+            return moment.replace(tzinfo=timezone(offset)).astimezone().replace(tzinfo=None)
+    except (ValueError, OverflowError, OSError) as exc:
         raise ValueError(f"prop 'at' {_clip(text)!r} is not a real date and time ({exc}); use a date and time such "
                          "as '2026-12-07T23:00', or 'HH:MM' for a time today") from None
     raise ValueError(f"prop 'at' {_clip(text)!r} is not a date and time; use 'YYYY-MM-DDTHH:MM' (local time, "
                      "for example '2026-12-07T23:00'), or 'HH:MM' for a time today")
+
+
+def _existing(moment: datetime, text: str) -> datetime:
+    """`moment` if that local time exists. A time in the hour skipped when clocks go forward does not."""
+    if moment.astimezone().replace(tzinfo=None) != moment:
+        raise ValueError(f"prop 'at' {_clip(text)!r} does not exist in local time (the clocks go forward over it); "
+                         "give a time just before or after")
+    return moment
 
 
 class Assumed(NamedTuple):
@@ -183,6 +197,7 @@ class ExplainWorld:
         self._assumed = assumed
         self.reads: dict = {}  # ("device", id, state) or ("variable", id) -> (source, value, reason)
         self.sun: dict = {}  # date -> (source, (sunrise, sunset) or None, reason)
+        self._memo: dict = {}  # key -> (True, value) or (False, exception): one read per value per call
         self.kind_problems: list = []  # assumed values of another kind than the live value, as sentences
         self.untyped: list = []  # (path, why) assumed values whose kind could not be checked
 
@@ -200,6 +215,18 @@ class ExplainWorld:
                                       f"{_kind(live)} now; give a value of the same kind")
 
     def _read(self, key: tuple, assumed: dict, assumed_key, live_read):
+        """The first read of a value is kept for the whole call, so a `when` and an `if` on the same value agree."""
+        if key not in self._memo:
+            try:
+                self._memo[key] = (True, self._first_read(key, assumed, assumed_key, live_read))
+            except Exception as exc:  # any failure to read is kept and raised again: "cannot read", as in the engine,
+                self._memo[key] = (False, exc)  # which errs toward not acting rather than guessing a value
+        ok, value = self._memo[key]
+        if ok:
+            return value
+        raise value
+
+    def _first_read(self, key: tuple, assumed: dict, assumed_key, live_read):
         if assumed_key in assumed:
             value = assumed[assumed_key]
             self.reads[key] = (ASSUMED, value, "")
@@ -244,6 +271,18 @@ class ExplainWorld:
                 out.append(f"{self._assumed.paths[key]}: variable {variable_id} was assumed, but this automation "
                            "never reads it")
         return out
+
+
+def shown(value: Any) -> Any:
+    """A value as the reply carries it: plain JSON data, and cut (visibly) when its JSON is long.
+
+    Only what is echoed is cut. The comparison has already been made on the whole value.
+    """
+    data = plain(value)
+    text = json.dumps(data, allow_nan=False)
+    if len(text) <= MAX_VALUE_CHARS:
+        return data
+    return f"{text[:MAX_VALUE_CHARS]}...[truncated: the first {MAX_VALUE_CHARS} of {len(text)} characters of the JSON]"
 
 
 def _kind(value) -> str:
@@ -324,20 +363,21 @@ def _fires_on(trig: ValueTrigger) -> str:
 
 
 def _value_when(trig: ValueTrigger, world: ExplainWorld, out: dict) -> None:
-    out.update(watches=trig.label(), comparison=trig.op, target=plain(trig.target),
+    out.update(watches=_clip(trig.label()), comparison=trig.op, target=shown(trig.target),
                forDuration=trig.item.get("for", ""), fires=_fires_on(trig), holdsNow="unknown")
     try:
         value = trig.read(world)
-    except Exception as exc:
+    except Exception as exc:  # any failure to read is "cannot read", as in the engine: it errs toward not acting
         out.update(source=UNREADABLE, value=None, reason=f"cannot read: {reason_of(exc)}")
         out["note"] = "its value cannot be read, so nothing can be said about whether it holds"
         return
-    out.update(source=world.reads[_key(trig)][0], value=plain(value), reason="")
+    out.update(source=world.reads[_key(trig)][0], value=shown(value), reason="")
     if trig.op == "changes":
         out["holdsNow"] = "not applicable"
         return
     if not trig.usable(value):
-        out["reason"] = f"value {safe_repr(value)} is not a number, so the engine ignores it for this comparison"
+        out["reason"] = (f"value {_clip(safe_repr(value))} is not a number, so the engine ignores it for this "
+                         "comparison")
         return
     holds = trig.holds(value)
     out["holdsNow"] = TRUE if holds else FALSE
@@ -413,9 +453,11 @@ def _children(item: dict):
 def _tree(node: dict, item: dict, path: str, world: ExplainWorld, names: dict, top: bool = False) -> dict:
     """The engine's node for `item`, with its path and where its value came from. The tree mirrors the spec."""
     out = {"path": path, "kind": node["kind"], "verdict": node["verdict"]}
-    for key in ("detail", "reason", "observed"):
+    for key in ("detail", "reason"):
         if key in node:
-            out[key] = node[key]
+            out[key] = _clip(node[key])
+    if "observed" in node:
+        out["observed"] = shown(node["observed"])
     kids = _children(item)
     if kids is not None:
         label = next(k for k in ("all", "any", "not") if k in item)
@@ -447,7 +489,7 @@ def _inputs(spec: dict, world: ExplainWorld, names: dict) -> list:
     for key, (source, value, reason) in world.reads.items():
         device = key[0] == "device"
         out.append({"kind": key[0], "id": key[1], "name": names.get(key, ""), "state": key[2] if device else "",
-                    "source": source, "valueJson": json.dumps(plain(value), allow_nan=False) if source != UNREADABLE
+                    "source": source, "valueJson": json.dumps(shown(value), allow_nan=False) if source != UNREADABLE
                     else "", "reason": reason})
     for day, (source, times, reason) in sorted(world.sun.items()):
         out.append({"kind": "sun", "id": 0, "name": day.isoformat(), "state": "", "source": source,
