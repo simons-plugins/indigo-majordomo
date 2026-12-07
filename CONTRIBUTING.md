@@ -49,8 +49,10 @@ wrong for your case, say why in the pull request.
 - Call `super()` in callbacks that have a base implementation. Log with
   `self.logger`, and unexpected errors with `self.logger.exception`.
 - Do not use `__file__` in `plugin.py`; it is undefined under Indigo.
-- An action must return quickly, and must return a string, number, bool or
-  `None`. A returned dict whose keys are not valid XML names hangs the caller.
+- An action must return quickly, and must return `None`, a string, number or bool, or a list or dict of those.
+  A returned dict whose keys are not valid XML names hangs the caller, so a dict reply has fixed, letters-only keys
+  and never an id or other user text as a key (ids are values, in a list of objects; see
+  `docs/agent-actions.md`). Never call the engine or the store from an action callback, only the loop does.
 - Never write to the Indigo database file (ADR-0002).
 
 **Failing honestly**

@@ -4,6 +4,9 @@ This file only connects Indigo to the engine. Threading model: `runConcurrentThr
 engine, the spec store and Indigo commands. The Indigo callbacks (`deviceUpdated`, `variableUpdated`) only filter
 against the watched set and put what changed on a queue; the loop drains the queue, ticks once a second,
 rescans the spec folder every 5 seconds, writes trace lines and keeps `status.json`. There is no lock.
+
+The agent actions (`agent_actions.py`) run on another thread. They never call the engine or the store: the loop
+publishes an immutable `Snapshot` by replacing `_snapshot` whole (like `_watch`), and the actions read that.
 """
 
 import json
@@ -17,6 +20,8 @@ try:
 except ImportError:  # pragma: no cover - only true outside the Indigo host
     pass
 
+from agent_actions import AgentActions, fail_reply, read_spec_reference
+from agent_snapshot import TraceTexts, build_snapshot
 from engine import Engine
 from indigo_world import IndigoResolver, IndigoWorld
 from problems import Problems
@@ -31,6 +36,7 @@ STATUS_CHECK_EVERY = 5.0
 STATUS_HEARTBEAT = 60.0
 CLOCK_SET_BACK = timedelta(minutes=5)  # a wall clock this far behind the last time handed out was set back
 STATUS_TRACES = 10
+SNAPSHOT_EVERY = 1.0  # a snapshot is also published at once when a file loads or goes or a problem comes or goes
 MAX_QUEUE = 5000
 
 
@@ -64,6 +70,12 @@ class Plugin(indigo.PluginBase):
         self._next_tick = self._next_scan = self._next_status = None  # monotonic deadlines
         self._status_text = None
         self._status_mono = None
+        self._snapshot = None  # an immutable agent_snapshot.Snapshot, replaced whole by the loop; None until built
+        self._snapshot_dirty = True
+        self._seen_problem_changes = -1
+        self._trace_texts = TraceTexts()
+        self._next_snapshot = None
+        self._agent = None  # AgentActions, set in startup
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -74,14 +86,20 @@ class Plugin(indigo.PluginBase):
         try:
             self._prefs_folder = os.path.join(indigo.server.getInstallFolderPath(), "Preferences", "Plugins",
                                               self.pluginId)
+            resolver = IndigoResolver(indigo)
             self.engine = Engine(IndigoWorld(indigo))
             self.reporter = TraceReporter(self.logger, self.engine)
             self.store = SpecStore(os.path.join(self._prefs_folder, "automations"), self.engine,
-                                   IndigoResolver(indigo), self.logger, self.problems,
+                                   resolver, self.logger, self.problems,
                                    on_change=self._refresh_watched, on_removed=self.reporter.report_removed,
                                    before_load=self._include_spec)
         except OSError as exc:
             return f"could not create the automations folder: {exc}"
+        reference = read_spec_reference(getattr(self, "pluginFolderPath", None))
+        if reference[1]:
+            self.problems.failed("spec reference", reference[1], now)
+        self._agent = AgentActions(lambda: self._snapshot, resolver, reference, lambda: self._mono(), self.logger,
+                                   self.pluginVersion)
         indigo.devices.subscribeToChanges()
         indigo.variables.subscribeToChanges()
         self._refresh_watched()
@@ -101,6 +119,7 @@ class Plugin(indigo.PluginBase):
 
     def _refresh_watched(self):
         """Called by the store after every single load or removal, and once at startup."""
+        self._snapshot_dirty = True
         watched = self.engine.watched()
         devices: dict = {}
         for device_id, state in watched.device_states:
@@ -223,6 +242,12 @@ class Plugin(indigo.PluginBase):
             self._next_scan = mono + SCAN_EVERY
             self._guard("scanning the automations folder", self._scan, now)
         self._guard("reporting traces", self._report, now)
+        if self.problems.changes != self._seen_problem_changes:
+            self._seen_problem_changes = self.problems.changes
+            self._snapshot_dirty = True
+        if self._snapshot_dirty or self._next_snapshot is None or mono >= self._next_snapshot:
+            self._next_snapshot = mono + SNAPSHOT_EVERY
+            self._guard("publishing the agent snapshot", self._publish, now)
         self.problems.expire(now)
         if self._next_status is None or mono >= self._next_status:
             self._next_status = mono + STATUS_CHECK_EVERY
@@ -269,6 +294,36 @@ class Plugin(indigo.PluginBase):
 
     def _report(self, now):
         self.reporter.report(self.store.loaded(), now)
+
+    def _publish(self, now):
+        """Build a snapshot for the agent actions and replace the old one whole. Loop only."""
+        self._snapshot_dirty = False
+        self._snapshot = build_snapshot(self.store, self.engine, self.problems, now, self._mono(), self._dropped,
+                                        self.pluginVersion, _aware(self._started_at), self._trace_texts)
+
+    # -- agent actions (another thread: they read `_snapshot` and call no engine or store) --------------------
+
+    def _agent_run(self, name, action):
+        agent = self._agent
+        if agent is None:
+            return fail_reply(name, "the plugin is still starting, or failed to start (see the Indigo event log); "
+                                    "call again in a few seconds")
+        return agent.run(name, action.props)
+
+    def action_spec_reference(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("spec_reference", action)
+
+    def action_list(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("list", action)
+
+    def action_get(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("get", action)
+
+    def action_traces(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("traces", action)
+
+    def action_validate(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("validate", action)
 
     # -- status file -------------------------------------------------------------
 

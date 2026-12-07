@@ -18,6 +18,9 @@ PLUGIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Maj
                           "Server Plugin")
 
 
+BUNDLE_DIR = os.path.abspath(os.path.join(PLUGIN_DIR, "..", ".."))
+
+
 class StopThread(Exception):
     pass
 
@@ -30,6 +33,8 @@ class PluginBase:
         self.pluginDisplayName = plugin_display_name
         self.pluginVersion = plugin_version
         self.pluginPrefs = plugin_prefs
+        # Documented property (plugin-dev/reference/plugin-py/properties): the full path to the plugin bundle.
+        self.pluginFolderPath = BUNDLE_DIR
         self.logger = logging.getLogger("Plugin")
         self.base_calls = []
         self.sleeps = []

@@ -1,0 +1,204 @@
+# Agent actions (read-only)
+
+Five plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded and check a spec
+before it writes one. None of them writes a file, changes an automation or commands a device. They are the first
+slice of PRD milestone M2; `apply`, `delete`, `enable`, `explain`, `versions` and `rollback` are not built yet.
+
+## Calling them
+
+Another plugin calls them with Indigo's cross-plugin call:
+
+```python
+plugin = indigo.server.getPlugin("com.simons-plugins.indigo-majordomo")
+reply = plugin.executeAction("list", props={}, waitUntilDone=True)
+reply = plugin.executeAction("get", props={"id": "porch-light"}, waitUntilDone=True)
+```
+
+A generic MCP bridge that lists and executes plugin actions can reach them the same way. The actions are declared
+with `uiPath="hidden"`, so they do not appear in the Mac client's action menus. The help text an agent reads
+(through such a bridge's action listing) is the label field in each action's `ConfigUI`.
+
+`waitUntilDone` must be true to get the reply back. A prop name that is not exactly right is silently dropped by
+Indigo, so an action tells you which props it received when one is missing.
+
+## Reply shape
+
+Every reply is one dictionary with the same two keys first:
+
+| Key | Meaning |
+|---|---|
+| `ok` | `true` when the call was answered. `false` when the call itself was wrong or could not be answered. |
+| `error` | Empty when `ok`. Otherwise one message saying what to change in the call, or what is not ready. |
+
+The keys of the action follow, and they are always all present (empty when `ok` is false). Rules that hold at
+every depth, because Indigo turns a returned dictionary into XML and a key that is not a valid XML name (an
+automation id such as `123`, say) makes the caller hang for about five minutes:
+
+- Keys are fixed and letters only (`lastProblem`, never `last_problem`). Automation ids, file names and other
+  user text are always values, in lists of objects, never keys.
+- Content shaped by the user (a spec, a trace) is JSON text inside one fixed key (`specJson`, `tracesJson`).
+- Characters XML cannot hold are replaced with U+FFFD.
+- Before a reply leaves, it is checked for all of the above; one that fails the check becomes `ok: false` with
+  `internal error`, so a plugin bug cannot hang the caller.
+
+An unknown id, a missing prop, a bad `limit` or JSON that does not parse is `ok: false`. A call is never
+answered with an empty success.
+
+## Where the answers come from
+
+The plugin's loop is the only code that calls the engine and the spec file store. It publishes an immutable
+snapshot at least once a second, and at once when an automation loads or goes or a plugin problem appears or
+clears (an event that only adds a trace waits for the next second, so a trace can be about a second old). `list`,
+`get` and `traces` read that snapshot. `snapshotAt` says when it was built, and `stale` is `true` if it is more
+than 30 seconds old, which means the loop has stopped refreshing it. `startedAt` is when the plugin started.
+
+These three actions never answer an empty success while the plugin is not ready:
+
+- Until the first snapshot exists (the plugin is still starting) they answer `ok: false` saying so.
+- A new plugin sees the files on its first scan and loads them on the second, about 5 seconds later. Until a scan
+  has processed every file seen since start, they answer `ok: false` with `still loading N files; try again in a
+  few seconds`. After that first complete scan a file that is new or being edited does not fail the call: it is
+  listed in `pendingFiles`. (A file that keeps changing and never settles does not hold the first scan open; it
+  is reported as a problem.)
+- `list` with an automations folder that cannot be listed and nothing loaded is `ok: false`, naming the folder
+  error.
+
+`validate` and `spec_reference` do not use the snapshot (`validate` uses it only to say whether an id is loaded).
+
+## `spec_reference`
+
+No props. Read this first. Returns the spec format ([spec-reference.md](spec-reference.md)) as Markdown.
+
+Keys: `format` (`"markdown"`), `text`, `pluginVersion`.
+
+The text is the copy shipped inside the plugin bundle. The source is `docs/spec-reference.md`; a test fails if
+the two differ, so after editing the docs copy it over `Majordomo.indigoPlugin/Contents/Server Plugin/spec-reference.md`.
+
+```json
+{"ok": true, "error": "", "format": "markdown", "text": "# Spec reference\n\nThe format of one automation file...",
+ "pluginVersion": "2026.2.0"}
+```
+
+## `list`
+
+No props. Keys:
+
+| Key | Meaning |
+|---|---|
+| `snapshotAt`, `stale`, `pluginVersion` | when the snapshot was built (with a UTC offset), whether it is old, the plugin version |
+| `folder`, `folderError` | the automations folder, and why it cannot be listed (empty when it can) |
+| `startedAt` | when the plugin started (with a UTC offset) |
+| `droppedEvents` | updates dropped because the event queue overflowed since the plugin started |
+| `count`, `automations` | every loaded automation, see below |
+| `pendingFileCount`, `pendingFiles` | files whose current version has not been processed yet (new, edited, or still changing): `file`. An automation whose file is being edited stays listed with its old version meanwhile |
+| `failedFileCount`, `failedFiles` | files that did not load: `file`, `since`, and `problems` (`path`, `kind`, `message`) |
+| `ignoredFiles` | files not loaded for a reason other than a problem in the spec: `file`, `reason` |
+| `problemCount`, `problems` | the plugin's current persistent problems: `key`, `message`, `since`, `count` |
+
+Each automation: `id`, `name`, `enabled`, `file`, `loadedAt` (when this automation's trace history began: a
+replaced version keeps its history, but a file that stopped loading and loaded again starts a new one), `error` (empty unless that entry could not be read just now;
+the others are still listed), and the summary: `tripped` (the runaway breaker stopped it), `kept` (traces
+kept), `dropped` (a list of `outcome`, `count` for traces that fell off), `lastProblem` and `lastTrace`, each an
+object with `outcome`, `detail`, `when` (all empty when there is none; `when` is naive local time).
+
+```json
+{"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "stale": false, "pluginVersion": "2026.2.0",
+ "startedAt": "2026-12-07T12:00:00+00:00",
+ "folder": ".../Preferences/Plugins/com.simons-plugins.indigo-majordomo/automations", "folderError": "",
+ "droppedEvents": 0, "count": 1, "pendingFileCount": 0, "pendingFiles": [],
+ "automations": [{"id": "123", "name": "Demo", "enabled": true, "file": "123.json",
+                  "loadedAt": "2026-12-07T12:00:05+00:00", "error": "", "tripped": false,
+                  "kept": 1, "dropped": [],
+                  "lastProblem": {"outcome": "", "detail": "", "when": ""},
+                  "lastTrace": {"outcome": "ran", "detail": "", "when": "2026-12-07T12:00:10"}}],
+ "failedFileCount": 0, "failedFiles": [], "ignoredFiles": [], "problemCount": 0, "problems": []}
+```
+
+While the plugin is still loading its files, the same call is:
+
+```json
+{"ok": false, "error": "still loading 2 files; try again in a few seconds. This is not an empty list of automations",
+ "snapshotAt": "", "count": 0, "automations": [], "...": "every other key empty"}
+```
+
+## `get`
+
+Prop `id` (required): an automation id from `list`. Keys: `snapshotAt`, `startedAt`, `stale`, `id`, `name`,
+`enabled`, `file`, `loadedAt`, `summary` (the same object as in `list`, without `id`, `name`, `enabled`, `file`, `error`) and `specJson`, the
+text of the file as it was loaded.
+
+```json
+{"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "startedAt": "2026-12-07T12:00:00+00:00",
+ "stale": false, "id": "123", "name": "Demo", "enabled": true, "file": "123.json",
+ "loadedAt": "2026-12-07T12:00:05+00:00",
+ "summary": {"tripped": false, "kept": 1, "dropped": [],
+             "lastProblem": {"outcome": "", "detail": "", "when": ""},
+             "lastTrace": {"outcome": "ran", "detail": "", "when": "2026-12-07T12:00:10"}},
+ "specJson": "{\"id\": \"123\", \"name\": \"Demo\", \"when\": [...], \"then\": [{\"log\": \"ran\"}]}"}
+```
+
+An id that is not loaded is `ok: false` and the message lists the loaded ids:
+`no automation with id 'nope' is loaded. Loaded ids: 123. Call the list action for the current ids.`
+
+## `traces`
+
+Props: `id` (required), `limit` (optional whole number from 1 to 50, default 10; anything else is refused, not
+clamped; a `limit` text longer than 3 characters is refused). Keys: `snapshotAt`, `startedAt`, `stale`, `id`,
+`loadedAt`, `total` (traces kept), `returned`, and `tracesJson`, a JSON array of traces, newest first. A trace has
+the fields described in [engine.md](engine.md). An automation that has not fired since `loadedAt` returns `"[]"`
+with `total` 0 and `ok: true`: that is a true answer, but it says nothing about firings before `loadedAt` or
+before `startedAt` (traces are not kept across a plugin restart).
+
+```json
+{"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "startedAt": "2026-12-07T12:00:00+00:00",
+ "stale": false, "id": "123", "loadedAt": "2026-12-07T12:00:05+00:00", "total": 1, "returned": 1, "tracesJson": "[{\"automation_id\": \"123\", \"when\": \"2026-12-07T12:00:10\", ... \"outcome\": \"ran\"}]"}
+```
+
+## `validate`
+
+Prop `spec` (required): the whole automation spec as JSON text (one string, not an object). It checks the
+structure, then, only if the structure is valid, every device, variable, action group, plugin and notify route
+the spec names against Indigo, including that names match and that a device has the state it is watched for or
+can do what a step asks. A spec over 256 KB of text is refused. Each distinct lookup is made once per call.
+Keys:
+
+| Key | Meaning |
+|---|---|
+| `valid` | no problem found. Read it with `notChecked` |
+| `referencesChecked` | false when the structure was already invalid, so no reference was looked at |
+| `problemCount`, `problems` | each `path`, `kind`, `message` |
+| `notChecked` | what was not checked, each `path` and `reason`: a plugin action's `action_id` (only the plugin is checked, as Indigo gives no way to list another plugin's action ids), its `props`, and that its `device` suits the plugin's action; `(document)` when no reference was checked at all; `id` when it could not be told whether the id is already loaded |
+| `replaces` | an automation with this id is loaded, so saving this spec would replace it. False when the id is not valid, or when that cannot be known yet (then `notChecked` says so) |
+| `fileName` | the name the spec must be saved under, `<id>.json`; empty when the id is not valid |
+
+A lookup that fails is a problem of kind `lookup_failed`, never a pass: it says nothing about whether the thing
+exists. If the reference checker itself fails in an unexpected way the reply is `valid: false` with a
+`lookup_failed` problem, not an error and not a pass. JSON that does not parse is `ok: false` (fix the text and
+call again). `validate` loads nothing, saves nothing and commands nothing. It does not check that the id is
+unused by a different file, so use `replaces` and `list` before saving.
+
+A spec with a plugin action, valid, with what it did not check:
+
+```json
+{"ok": true, "error": "", "valid": true, "referencesChecked": true, "replaces": false, "fileName": "fresh.json",
+ "problemCount": 0, "problems": [],
+ "notChecked": [{"path": "then[1].plugin_action.action_id",
+                 "reason": "only the plugin is checked (installed and enabled); Indigo gives no way to list another plugin's action ids, so a wrong action id is not found"}]}
+```
+
+```json
+{"ok": true, "error": "", "valid": false, "referencesChecked": true, "replaces": false, "fileName": "fresh.json",
+ "problemCount": 1,
+ "notChecked": [],
+ "problems": [{"path": "when[0].variable", "kind": "not_found",
+               "message": "no variable with id 77 exists in Indigo; look up the right id for 'v' (it may be unpublished or deleted)"}]}
+```
+
+## Threads
+
+Action callbacks run on a thread other than the plugin's loop. The rule in [running.md](running.md#threads) is
+that only the loop touches the engine and the store, so the actions never call either. `validate` calls the
+pure validators and the Indigo resolver, which keep no state of their own; it makes the same Indigo lookups the
+loop makes when a file loads. A `validate` call runs on Indigo's callback thread, which a plugin's callbacks
+share, so device and variable updates (`deviceUpdated`, `variableUpdated`) wait behind it until it returns. It is
+bounded (at most 256 KB of spec, each distinct lookup once), and its lookups are quick.
