@@ -239,23 +239,27 @@ Keys of the reply, after `ok` and `error` (all always present):
 | `inputs` | every value read: `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name`, `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
 | `unusedAssumptions` | assumptions nothing read, usually a wrong id or state name |
 | `problemCount`, `problems` | only when a `spec` is refused: `path`, `kind`, `message` |
-| `notChecked` | what explain did not look at, each `path` and `reason`: whether a run is already in progress (what `mode` would do), whether a step would succeed in Indigo, whether a spec that is not loaded is tripped, and what `validate` skips |
+| `notChecked` | what explain did not look at, each `path` and `reason`: whether a run is already in progress (what `mode` would do), whether a step would succeed in Indigo, whether a spec that is not loaded is tripped, and what `validate` skips. Always present: path `when` (each `when` item's engine state: its baseline, a hold being timed, time occurrences already handled; explain does not read it, so whether a change would fire a trigger depends on it) and path `runaway` (the breaker could stop a run that `wouldAct` reports) |
 
 Each `whenJson` item has `index`, `kind`, `edgeTriggered` (always true) and `watches`, then by kind:
 
 - `device` and `variable`: `comparison`, `target`, `forDuration`, `source`, `value` (what it reads, or the assumed
   value), `reason`, `holdsNow` (`true`, `false`, `unknown`, or `not applicable` for `changes`), `fires` and
   sometimes `note`.
-- `time`: `nextFire`, the next time after `at` it would fire (empty, with a `reason`, when sunrise or sunset
-  cannot be read for a day it needs; it never guesses), and `fires`.
+- `time`: `nextFire`, the next time after `at` it would fire, and `fires`. `nextFire` is empty, with a `reason`,
+  when the automation is disabled or tripped, and when sunrise or sunset cannot be read for a day that could still
+  hold the next time (a past day that cannot be read is skipped; explain never guesses past one that could matter).
 - `interval`: `nextFire` is always empty. Where an interval is in its cycle is engine state, which explain does not
   read, so it gives no time rather than an invented one.
 
 **A trigger is edge based.** A `when` item fires when a value changes or crosses its comparison, not because the
 value is at some level, and the engine takes its baselines at load. So explain never says a state or variable
 trigger would fire now. `holdsNow` says whether the comparison is satisfied at the moment, and `fires` says what
-change would fire it: for `above 50`, "the value crossing from at or below 50 to above 50". If it already holds,
-`note` says it will not fire until it stops holding and holds again. The `verdict` is about the conditions only:
+change would fire it: for `above 50`, "the value crossing from at or below 50 to above 50". If it already holds
+(and has no `for`), `note` says it will not fire until it stops holding and holds again. With a `for` hold the
+engine starts timing when the value starts to hold and fires when the hold ends with no further change, so a value
+that already holds may already be being timed: `note` says so, and explain cannot tell, because that is engine
+state it does not read (see `notChecked`, path `when`). The `verdict` is about the conditions only:
 it answers "if something fired at `at`, would the automation act?", and `whenJson` answers what would fire it.
 
 A device that cannot be read (missing, disabled, in an error state, without that state, or a lookup that failed)

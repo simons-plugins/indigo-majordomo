@@ -531,3 +531,71 @@ def test_the_worked_example(world, indigo):
     reply = ok(world, indigo, spec=variable_spec("fresh", then=[{"log": "hi"}]), at="2026-12-07T23:00")
     assert reply["outcome"] == "would_run"
     assert json.loads(reply["stepsJson"])[0]["description"] == "write 'hi' to the Indigo event log"
+
+
+# == review round, group A: what a trigger will do ===========================================================
+
+
+def test_a_hold_trigger_that_already_holds_is_not_said_to_wait_for_a_new_crossing(world, indigo):
+    spec = variable_spec("fresh")
+    spec["when"] = [{"device": LAMP, "state": "brightnessLevel", "above": 25, "for": "5m"}]
+    indigo.devices[5].states = FakeDict({"brightnessLevel": 30, "onState": False})
+    item = whens(ok(world, indigo, spec=spec))[0]
+    assert item["holdsNow"] == "true"
+    assert "stops holding" not in item["note"] and "stops holding" not in item["fires"].replace("does not fire it", "")
+    assert "may already be timing" in item["note"] and "engine state" in item["note"]
+    assert "no further change" in item["note"]
+
+
+@pytest.mark.parametrize("mode", ["id", "spec"])
+def test_explain_says_it_does_not_read_trigger_state_or_the_runaway_breaker(world, indigo, clock, mode):
+    load_full(world, clock)
+    reply = ok(world, indigo, **({"id": "full"} if mode == "id" else {"spec": full_spec("other")}))
+    by_path = {n["path"]: n["reason"] for n in reply["notChecked"]}
+    assert "baseline" in by_path["when"] and "hold" in by_path["when"] and "already handled" in by_path["when"]
+    assert "runaway breaker" in by_path["runaway"] and "wouldAct" in by_path["runaway"]
+
+
+@pytest.mark.parametrize("how", ["disabled", "tripped"])
+def test_a_disabled_or_tripped_automation_gives_no_next_time(world, indigo, clock, how):
+    if how == "disabled":
+        reply = ok(world, indigo, spec=full_spec(enabled=False))
+    else:
+        load_full(world, clock)
+        world.engine._autos["full"].tripped = True
+        advance(world, clock, 1)
+        reply = ok(world, indigo, id="full")
+    for item in whens(reply):
+        if item["kind"] == "time":
+            assert item["nextFire"] == "" and how in item["reason"]
+
+
+def sun_fails_on(indigo, *days):
+    real = indigo.server.calculateSunrise, indigo.server.calculateSunset
+
+    def guard(fn):
+        def wrapped(day):
+            if day in days:
+                raise RuntimeError(f"no sun on {day}")
+            return fn(day)
+        return wrapped
+
+    indigo.server.calculateSunrise, indigo.server.calculateSunset = guard(real[0]), guard(real[1])
+
+
+def test_a_past_day_whose_sun_time_cannot_be_read_does_not_hide_the_next_time(world, indigo):
+    from datetime import date
+    sun_fails_on(indigo, date(2026, 12, 6))
+    spec = variable_spec("fresh")
+    spec["when"] = [{"time": "sunset-20m"}]
+    item = whens(ok(world, indigo, spec=spec, at="2026-12-07T12:00"))[0]
+    assert item["nextFire"] == "2026-12-07T15:40:00" and item["reason"] == ""
+
+
+def test_a_day_that_could_still_matter_and_cannot_be_read_stops_the_search(world, indigo):
+    from datetime import date
+    sun_fails_on(indigo, date(2026, 12, 7))
+    spec = variable_spec("fresh")
+    spec["when"] = [{"time": "sunset-20m"}]
+    item = whens(ok(world, indigo, spec=spec, at="2026-12-07T12:00"))[0]
+    assert item["nextFire"] == "" and "2026-12-07" in item["reason"]

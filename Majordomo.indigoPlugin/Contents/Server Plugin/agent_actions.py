@@ -358,7 +358,13 @@ class AgentActions:
                             {"problemCount": len(problems), "problems": [_problem(p) for p in problems]})
         world = ExplainWorld(self._reader_factory(), assumed)
         payload = explain(data, world, at, enabled, tripped)
-        skipped += [{"path": "mode", "reason": "whether a run of this automation is already in progress, which its "
+        skipped += [{"path": "when", "reason": "each when item's engine state: the baseline value it compares against "
+                                               "(none if it could not be read at load), a hold already being timed, "
+                                               "and the time occurrences already handled. Whether a change would "
+                                               "fire a trigger depends on it, and explain does not read it"},
+                    {"path": "runaway", "reason": "the runaway breaker could stop a run that wouldAct reports "
+                                                  "(more than 30 starts in 60 seconds)"},
+                    {"path": "mode", "reason": "whether a run of this automation is already in progress, which its "
                                                "mode (skip, restart, queue) would act on"},
                     {"path": "then", "reason": "whether each step would succeed in Indigo: nothing is sent to Indigo"}]
         return dict(meta, source=source, id=data["id"], name=data["name"], enabled=enabled, tripped=tripped,

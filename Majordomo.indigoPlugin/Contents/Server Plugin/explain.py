@@ -300,46 +300,58 @@ def _value_when(trig: ValueTrigger, world: ExplainWorld, out: dict) -> None:
         return
     holds = trig.holds(value)
     out["holdsNow"] = TRUE if holds else FALSE
-    if holds:
-        out["note"] = ("it already holds, so it fires only after the value stops holding and then holds again"
-                       + ("; a hold that already holds when the automation loads starts timing at load"
-                          if trig.hold is not None else ""))
+    if holds and trig.hold is None:
+        out["note"] = "it already holds, so it fires only after the value stops holding and then holds again"
+    elif holds:
+        out["note"] = ("it already holds. The engine starts timing a hold when the value starts to hold and fires "
+                       "when the hold ends with no further change, so it may already be timing it (engine state, "
+                       "which explain does not read) and may fire without any further change")
 
 
 def _key(trig: ValueTrigger) -> tuple:
     return ("device", *trig.key) if trig.kind == "device" else ("variable", trig.key)
 
 
-def _time_when(item: dict, world: ExplainWorld, at: datetime, out: dict) -> None:
+def _only_past(tod, day, at: datetime) -> bool:
+    """True when an occurrence anchored on `day` cannot be after `at`, whatever the unread sun time was."""
+    return datetime.combine(day + timedelta(days=1), datetime.min.time()) + timedelta(seconds=tod.offset_seconds) <= at
+
+
+def _time_when(item: dict, world: ExplainWorld, at: datetime, out: dict, silenced: str) -> None:
     tod = parse_time(item["time"])
     out.update(watches=f"the time of day {item['time']}", nextFire="", reason="",
                fires="fires once a day at that time, if the plugin is running and sees it within 15 minutes of it; "
                      "a time that passed while the plugin was not running does not fire later")
+    if silenced:
+        out["reason"] = f"the automation is {silenced}, so nothing fires it and there is no next time"
+        return
     today = at.date()
     unread = None
     for offset in NEXT_FIRE_ANCHORS:
+        day = today + timedelta(days=offset)
         try:
-            occurrence = resolve_time(tod, world, at, today + timedelta(days=offset))
+            occurrence = resolve_time(tod, world, at, day)
             if occurrence > at:
                 out["nextFire"] = occurrence.isoformat()
                 break
         except Exception as exc:
-            unread = unread or f"cannot work out the time for {(today + timedelta(days=offset)).isoformat()}: " \
-                               f"{reason_of(exc)}"
-            break  # a later day could be after an earlier one that could not be read: do not guess
+            if _only_past(tod, day, at):
+                continue  # whatever it was, it was before `at`: it cannot be the next time
+            unread = f"cannot work out the time for {day.isoformat()}: {reason_of(exc)}"
+            break  # a later day could be after this one, which could still matter: do not guess
     if not out["nextFire"] and unread:
         out["reason"] = unread
     elif not out["nextFire"]:
         out["reason"] = "no occurrence was found in the next days"
 
 
-def _when(index: int, item: dict, world: ExplainWorld, at: datetime) -> dict:
+def _when(index: int, item: dict, world: ExplainWorld, at: datetime, silenced: str) -> dict:
     trig = make_trigger(index, item, at)
     out = {"index": index, "kind": trig.kind, "edgeTriggered": True}
     if isinstance(trig, ValueTrigger):
         _value_when(trig, world, out)
     elif trig.kind == "time":
-        _time_when(item, world, at, out)
+        _time_when(item, world, at, out, silenced)
     else:
         out.update(watches=f"every {item['every']}", nextFire="", reason="",
                    fires=f"fires every {item['every']}, counted from when the automation was loaded; the position "
@@ -406,7 +418,8 @@ def _inputs(spec: dict, world: ExplainWorld, names: dict) -> list:
 
 def explain(spec: dict, world: ExplainWorld, at: datetime, enabled: bool, tripped: bool) -> dict:
     """The payload of the explain action for a structurally valid `spec`. Reads only; acts on nothing."""
-    whens = [_when(i, item, world, at) for i, item in enumerate(spec["when"])]
+    silenced = "disabled" if not enabled else "tripped" if tripped else ""
+    whens = [_when(i, item, world, at, silenced) for i, item in enumerate(spec["when"])]
     verdict, tree = evaluate(spec.get("if", []), world, at)
     names: dict = {}
     conditions = _tree(tree, {"all": spec.get("if", [])}, "if", world, names, top=True)
