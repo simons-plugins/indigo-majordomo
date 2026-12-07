@@ -19,9 +19,11 @@ all always present.
 import json
 import os
 import re
+from datetime import datetime
 from typing import Callable, Optional
 
 from engine import TRACE_LIMIT
+from explain import ExplainWorld, NOTHING_ASSUMED, explain, live_values_used, parse_assume, parse_at
 from reference_validation import LOOKUP_FAILED, check_references
 from spec_validation import ROOT, Problem, validate_spec_text
 
@@ -49,16 +51,27 @@ _EMPTY = {
                "returned": 0, "tracesJson": "[]"},
     "validate": {"valid": False, "referencesChecked": False, "replaces": False, "fileName": "",
                  "problemCount": 0, "problems": [], "notChecked": []},
+    "explain": {"snapshotAt": "", "startedAt": "", "stale": False, "source": "", "id": "", "name": "",
+                "enabled": False, "tripped": False, "at": "", "atAssumed": False, "verdict": "", "wouldAct": False,
+                "outcome": "", "summary": "", "whenJson": "[]", "conditionsJson": "{}", "stepsJson": "[]",
+                "inputs": [], "unusedAssumptions": [], "problemCount": 0, "problems": [], "notChecked": []},
 }
 
 
 class CallError(Exception):
-    """The call itself is wrong or cannot be answered; the message tells the agent what to do about it."""
+    """The call itself is wrong or cannot be answered; the message tells the agent what to do about it.
+
+    `extra` holds keys of the action's reply to fill in on the failure (explain's `problems`).
+    """
+
+    def __init__(self, message: str, extra: Optional[dict] = None):
+        super().__init__(message)
+        self.extra = extra or {}
 
 
-def fail_reply(action: str, message: str) -> dict:
+def fail_reply(action: str, message: str, extra: Optional[dict] = None) -> dict:
     """The reply for a call that could not be answered: ok false, the message, and the action's keys empty."""
-    return dict({"ok": False, "error": _clean(message)}, **_EMPTY[action])
+    return _clean(dict({"ok": False, "error": message}, **dict(_EMPTY[action], **(extra or {}))))
 
 
 def _clean(value):
@@ -136,7 +149,9 @@ def _summary(entry) -> dict:
 
 class AgentActions:
     def __init__(self, get_snapshot: Callable, resolver, spec_reference: tuple, mono: Callable, logger,
-                 plugin_version: str):
+                 plugin_version: str, clock: Optional[Callable] = None, reader_factory: Optional[Callable] = None):
+        self._clock = clock or datetime.now  # naive local wall time
+        self._reader_factory = reader_factory  # a new read-only world per explain call; None: explain is refused
         self._version = plugin_version
         self._get_snapshot = get_snapshot
         self._resolver = resolver
@@ -152,7 +167,7 @@ class AgentActions:
             check_bridge(reply)
             return reply
         except CallError as exc:
-            return fail_reply(action, str(exc))
+            return fail_reply(action, str(exc), exc.extra)
         except Exception as exc:  # a bug here must reach the agent as a failure, not hang it or look like success
             self._log.exception(f"agent action {action!r} failed")
             return fail_reply(action, f"internal error in the {action} action ({type(exc).__name__}: {exc}); "
@@ -247,28 +262,36 @@ class AgentActions:
         return dict(meta, id=entry.id, loadedAt=entry.loaded_at, total=len(entry.traces), returned=len(newest_first),
                     tracesJson="[" + ",".join(newest_first) + "]")
 
-    def _validate(self, props) -> dict:
-        text = self._text(props, "spec", "the automation spec as JSON text")
+    @staticmethod
+    def _structure(text: str, action: str) -> tuple:
+        """(data, structural problems) of spec text; a spec too large or not JSON is a failed call."""
         if len(text) > MAX_SPEC_CHARS:
             raise CallError(f"the spec is too large: {len(text)} characters, and the limit is {MAX_SPEC_CHARS} "
                             "(256 KB). An automation this large is not plausible; split it into several")
         problems = validate_spec_text(text)
         invalid_json = next((p for p in problems if p.kind == "invalid_json"), None)
         if invalid_json is not None:
-            raise CallError(f"{invalid_json.message}. Fix the JSON text and call validate again (pass the "
+            raise CallError(f"{invalid_json.message}. Fix the JSON text and call {action} again (pass the "
                             "document as one string)")
-        data = json.loads(text)  # it parses: validate_spec_text just did
+        return json.loads(text), problems  # it parses: validate_spec_text just did
+
+    def _reference_problems(self, data: dict) -> tuple:
+        """(problems, checked) of the references of a structurally valid spec; a failed check is never a pass."""
+        try:
+            return check_references(data, _Once(self._resolver), check_names=True), True
+        except Exception as exc:  # a lookup that failed in a way nobody classified is not a pass
+            return [Problem(ROOT, f"checking references failed unexpectedly ({type(exc).__name__}: {exc}); "
+                                  "this says nothing about the spec", LOOKUP_FAILED)], False
+
+    def _validate(self, props) -> dict:
+        text = self._text(props, "spec", "the automation spec as JSON text")
+        data, problems = self._structure(text, "validate")
         spec_id = data.get("id") if isinstance(data, dict) else None
         id_ok = isinstance(spec_id, str) and not any(p.path == "id" for p in problems)
         not_checked = []
         checked = False
         if not problems:
-            try:
-                problems = check_references(data, _Once(self._resolver), check_names=True)
-                checked = True
-            except Exception as exc:  # a lookup that failed in a way nobody classified is not a pass
-                problems = [Problem(ROOT, f"checking references failed unexpectedly ({type(exc).__name__}: {exc}); "
-                                          "this says nothing about the spec", LOOKUP_FAILED)]
+            problems, checked = self._reference_problems(data)
         if checked:
             not_checked = _skipped_by_design(data)
         else:
@@ -285,6 +308,81 @@ class AgentActions:
         return {"valid": not problems, "referencesChecked": checked, "replaces": replaces,
                 "fileName": f"{spec_id}.json" if id_ok else "", "problemCount": len(problems),
                 "problems": [_problem(p) for p in problems], "notChecked": not_checked}
+
+    @staticmethod
+    def _optional(props, name: str, what: str) -> Optional[str]:
+        value = props.get(name) if props is not None else None
+        if value is None or value == "":
+            return None
+        if not isinstance(value, str):
+            raise CallError(f"prop {name!r} must be text ({what}), not {type(value).__name__}")
+        return value
+
+    def _explain(self, props) -> dict:
+        """A dry run. Live values are read here, on the action thread, through a read-only world of its own (the
+        way validate asks Indigo through the resolver); the engine and the store are never called."""
+        auto_id = self._optional(props, "id", "the automation id, as listed by the list action")
+        spec_text = self._optional(props, "spec", "the automation spec as JSON text")
+        if (auto_id is None) == (spec_text is None):
+            raise CallError("pass exactly one of prop 'id' (a loaded automation, as listed by the list action) or "
+                            "prop 'spec' (the JSON text of a spec that is not loaded); "
+                            + ("both were given" if auto_id is not None else "neither was given"))
+        if self._reader_factory is None:
+            raise CallError("this plugin has no way to read Indigo, so it cannot explain")
+        now = self._clock().replace(microsecond=0)
+        at_text = self._optional(props, "at", "a local date and time such as '2026-12-07T23:00', or 'HH:MM'")
+        assume_text = self._optional(props, "assume", "the hypothetical values as JSON text")
+        try:
+            at = parse_at(at_text, now) if at_text is not None else now
+            assumed = parse_assume(assume_text) if assume_text is not None else NOTHING_ASSUMED
+        except ValueError as exc:
+            raise CallError(str(exc)) from None
+        meta: dict = {}
+        if auto_id is not None:
+            entry, meta = self._entry(props)
+            data, problems = self._structure(entry.spec_text, "explain")
+            enabled, tripped, source = entry.enabled, entry.tripped, "loaded"
+            skipped = [{"path": "(document)", "reason": "references were not checked against Indigo (use validate); "
+                                                         "one that cannot be read shows as an unknown condition"}]
+        else:
+            data, problems = self._structure(spec_text, "explain")
+            if not problems:
+                problems, _ = self._reference_problems(data)
+            enabled, tripped, source = data.get("enabled", True) if not problems else True, False, "spec"
+            skipped = [] if problems else _skipped_by_design(data)
+            skipped.append({"path": "tripped", "reason": "this spec is not loaded, so whether the runaway breaker "
+                                                         "has stopped it is not known"})
+        if problems:
+            raise CallError(f"the spec has {len(problems)} problem{'s' if len(problems) != 1 else ''}, so it cannot "
+                            "be explained; fix them (validate gives the same list) and call explain again",
+                            {"problemCount": len(problems), "problems": [_problem(p) for p in problems]})
+        world = ExplainWorld(self._reader_factory(), assumed)
+        payload = explain(data, world, at, enabled, tripped)
+        unused = payload["unusedAssumptions"]
+        if unused or world.kind_problems:
+            raise CallError("the assumptions cannot be used: " + "; ".join(unused + world.kind_problems)
+                            + ". Fix or remove them and call explain again", {"unusedAssumptions": unused})
+        skipped += [{"path": path, "reason": f"its type could not be checked against the live value: {why}"}
+                    for path, why in world.untyped]
+        if at_text is not None and live_values_used(world):
+            payload["summary"] += (f" Device and variable values are as read now, not as they will be at "
+                                   f"{at.isoformat()}; use assume to set them.")
+            skipped.append({"path": "at", "reason": "device and variable values not given in assume are as read "
+                                                    "now, not as they will be at the time asked about"})
+        if meta.get("stale"):
+            payload["summary"] += (" The enabled and tripped state comes from a snapshot more than 30 seconds old, "
+                                   "so the plugin's loop may have stopped and it may be out of date.")
+        skipped += [{"path": "when", "reason": "each when item's engine state: the baseline value it compares against "
+                                               "(none if it could not be read at load), a hold already being timed, "
+                                               "and the time occurrences already handled. Whether a change would "
+                                               "fire a trigger depends on it, and explain does not read it"},
+                    {"path": "runaway", "reason": "the runaway breaker could stop a run that wouldAct reports "
+                                                  "(more than 30 starts in 60 seconds)"},
+                    {"path": "mode", "reason": "whether a run of this automation is already in progress, which its "
+                                               "mode (skip, restart, queue) would act on"},
+                    {"path": "then", "reason": "whether each step would succeed in Indigo: nothing is sent to Indigo"}]
+        return dict(meta, source=source, id=data["id"], name=data["name"], enabled=enabled, tripped=tripped,
+                    at=at.isoformat(), atAssumed=at_text is not None, notChecked=skipped, **payload)
 
 
 class _Once:

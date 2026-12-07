@@ -1,8 +1,9 @@
 # Agent actions (read-only)
 
-Five plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded and check a spec
-before it writes one. None of them writes a file, changes an automation or commands a device. They are the first
-slice of PRD milestone M2; `apply`, `delete`, `enable`, `explain`, `versions` and `rollback` are not built yet.
+Six plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
+before it writes one, and dry-run an automation. None of them writes a file, changes an automation or commands a
+device. They are the first slice of PRD milestone M2; `apply`, `delete`, `enable`, `versions` and `rollback` are
+not built yet.
 
 ## Calling them
 
@@ -63,6 +64,7 @@ These three actions never answer an empty success while the plugin is not ready:
 - `list` with an automations folder that cannot be listed and nothing loaded is `ok: false`, naming the folder
   error.
 
+`explain` with an `id` answers the same way (not ready is `ok: false`); with a `spec` it needs no loaded automation.
 `validate` and `spec_reference` do not use the snapshot (`validate` uses it only to say whether an id is loaded).
 
 ## `spec_reference`
@@ -194,6 +196,106 @@ A spec with a plugin action, valid, with what it did not check:
                "message": "no variable with id 77 exists in Indigo; look up the right id for 'v' (it may be unpublished or deleted)"}]}
 ```
 
+## `explain`
+
+A dry run: what would this automation do, now or at another time, and with the values it reads or values you
+assume. It acts on nothing: no device is commanded, no step runs, no log line or notification is written, and the
+engine, its traces and the stored automations are not touched.
+
+Props, all text. Exactly one of `id` and `spec`:
+
+| Prop | Meaning |
+|---|---|
+| `id` | a loaded automation, as listed by `list` |
+| `spec` | the JSON text of a spec that is not loaded, with the same 256 KB limit and the same checks as `validate` (structure, then every reference). A spec with a problem is `ok: false` with `problemCount` and `problems` filled in and nothing else: there is never a partial explanation |
+| `at` | optional hypothetical local time: `YYYY-MM-DDTHH:MM[:SS]` (a space may replace the `T`; an offset or `Z` is converted to local time), or `HH:MM` for that time today. Default: the plugin's clock now. A local time that does not exist (the hour skipped when clocks go forward) is refused; one that happens twice (when clocks go back) is taken as its first occurrence. An offset is at most `+-23:59`. A date alone, or anything else, is refused. **`at` moves only the clock.** Device and variable values not given in `assume` are still read now, not as they will be at `at`: when `at` is given and any such value was used, `summary` and a `notChecked` entry (path `at`) say so |
+| `assume` | optional JSON text of values that replace live reads (below) |
+
+`assume` mirrors how a spec names things. The id is authoritative; a `name` is accepted but never checked.
+Device values are text, a finite number or true/false; variable values must be text, because Indigo variables
+hold text (write `"5"`, not `5`). At most 64 KB and 200 values; an unknown key, a duplicate or a bad value is
+refused with its path. Two more refusals, both `ok: false` naming each assumption by its path (`assume.devices[0]`):
+an assumption the automation never reads (usually a wrong id or state name; `unusedAssumptions` lists them in the
+failed reply and is empty otherwise), and a value of another kind (boolean, number or text) than the value the
+device reads now, which would give a confident answer about a value the device never has. If the live value cannot
+be read the assumption is accepted and `notChecked` says its kind could not be checked:
+
+```json
+{"devices": [{"device": {"id": 5, "name": "Porch light"}, "state": "onState", "value": true}],
+ "variables": [{"variable": {"id": 9, "name": "house_mode"}, "value": "home"}]}
+```
+
+Keys of the reply, after `ok` and `error` (all always present):
+
+| Key | Meaning |
+|---|---|
+| `snapshotAt`, `startedAt`, `stale` | as in `get`; empty for a `spec`, which is not read from the snapshot |
+| `source` | `loaded` (an `id`) or `spec` |
+| `id`, `name`, `enabled`, `tripped` | the automation. `tripped` is only known for a loaded one |
+| `at`, `atAssumed` | the time used, and whether it came from the `at` prop |
+| `verdict` | the `if` tree as the engine evaluates it: `true`, `false` or `unknown` |
+| `wouldAct` | true only when the verdict is `true` and the automation is enabled and not tripped. Unknown is never true |
+| `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `disabled` or `tripped`, the engine's own words |
+| `summary` | the answer as a sentence. It also says when device and variable values are as read now while `at` was given, and when the snapshot that `enabled` and `tripped` came from is stale |
+| `whenJson` | JSON text, a list with one object per `when` item (below) |
+| `conditionsJson` | JSON text, the `if` tree: each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
+| `stepsJson` | JSON text, the `then` steps in order: `index`, `kind`, `description` and `wouldRun`. They are described, never run |
+| `inputs` | every value read (a value longer than 500 characters of JSON is cut and ends with `...[truncated: ...]`, in `whenJson`, `conditionsJson` and `valueJson` alike; the comparison itself used the whole value): `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name` (for `sun`, the date the times are for), `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
+| `unusedAssumptions` | always empty when `ok`: an assumption nothing reads fails the call, and the failed reply lists them here |
+| `problemCount`, `problems` | only when a `spec` is refused: `path`, `kind`, `message` |
+| `notChecked` | what explain did not look at, each `path` and `reason`: whether a run is already in progress (what `mode` would do), whether a step would succeed in Indigo, whether a spec that is not loaded is tripped, and what `validate` skips. Always present: path `when` (each `when` item's engine state: its baseline, a hold being timed, time occurrences already handled; explain does not read it, so whether a change would fire a trigger depends on it) and path `runaway` (the breaker could stop a run that `wouldAct` reports) |
+
+Each `whenJson` item has `index`, `kind`, `edgeTriggered` (always true) and `watches`, then by kind:
+
+- `device` and `variable`: `comparison`, `target`, `forDuration`, `source`, `value` (what it reads, or the assumed
+  value), `reason`, `holdsNow` (`true`, `false`, `unknown`, or `not applicable` for `changes`), `fires` and
+  sometimes `note`.
+- `time`: `nextFire`, the next time after `at` it would fire, and `fires`. `nextFire` is empty, with a `reason`,
+  when the automation is disabled or tripped, and when sunrise or sunset cannot be read for a day that could still
+  hold the next time (a past day that cannot be read is skipped; explain never guesses past one that could matter).
+- `interval`: `nextFire` is always empty. Where an interval is in its cycle is engine state, which explain does not
+  read, so it gives no time rather than an invented one.
+
+**A trigger is edge based.** A `when` item fires when a value changes or crosses its comparison, not because the
+value is at some level, and the engine takes its baselines at load. So explain never says a state or variable
+trigger would fire now. `holdsNow` says whether the comparison is satisfied at the moment, and `fires` says what
+change would fire it: for `above 50`, "the value crossing from at or below 50 to above 50". If it already holds
+(and has no `for`), `note` says it will not fire until it stops holding and holds again. With a `for` hold the
+engine starts timing when the value starts to hold and fires when the hold ends with no further change, so a value
+that already holds may already be being timed: `note` says so, and explain cannot tell, because that is engine
+state it does not read (see `notChecked`, path `when`). The `verdict` is about the conditions only:
+it answers "if something fired at `at`, would the automation act?", and `whenJson` answers what would fire it.
+
+A device that cannot be read (missing, disabled, in an error state, without that state, or a lookup that failed)
+is `unreadable` in `inputs` and `unknown` in the tree, never false, and the automation would not act. A lookup
+that failed in Indigo is reported as such in `reason`, not as a missing object.
+
+A worked example: a spec that is not loaded, asked about 17:00 with the house mode assumed to be `home`
+(`whenJson`, `conditionsJson` and `stepsJson` are shown decoded and shortened):
+
+```json
+{"ok": true, "error": "", "snapshotAt": "", "startedAt": "", "stale": false, "source": "spec",
+ "id": "porch-evening", "name": "Porch light in the evening", "enabled": true, "tripped": false,
+ "at": "2026-12-07T17:00:00", "atAssumed": true, "verdict": "true", "wouldAct": true, "outcome": "would_run",
+ "summary": "If one of its when clauses fired at 2026-12-07T17:00:00, its conditions would be true, so its 2 steps would run, in order. That is about the conditions only: whenJson says what would fire each when clause.",
+ "whenJson": [{"index": 0, "kind": "device", "edgeTriggered": true, "watches": "device Porch light (5) state onState",
+               "comparison": "becomes", "target": true, "source": "live", "value": false, "holdsNow": "false",
+               "fires": "fires on the value changing from something other than true to true; the value being at some level does not fire it"},
+              {"index": 1, "kind": "time", "watches": "the time of day sunset-20m", "nextFire": "2026-12-08T15:40:00", "...": "..."}],
+ "conditionsJson": {"path": "if", "kind": "all", "verdict": "true", "children": [
+   {"path": "if[0]", "kind": "variable", "verdict": "true", "detail": "variable house_mode (9) equals 'home'",
+    "observed": "home", "source": "assumed"},
+   {"path": "if[1]", "kind": "window", "verdict": "true", "detail": "after sunset-20m before 23:00", "source": "clock"}]},
+ "stepsJson": [{"index": 0, "kind": "brightness", "description": "set the brightness of device 'Porch light' (5) to 60", "wouldRun": true},
+               {"index": 1, "kind": "log", "description": "write 'porch on' to the Indigo event log", "wouldRun": true}],
+ "inputs": [{"kind": "device", "id": 5, "name": "Porch light", "state": "onState", "source": "live", "valueJson": "false", "reason": ""},
+            {"kind": "variable", "id": 9, "name": "house_mode", "state": "", "source": "assumed", "valueJson": "\"home\"", "reason": ""}],
+ "unusedAssumptions": [], "problemCount": 0, "problems": [],
+ "notChecked": [{"path": "mode", "reason": "whether a run of this automation is already in progress, which its mode (skip, restart, queue) would act on"}]}
+```
+
+(In the real reply the three `...Json` keys are strings, and `inputs` also lists the sun times that were read.)
+
 ## Threads
 
 Action callbacks run on a thread other than the plugin's loop. The rule in [running.md](running.md#threads) is
@@ -202,3 +304,11 @@ pure validators and the Indigo resolver, which keep no state of their own; it ma
 loop makes when a file loads. A `validate` call runs on Indigo's callback thread, which a plugin's callbacks
 share, so device and variable updates (`deviceUpdated`, `variableUpdated`) wait behind it until it returns. It is
 bounded (at most 256 KB of spec, each distinct lookup once), and its lookups are quick.
+
+`explain` reads live values on that same thread, through a reader of its own, made new for each call, that can look
+at devices, variables and sunrise and sunset but has no way to command anything. It evaluates conditions with the
+engine's own evaluation code (`engine_conditions.evaluate`), so the two cannot drift, and describes the `when`
+items through fresh trigger objects, never the engine's. It makes one Indigo lookup for each distinct value the spec reads
+(the first read is kept for the call, so a value used in both a `when` and an `if` is one lookup and one answer,
+and the reply agrees with itself), plus, for a `spec`, the reference lookups `validate` makes, and one more per
+assumed value to check its kind, so it holds the callback thread about as long as `validate` does.

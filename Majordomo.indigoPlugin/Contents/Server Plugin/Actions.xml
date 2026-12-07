@@ -66,4 +66,26 @@
             </Field>
         </ConfigUI>
     </Action>
+
+    <Action id="explain" uiPath="hidden">
+        <Name>Explain Automation, Dry Run (for agents)</Name>
+        <CallbackMethod>action_explain</CallbackMethod>
+        <ConfigUI>
+            <Field id="id" type="textfield">
+                <Label>Automation id:</Label>
+            </Field>
+            <Field id="spec" type="textfield">
+                <Label>Spec JSON:</Label>
+            </Field>
+            <Field id="at" type="textfield">
+                <Label>At:</Label>
+            </Field>
+            <Field id="assume" type="textfield">
+                <Label>Assume JSON:</Label>
+            </Field>
+            <Field id="explain_help" type="label">
+                <Label>Dry run: what would this automation do, at a given time and with given values, without acting. Props: exactly one of id (a loaded automation) or spec (JSON text of a spec that is not loaded; an invalid one is refused with its problems); at (optional, local 'YYYY-MM-DDTHH:MM' or 'HH:MM' today, default now); assume (optional JSON text {"devices":[{"device":{"id":5},"state":"onState","value":true}],"variables":[{"variable":{"id":9},"value":"text"}]} replacing live reads, marked assumed in the reply). Returns each when clause (what it reads, what change would fire it, the next time for a time clause; triggers fire on a change, never on a level, so nothing here says a trigger fires now), the if tree with true/false/unknown per node (unknown never passes), the then steps described and NOT run, and inputs (live, assumed or unreadable). Sends nothing to Indigo and changes no automation, trace or engine state.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
 </Actions>

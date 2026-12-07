@@ -5,8 +5,8 @@ writes, validates, runs and explains. One plugin, many automations.
 
 - **Plugin id**: `com.simons-plugins.indigo-majordomo`
 - **Name**: Majordomo, one word (chosen 2026-12-06; no plugin of that name in the Indigo Plugin Store on that date)
-- **Status**: PRD draft, 2026-12-06. M1 engine built. M2 first slice built (read-only agent actions `spec_reference`,
-  `list`, `get`, `traces`, `validate`; see `docs/agent-actions.md`). Decision records: `docs/adr/` (ADR-0002, ADR-0003).
+- **Status**: PRD draft, 2026-12-06. M1 engine built. M2 first slice built (six read-only agent actions `spec_reference`,
+  `list`, `get`, `traces`, `validate`, `explain`; see `docs/agent-actions.md`). Decision records: `docs/adr/` (ADR-0002, ADR-0003).
 - **Licence**: MIT. Contributions welcome; see `CONTRIBUTING.md`.
 - **Standalone**: no dependency on Lamplighter or Home Intelligence. Their
   patterns are copied as ideas; no code or schema is shared.

@@ -51,8 +51,12 @@ def _naive_local(moment: Any, what: str) -> datetime:
     return moment
 
 
-class IndigoWorld:
-    """`engine_world.World` against Indigo."""
+class IndigoReader:
+    """The reading half of `engine_world.World` against Indigo: it has no way to change anything.
+
+    `IndigoWorld` adds the steps. The explain action uses a reader of its own (a new one per call, because of the
+    sun cache), so what it can reach is what this class holds and nothing that commands a device.
+    """
 
     def __init__(self, indigo):
         self._indigo = indigo
@@ -102,6 +106,10 @@ class IndigoWorld:
         while len(self._sun) > SUN_CACHE_DAYS:
             del self._sun[next(iter(self._sun))]
         return times
+
+
+class IndigoWorld(IndigoReader):
+    """`engine_world.World` against Indigo: the reads of `IndigoReader`, and the steps."""
 
     # -- steps -----------------------------------------------------------
 

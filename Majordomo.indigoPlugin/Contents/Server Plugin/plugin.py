@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - only true outside the Indigo host
 from agent_actions import AgentActions, fail_reply, read_spec_reference
 from agent_snapshot import TraceTexts, build_snapshot
 from engine import Engine
-from indigo_world import IndigoResolver, IndigoWorld
+from indigo_world import IndigoReader, IndigoResolver, IndigoWorld
 from problems import Problems
 from spec_store import SpecStore
 from trace_report import TraceReporter
@@ -99,7 +99,8 @@ class Plugin(indigo.PluginBase):
         if reference[1]:
             self.problems.failed("spec reference", reference[1], now)
         self._agent = AgentActions(lambda: self._snapshot, resolver, reference, lambda: self._mono(), self.logger,
-                                   self.pluginVersion)
+                                   self.pluginVersion, clock=lambda: self._clock(),
+                                   reader_factory=lambda: IndigoReader(indigo))
         indigo.devices.subscribeToChanges()
         indigo.variables.subscribeToChanges()
         self._refresh_watched()
@@ -324,6 +325,9 @@ class Plugin(indigo.PluginBase):
 
     def action_validate(self, action, dev=None, callerWaitingForResult=None):
         return self._agent_run("validate", action)
+
+    def action_explain(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("explain", action)
 
     # -- status file -------------------------------------------------------------
 
