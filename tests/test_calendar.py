@@ -415,3 +415,24 @@ def test_next_matching_fire_stops_at_an_unreadable_sun_day_that_could_matter(wor
     data = calendar_spec(when=[{"time": "sunset"}], **{"if": [{"calendar": {"weekday": ["weekends"]}}]})
     item = whens(ok(world, indigo, spec=data, at="2026-12-07T12:00"))[0]
     assert item["nextCalendarFire"] == "" and "no sun" in item["nextCalendarFireReason"]
+
+
+def test_next_matching_fire_needs_every_part_of_one_calendar_item_to_hold(world, indigo):
+    data = calendar_spec(**{"if": [{"calendar": {"weekday": ["sat"], "monthday": [19, 26]}}]})
+    item = whens(ok(world, indigo, spec=data, at="2026-12-01T10:00"))[0]
+    assert item["nextCalendarFire"] == "2026-12-19T09:00:00"  # Saturday 5 December has the wrong day number
+
+
+def test_next_matching_fire_is_strictly_after_at(world, indigo):
+    data = calendar_spec(**{"if": [{"calendar": {"weekday": ["weekdays"]}}]})
+    exactly = whens(ok(world, indigo, spec=data, at="2026-12-14T09:00"))[0]
+    assert exactly["nextFire"] == exactly["nextCalendarFire"] == "2026-12-15T09:00:00"
+
+
+def test_next_matching_fire_uses_the_date_an_offset_sun_time_lands_on(world, indigo):
+    # sunset is 16:00 in the fake, so sunset+9h is 01:00 the next day: the occurrence anchored on Friday is on Saturday
+    data = calendar_spec(when=[{"time": "sunset+9h"}], **{"if": [{"calendar": {"weekday": ["sat"]}}]})
+    assert whens(ok(world, indigo, spec=data, at="2026-12-07T12:00"))[0]["nextCalendarFire"] == "2026-12-12T01:00:00"
+    # and an occurrence anchored on the day before `at` can still be the next one
+    tuesday = calendar_spec(when=[{"time": "sunset+9h"}], **{"if": [{"calendar": {"weekday": ["tue"]}}]})
+    assert whens(ok(world, indigo, spec=tuesday, at="2026-12-08T00:30"))[0]["nextCalendarFire"] == "2026-12-08T01:00:00"
