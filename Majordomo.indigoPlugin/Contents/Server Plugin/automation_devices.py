@@ -155,6 +155,10 @@ class DeviceManager:
             rule.dev_id, rule.name = dev.id, dev.name
             rule.switched = bool(dev.onState)
             rule.waiting = dev.states.get("status") == WAITING
+            entry = self.ledger.rules.get(auto_id)
+            if not dev.states.get("status") and entry is not None:
+                # Made but never written (the plugin stopped before its first state write): it starts as decided.
+                rule.switched, rule.waiting = entry.get("start") == "on", entry.get("start") == "off"
             rule.hash = dev.pluginProps.get("specHash", "")
             rule.written = {"onOffState": (rule.switched, None), "status": dev.states.get("status"),
                             "summary": dev.states.get("summary"), "specEnabled": dev.states.get("specEnabled"),
@@ -279,6 +283,8 @@ class DeviceManager:
         self.ledger.save()
         if force_off:
             rule.switched, rule.waiting = False, True
+        else:  # a retry after a failure starts the rule as it was decided it should
+            rule.switched, rule.waiting = entry["start"] == "on", entry["start"] == "off"
         self._clear_problem(rule, now)
         return True
 
@@ -434,7 +440,8 @@ class DeviceManager:
         for rule in list(self.rules.values()):
             entry = self.ledger.rules.get(rule.auto_id)
             if retry and rule.loaded and rule.dev_id is None and entry and entry.get("deviceId") is None:
-                self._create(rule, entry, now)  # creation failed earlier: try again every few seconds
+                if self._create(rule, entry, now):  # creation failed earlier: try again every few seconds
+                    self._engine_switch(rule, rule.switched, now)
             if rule.dev_id is not None and not self._device_exists(rule.dev_id):
                 self.on_deleted(rule.dev_id, now)  # deleted without a callback reaching us
             if rule.dev_id is None:
