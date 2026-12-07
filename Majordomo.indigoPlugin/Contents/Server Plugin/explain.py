@@ -567,6 +567,9 @@ def explain(spec: dict, world: ExplainWorld, at: datetime, enabled: bool, trippe
                   UNKNOWN: "so it would not act (an unknown condition never passes)"}[verdict]
         why = (f"If one of its when clauses fired at {at.isoformat()}, its conditions would be {verdict}, {ending}. "
                "That is about the conditions only: whenJson says what would fire each when clause.")
+        if switch == "on_no_device":
+            why += (" It has no device yet, so there is no switch for it (it was running when devices arrived, so it "
+                    "keeps running); making its device is being retried.")
     described = []
     for i, step in enumerate(steps):
         kind, text = describe_step(step)

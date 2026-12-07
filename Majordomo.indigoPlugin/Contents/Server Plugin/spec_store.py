@@ -53,7 +53,7 @@ class _Record:
 class SpecStore:
     def __init__(self, folder: str, engine, resolver, logger, problems, on_change: Optional[Callable] = None,
                  on_removed: Optional[Callable] = None, before_load: Optional[Callable] = None,
-                 decide: Optional[Callable] = None):
+                 decide: Optional[Callable] = None, on_loaded: Optional[Callable] = None):
         """`on_change()` is called after every single load or removal; `on_removed(automation_id, name, traces,
         now)` gets the traces `remove_automation` returned. Both are guarded: a failure in one is a problem of
         its own and never changes what was loaded or removed. `decide(spec, text, now)` is called with a spec that is
@@ -70,6 +70,7 @@ class SpecStore:
         self._on_removed = on_removed
         self._before_load = before_load
         self._decide = decide
+        self._on_loaded = on_loaded
         self._files: dict = {}
         self._ignored: dict = {}
         self._now = None
@@ -98,6 +99,20 @@ class SpecStore:
     @staticmethod
     def _pending(rec: "_Record") -> bool:
         return rec.seen_sig is not None and rec.seen_sig != rec.sig and not rec.unreadable
+
+    def file_state(self, name: str) -> str:
+        """What the store knows about a spec file: `loaded`; `checking` (the only problem is a lookup that failed, so
+        it is retried); `failing` (there is a file and it does not load, or is not settled yet); `absent` (no file)."""
+        rec = self._files.get(name)
+        if rec is None or (rec.missing and not rec.auto_id):
+            return "absent"
+        if rec.auto_id and rec.missing:
+            return "absent"
+        if rec.auto_id and not rec.problems():
+            return "loaded"
+        if rec.retry:
+            return "checking"
+        return "failing"
 
     def failed_files(self) -> list:
         """Files with problems, as plain data. A file that is loaded but now unreadable is listed too."""
@@ -264,6 +279,8 @@ class SpecStore:
             rec.loaded_at = self._now.astimezone().isoformat(timespec="seconds")
         rec.auto_id, rec.name, rec.enabled, rec.text = spec["id"], spec["name"], spec.get("enabled", True), text
         self._log.info(f"{name}: loaded automation {spec['id']!r}" + ("" if rec.enabled else " (disabled)"))
+        if self._on_loaded:  # the engine has accepted it: the plugin may now record the rule and make its device
+            self._callback("loaded", self._on_loaded, spec, text, self._now)
         self._changed()
 
     def _rejected(self, name: str, rec: _Record, problems: list) -> None:

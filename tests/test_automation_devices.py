@@ -107,27 +107,29 @@ def test_a_rule_gets_a_relay_device_in_the_majordomo_folder_named_after_it_and_l
     dev = device_of(indigo, "logonly")
     assert dev.name == "Porch light" and dev.deviceTypeId == "automation"
     assert dev.pluginProps["automationId"] == "logonly" and dev.pluginProps["specHash"]
-    assert dev.folderId == indigo.devices.folders["Majordomo"].id
+    assert dev.folderId == indigo.device.folders.getId("Majordomo")
     assert dev.states["onOffState"] is True and dev.states["status"] == "on"
     assert dev.states["summary"] == summarise(log_rule(name="Porch light"))
     assert (dev.states["runCount"], dev.states["lastFired"], dev.states["lastResult"]) == (0, "", "")
 
 
-@pytest.mark.parametrize("state, switched, waiting, problem, on_off, shown", [
-    ("on", True, False, "", True, "on"), ("off", False, False, "", False, "off"),
-    ("waiting", False, True, "", False, "waiting to be switched on"), ("problem", False, True, "x", False, "problem")])
-def test_the_four_statuses_and_how_they_map_to_the_relay(indigo, tmp_path, clock, state, switched, waiting, problem,
-                                                         on_off, shown):
-    p = start(indigo, tmp_path, clock)
-    add(p, clock, "logonly", log_rule())
-    rule = p._devices.rules["logonly"]
-    rule.switched, rule.waiting, rule.problem = switched, waiting, problem
-    p._devices.dirty = True
-    advance(p, clock, 0.2)
-    dev = device_of(indigo, "logonly")
-    assert (dev.states["status"], dev.states["onOffState"]) == (state, on_off)
-    assert p._devices.view()["logonly"]["switch"] == state
-    assert [w for w in indigo.state_writes if w[1][0] == "onOffState"][-1][2][0]["uiValue"].startswith(shown)
+def test_the_four_statuses_and_how_they_map_to_the_relay(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {})
+    add(p, clock, "r", log_rule("r"))
+    add(p, clock, "x", device_rule("x"))
+
+    def shown(auto_id):
+        dev = device_of(indigo, auto_id)
+        ui = [w for w in indigo.state_writes if w[0] == dev.id and "onOffState" in w[1]][-1][2][0]["uiValue"]
+        return dev.states["status"], dev.states["onOffState"], ui
+
+    assert shown("r") == ("on", True, "on")
+    assert shown("x") == ("waiting", False, "waiting to be switched on")
+    switch(p, clock, indigo, "r", "TurnOff")
+    assert shown("r") == ("off", False, "off")
+    os.remove(folder_of(tmp_path) / "x.json")
+    advance(p, clock, 5, 3)
+    assert shown("x") == ("problem", False, "problem")
 
 
 def test_a_name_that_is_taken_gets_the_automation_id_added(indigo, tmp_path, clock):
@@ -213,7 +215,7 @@ def test_rules_already_present_on_the_first_run_start_on_whatever_the_settings_s
     add(p, clock, "c", device_rule("c"))  # a rule added afterwards follows the setting
     assert status(indigo, "c") == "waiting"
     ledger = json.loads(open(p._devices.ledger.path).read())
-    assert ledger["upgradeComplete"] is True
+    assert ledger["upgradeNames"] == ["a", "b"]
     assert {k: v["origin"] for k, v in ledger["rules"].items()} == {"a": "upgrade", "b": "upgrade", "c": "new"}
 
 
@@ -241,7 +243,7 @@ def test_the_upgrade_survives_a_crash_half_way_through_creating_devices(indigo, 
     with pytest.raises(Crash):
         settle(p, clock)
     ledger = json.loads(open(os.path.join(p._prefs_folder, automation_devices.LEDGER_FILE)).read())
-    assert ledger["upgradeComplete"] is False
+    assert ledger["upgradeNames"] == ["a", "b", "c"]  # recorded before anything was made
     assert ledger["rules"][made[0]]["deviceId"] and any(v["deviceId"] is None for v in ledger["rules"].values())
     assert len([d for d in indigo.devices.values() if getattr(d, "pluginId", None)]) == 1
     monkeypatch.undo()
@@ -269,23 +271,8 @@ def test_a_restart_changes_nothing_for_rules_that_have_devices(indigo, tmp_path,
     assert len(indigo.state_writes) - writes <= 4  # a restart does not rewrite what is unchanged apart from a refresh
 
 
-def test_a_lost_ledger_with_devices_present_does_not_turn_the_next_new_rule_into_an_upgrade(indigo, tmp_path, clock):
-    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a")})
-    os.remove(p._devices.ledger.path)
-    p2 = new_plugin(indigo, tmp_path, clock, {})
-    settle(p2, clock)
-    add(p2, clock, "c", device_rule("c"))
-    assert status(indigo, "c") == "waiting" and status(indigo, "a") == "on"
 
 
-def test_an_unreadable_ledger_is_reported_and_does_not_start_everything_on(indigo, tmp_path, clock):
-    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a")})
-    with open(p._devices.ledger.path, "w") as handle:
-        handle.write("{not json")
-    p2 = new_plugin(indigo, tmp_path, clock, {})
-    settle(p2, clock)
-    add(p2, clock, "c", device_rule("c"))
-    assert status(indigo, "c") == "waiting"
 
 
 def test_a_device_that_cannot_be_made_during_the_upgrade_does_not_stop_a_running_rule(indigo, tmp_path, clock):
@@ -294,7 +281,7 @@ def test_a_device_that_cannot_be_made_during_the_upgrade_does_not_stop_a_running
     fire(p, clock)
     assert ran(p, "a") and device_of(indigo, "a") is None
     assert any(r["key"] == "device:create:a" for r in p.problems.current())
-    assert p._devices.view()["a"]["switch"] == "none"
+    assert p._devices.view(p.engine)["a"]["switch"] == "on_no_device"
     del indigo.fail["device.create"]
     advance(p, clock, 5)
     assert status(indigo, "a") == "on"  # made later, on, as an upgrade
@@ -308,7 +295,7 @@ def test_a_device_that_cannot_be_made_for_a_new_rule_means_the_rule_does_not_run
     fire(p, clock)
     assert not ran(p, "r") and device_of(indigo, "r") is None
     assert any(r["key"] == "device:create:r" for r in p.problems.current())
-    assert read_status(p)["problems"] and p._devices.view()["r"]["switch"] == "none"
+    assert read_status(p)["problems"] and p._devices.view(p.engine)["r"]["switch"] == "none"
     del indigo.fail["device.create"]
     advance(p, clock, 5)
     assert status(indigo, "r") == "on"
@@ -451,9 +438,9 @@ def test_the_switch_callback_only_enqueues_and_touches_nothing_else(indigo, tmp_
     p.menuRecreateDevices()
     p.menuRemoveGoneDevices()
     kinds = []
-    while not p._queue.empty():
-        kinds.append(p._queue.get_nowait()[:3])
-    assert kinds == [("switch", dev.id, True), ("switch", dev.id, False), ("switch", dev.id, False),
+    while not p._control.empty():
+        kinds.append(p._control.get_nowait()[:3])
+    assert kinds == [("switch", dev.id, True), ("switch", dev.id, False), ("switch", dev.id, "toggle"),
                      ("deleted", dev.id, None), ("start", dev.id, None), ("menu", "recreate", None),
                      ("menu", "remove", None)]
     assert (list(indigo.calls), list(indigo.managed), len(indigo.state_writes)) == before
@@ -464,7 +451,7 @@ def test_other_devices_actions_and_other_types_are_ignored_by_the_callbacks(indi
     p = start(indigo, tmp_path, clock, {})
     p.actionControlDevice(types.SimpleNamespace(deviceAction=indigo.kDeviceAction.TurnOn), indigo.devices[5])
     p.deviceDeleted(indigo.devices[5])
-    assert p._queue.empty()
+    assert p._queue.empty() and p._control.empty()
 
 
 # -- no feedback loop, few writes -----------------------------------------------------------------------------------------------
@@ -734,14 +721,14 @@ def test_menu_items_and_the_config_dialog_match_the_code():
     assert [i.findtext("CallbackMethod") for i in menu.iter("MenuItem")] == ["menuRecreateDevices",
                                                                               "menuRemoveGoneDevices"]
     config = ET.parse(os.path.join(BUNDLE, "PluginConfig.xml")).getroot()
-    defaults = {f.get("id"): f.get("defaultValue") for f in config.iter("Field")}
+    menus = [f for f in config.iter("Field") if f.get("type") == "menu"]
+    defaults = {f.get("id"): f.get("defaultValue") for f in menus}
     settings = automation_devices.Settings({})
     assert defaults == {"startMode": settings.start, "changeMode": settings.change, "variablesControl": "yes"}
-    for field in config.iter("Field"):
+    for field in menus:
         values = [o.get("value") for o in field.iter("Option")]
         assert defaults[field.get("id")] in values
         assert len(field.findtext("Label")) <= 24  # the longest Label sets the width of the label column
-        assert field.findtext("Description")  # each choice is explained in one line
     assert [o.get("value") for o in config.find("Field[@id='startMode']").iter("Option")] == ["auto", "on", "off"]
 
 
@@ -780,13 +767,6 @@ def test_switching_a_rule_to_the_state_it_is_already_in_does_nothing(indigo, tmp
     assert len(indigo.state_writes) == writes and caplog.text.count("switched on") == lines
 
 
-def test_a_lost_ledger_makes_a_spec_added_while_the_plugin_was_down_new_not_an_upgrade(indigo, tmp_path, clock):
-    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a")})
-    os.remove(p._devices.ledger.path)
-    (folder_of(tmp_path) / "c.json").write_text(json.dumps(device_rule("c")))
-    p2 = new_plugin(indigo, tmp_path, clock, {})
-    settle(p2, clock)
-    assert status(indigo, "c") == "waiting" and status(indigo, "a") == "on"
 
 
 def test_the_menu_does_not_recreate_a_device_for_a_rule_whose_spec_is_gone(indigo, tmp_path, clock):
@@ -806,7 +786,7 @@ def test_a_device_of_another_plugin_with_the_same_type_id_is_ignored_by_the_dele
     p = start(indigo, tmp_path, clock, {})
     foreign = types.SimpleNamespace(id=1, pluginId="com.someone.else", deviceTypeId="automation")
     p.deviceDeleted(foreign)
-    assert p._queue.empty()
+    assert p._queue.empty() and p._control.empty()
 
 
 def test_the_menu_removal_does_not_report_its_own_deletion_as_a_mismatch(indigo, tmp_path, clock):

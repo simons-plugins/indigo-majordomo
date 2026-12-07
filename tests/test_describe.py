@@ -125,7 +125,7 @@ def test_a_run_of_the_same_turn_is_written_once_but_a_different_one_or_a_gap_is_
 def test_a_long_rule_is_cut_to_the_cap_and_says_so():
     many = [{"device": {"id": i + 1, "name": f"Light number {i}"}, "turn": "off"} for i in range(40)]
     line = summarise(rule([{"time": "09:00"}], many))
-    assert len(line) == MAX_SUMMARY and line.endswith("...")
+    assert len(line) <= MAX_SUMMARY and line.endswith("...")
     assert len(summarise(rule([{"time": "09:00"}], [{"log": "x"}]))) < MAX_SUMMARY
 
 

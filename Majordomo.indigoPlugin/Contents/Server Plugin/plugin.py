@@ -62,7 +62,8 @@ class Plugin(indigo.PluginBase):
         self.store = None
         self.reporter = None
         self._prefs_folder = None
-        self._queue = queue.SimpleQueue()
+        self._queue = queue.SimpleQueue()  # device and variable updates: bounded, the oldest are dropped when full
+        self._control = queue.SimpleQueue()  # switch, delete, start, stop and menu events: never dropped
         self._dropped = 0
         self._dropped_seen = 0
         self._last_drop_at = None
@@ -93,14 +94,16 @@ class Plugin(indigo.PluginBase):
             resolver = IndigoResolver(indigo)
             self._devices = DeviceManager(indigo, self.logger, self.problems,
                                           os.path.join(self._prefs_folder, LEDGER_FILE),
+                                          os.path.join(self._prefs_folder, "automations"),
                                           lambda: Settings(self.pluginPrefs), lambda: self._mono())
             self.engine = Engine(IndigoWorld(indigo), switch_of=self._devices.switch_wanted)
-            self._devices.bind(self.engine, self._refresh_watched)
             self.reporter = TraceReporter(self.logger, self.engine)
             self.store = SpecStore(os.path.join(self._prefs_folder, "automations"), self.engine,
                                    resolver, self.logger, self.problems,
                                    on_change=self._refresh_watched, on_removed=self._spec_removed,
-                                   before_load=self._include_spec, decide=self._devices.decide)
+                                   before_load=self._include_spec, decide=self._devices.decide,
+                                   on_loaded=self._devices.accept)
+            self._devices.bind(self.engine, self._refresh_watched, self.store)
         except OSError as exc:
             return f"could not create the automations folder: {exc}"
         reference = read_spec_reference(getattr(self, "pluginFolderPath", None))
@@ -142,6 +145,7 @@ class Plugin(indigo.PluginBase):
             self.reporter.report_removed(auto_id, name, traces, now)
         finally:
             self._devices.spec_removed(auto_id, now)
+            self._snapshot_dirty = True
 
     def _include_spec(self, spec):
         """Start watching a spec's items before the engine reads its baseline, so nothing in between is filtered."""
@@ -214,11 +218,11 @@ class Plugin(indigo.PluginBase):
                 return
             act = action.deviceAction
             if act == indigo.kDeviceAction.TurnOn:
-                self._enqueue(("switch", dev.id, True))
+                self._control_event(("switch", dev.id, True))
             elif act == indigo.kDeviceAction.TurnOff:
-                self._enqueue(("switch", dev.id, False))
-            elif act == indigo.kDeviceAction.Toggle:
-                self._enqueue(("switch", dev.id, not dev.onState))
+                self._control_event(("switch", dev.id, False))
+            elif act == indigo.kDeviceAction.Toggle:  # worked out by the loop, from what it knows, not from here
+                self._control_event(("switch", dev.id, "toggle"))
         except Exception as exc:
             self._callback_problem("actionControlDevice", exc)
 
@@ -229,22 +233,39 @@ class Plugin(indigo.PluginBase):
             self._callback_problem("deviceDeleted base", exc)
         try:
             if dev.pluginId == self.pluginId and dev.deviceTypeId == DEVICE_TYPE:
-                self._enqueue(("deleted", dev.id, None))
+                self._control_event(("deleted", dev.id, None))
         except Exception as exc:
             self._callback_problem("deviceDeleted", exc)
 
     def deviceStartComm(self, dev):
         try:
             if dev.deviceTypeId == DEVICE_TYPE:
-                self._enqueue(("start", dev.id, None))
+                self._control_event(("start", dev.id, None))
         except Exception as exc:
             self._callback_problem("deviceStartComm", exc)
 
+    def deviceStopComm(self, dev):
+        try:
+            if dev.deviceTypeId == DEVICE_TYPE:
+                self._control_event(("stop", dev.id, None))
+        except Exception as exc:
+            self._callback_problem("deviceStopComm", exc)
+
+    def didDeviceCommPropertyChange(self, origDev, newDev):
+        """The plugin rewrites an automation device's `specHash` on every spec edit; that must not restart the device."""
+        if newDev.deviceTypeId == DEVICE_TYPE and origDev.deviceTypeId == DEVICE_TYPE:
+            return False
+        return super().didDeviceCommPropertyChange(origDev, newDev)
+
     def menuRecreateDevices(self):
-        self._enqueue(("menu", "recreate", None))
+        self._control_event(("menu", "recreate", None))
 
     def menuRemoveGoneDevices(self):
-        self._enqueue(("menu", "remove", None))
+        self._control_event(("menu", "remove", None))
+
+    def _control_event(self, item):
+        """Control events (a switch, a deleted device, a menu item) have a queue of their own that is never trimmed."""
+        self._control.put(item + (self._clock(),))
 
     def _enqueue(self, item):
         """Queue a change with the time it arrived. If the queue is over its limit, the oldest are dropped."""
@@ -334,11 +355,14 @@ class Plugin(indigo.PluginBase):
         else:
             self.problems.ok("event queue overflow", now)
         failed = False
-        for _ in range(self._queue.qsize()):
-            try:
-                kind, key, value, arrival = self._queue.get_nowait()
-            except queue.Empty:
-                break
+        events = []
+        for q in (self._control, self._queue):  # a person's switch is handled before the updates of the same pass
+            for _ in range(q.qsize()):
+                try:
+                    events.append(q.get_nowait())
+                except queue.Empty:
+                    break
+        for kind, key, value, arrival in events:
             # Events keep their order and never go back in time; none is later than this pass.
             stamp = min(max(arrival, self._last_now or arrival), now)
             try:
@@ -351,7 +375,9 @@ class Plugin(indigo.PluginBase):
                 elif kind == "deleted":
                     self._devices.on_deleted(key, stamp)
                 elif kind == "start":
-                    self._devices.on_started(key)
+                    self._devices.on_started(key, stamp)
+                elif kind == "stop":
+                    self._devices.on_stopped(key, stamp)
                 elif key == "recreate":
                     self._devices.recreate_missing(stamp)
                 else:
@@ -365,7 +391,7 @@ class Plugin(indigo.PluginBase):
             self.problems.ok("engine event", now)
 
     def _update_devices(self, now):
-        self._devices.reconcile(now, self.engine, self.store.first_scan_complete)
+        self._devices.reconcile(now, self.engine, self.store)
         self._snapshot_dirty = True
 
     def _report(self, now):
@@ -376,7 +402,7 @@ class Plugin(indigo.PluginBase):
         self._snapshot_dirty = False
         self._snapshot = build_snapshot(self.store, self.engine, self.problems, now, self._mono(), self._dropped,
                                         self.pluginVersion, _aware(self._started_at), self._trace_texts,
-                                        self._devices.view())
+                                        self._devices.view(self.engine))
 
     # -- agent actions (another thread: they read `_snapshot` and call no engine or store) --------------------
 
@@ -409,13 +435,14 @@ class Plugin(indigo.PluginBase):
 
     def _status(self, running) -> dict:
         automations = {}
+        view = self._devices.view(self.engine)
         for auto_id, info in sorted(self.store.loaded().items()):
             try:
                 automations[auto_id] = {
                     "file": info["file"], "enabled": info["enabled"], "summary": self.engine.summary(auto_id),
-                    "switch": self._devices.view().get(auto_id, {}).get("switch", "none"),
-                    "device_id": self._devices.view().get(auto_id, {}).get("deviceId", 0),
-                    "plain_english": self._devices.view().get(auto_id, {}).get("summary", ""),
+                    "switch": view.get(auto_id, {}).get("switch", "none"),
+                    "device_id": view.get(auto_id, {}).get("deviceId", 0),
+                    "plain_english": view.get(auto_id, {}).get("summary", ""),
                     "traces": [t.to_dict() for t in self.engine.traces(auto_id)[-STATUS_TRACES:]],
                 }
             except Exception as exc:
@@ -427,7 +454,7 @@ class Plugin(indigo.PluginBase):
             "running": running, "folder": self.store.folder, "folder_error": self.store.folder_error,
             "problems": self.problems.current(), "ignored_files": self.store.ignored_files(),
             "automations": automations, "failed_files": self.store.failed_files(),
-            "device_mismatches": self._devices.mismatches(),
+            "device_mismatches": self._devices.mismatches(self.engine),
         }
 
     def _write_status(self, now, running=True, force=False):

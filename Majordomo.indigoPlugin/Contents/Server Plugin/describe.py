@@ -9,6 +9,7 @@ the same line.
 from typing import Any
 
 MAX_SUMMARY = 200
+MIN_HEAD = 40  # the part that says when keeps at least this much, so the line still says when
 _ECHO = 200
 _DAYS = {"mon": "Mon", "tue": "Tue", "wed": "Wed", "thu": "Thu", "fri": "Fri", "sat": "Sat", "sun": "Sun"}
 _MONTHS = {"jan": "Jan", "feb": "Feb", "mar": "Mar", "apr": "Apr", "may": "May", "jun": "Jun", "jul": "Jul",
@@ -165,16 +166,27 @@ def _step_phrases(steps: list) -> list:
 
 def summarise(spec: dict) -> str:
     """One line for a valid spec: when it acts, under which conditions, and what it does. At most MAX_SUMMARY
-    characters (longer ends with `...`). Example: `At 09:00 on weekdays: turn off Kitchen lights and Hall lights.`"""
+    characters. What it does is what a person approves, so when the line is too long it is the part that says when that
+    is cut (and ends in `...`), and only a list of steps too long for the whole line is itself cut (also ending `...`).
+    Example: `At 09:00 on weekdays: turn off Kitchen lights and Hall lights.` With several triggers a calendar is written
+    `, only on weekends` so it reads as applying to all of them."""
     whens = " or ".join(_when(w) for w in spec["when"])
     plain, calendars = [], []
     for item in spec.get("if", []):
         (calendars if "calendar" in item else plain).append(_condition(item))
     head = whens[:1].upper() + whens[1:]
     if calendars:
-        head += " " + " and ".join(calendars)
+        head += (", only " if len(spec["when"]) > 1 else " ") + " and ".join(calendars)
     if plain:
         head += ", if " + " and ".join(plain)
     steps = _join(_step_phrases(spec["then"]), "and")
     line = f"{head}: {steps}."
-    return line if len(line) <= MAX_SUMMARY else line[:MAX_SUMMARY - 3].rstrip() + "..."
+    if len(line) <= MAX_SUMMARY:
+        return line
+    room = max(MIN_HEAD, MAX_SUMMARY - len(steps) - 3)  # ": " and "."
+    if len(head) > room:
+        head = head[:room - 3].rstrip() + "..."
+    line = f"{head}: {steps}."
+    if len(line) > MAX_SUMMARY:
+        line = f"{head}: {steps[:MAX_SUMMARY - len(head) - 6].rstrip()}...."
+    return line

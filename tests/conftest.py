@@ -45,6 +45,10 @@ class PluginBase:
     def deviceDeleted(self, dev):
         self.base_calls.append("deviceDeleted")
 
+    def didDeviceCommPropertyChange(self, origDev, newDev):
+        """Documented default: True when any property changed (so the device is stopped and started again)."""
+        return dict(origDev.pluginProps) != dict(newDev.pluginProps)
+
     def variableUpdated(self, origVar, newVar):
         self.base_calls.append("variableUpdated")
 
@@ -209,6 +213,7 @@ class ManagedDevice(RelayDevice):
         return self.states["onOffState"]
 
     def updateStatesOnServer(self, changes):
+        """Documented: a state update clears the device's error state unless told not to (clearErrorState)."""
         keys = []
         for change in changes:
             if set(change) - {"key", "value", "uiValue", "decimalPlaces", "triggerEvents", "clearErrorState"}:
@@ -217,6 +222,8 @@ class ManagedDevice(RelayDevice):
                 raise ValueError(f"the device has no state {change['key']!r}")
             self.states._data[change["key"]] = change["value"]
             keys.append(change["key"])
+        if changes and all(c.get("clearErrorState", True) for c in changes):
+            self.errorState = ""
         self._owner.state_writes.append((self.id, keys, changes))
 
     def updateStateOnServer(self, key, value, *args, **kwargs):
@@ -241,12 +248,14 @@ class FolderCollection(dict):
         return dict.__contains__(self, key) or any(f.name == key for f in self.values())
 
     def __getitem__(self, key):
-        if dict.__contains__(self, key):
-            return dict.__getitem__(self, key)
+        """By id only: the documented lookup by name is `indigo.device.folders.getId(name)`."""
+        return dict.__getitem__(self, key)
+
+    def by_name(self, name):
         for folder in self.values():
-            if folder.name == key:
-                return folder
-        raise KeyError(key)
+            if folder.name == name:
+                return folder.id
+        raise ValueError("folder not found")
 
 
 class FakePlugin:
@@ -290,7 +299,22 @@ class DeviceCollection(Collection):
         return iter(list(self.values()))
 
 
+class FolderIds:
+    """`indigo.device.folders`: getId(name), as documented in scripting/reference/folders.md."""
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    def getId(self, name):
+        self._owner.managed.append(("folders.getId", name))
+        return self._owner.devices.folders.by_name(name)
+
+
 class DeviceNamespace(Namespace):
+    @property
+    def folders(self):
+        return FolderIds(self._owner)
+
     """`indigo.device`: the on/off commands record their calls (`indigo.calls`); `create` and `delete`, which only the
     plugin's own device management uses, are recorded in `indigo.managed` instead, and `indigo.fail["device.create"]`
     makes `create` raise."""

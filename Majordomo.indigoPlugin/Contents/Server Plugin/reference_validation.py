@@ -21,6 +21,7 @@ NAME_MISMATCH = "name_mismatch"
 UNKNOWN_STATE = "unknown_state"
 LOOKUP_FAILED = "lookup_failed"
 UNSUPPORTED = "unsupported"
+FORBIDDEN = "forbidden"
 
 
 class ReferenceNotFound(Exception):
@@ -41,6 +42,7 @@ class DeviceInfo:
 
     name: str
     state_ids: frozenset
+    automation: str = ""  # the automation id when this is a Majordomo automation device, else empty
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str):
@@ -106,12 +108,12 @@ def _lookup(resolver: Resolver, kind: str, ref_id: int):
         info = resolver.get_device(ref_id)
         if not isinstance(info, DeviceInfo):
             raise _wrong_type("get_device", ref_id, info, "a DeviceInfo")
-        return info.name, info.state_ids
+        return info.name, info.state_ids, info.automation
     method = "get_variable_name" if kind == "variable" else "get_action_group_name"
     name = getattr(resolver, method)(ref_id)
     if not isinstance(name, str):
         raise _wrong_type(method, ref_id, name, "a str")
-    return name, None
+    return name, None, ""
 
 
 def _check_existence(problems: list, path: str, what: str, call) -> None:
@@ -153,7 +155,7 @@ def check_references(spec: dict, resolver: Resolver, check_names: bool = True) -
             continue
         label = {"device": "device", "variable": "variable", "action_group": "action group"}[kind]
         try:
-            actual, state_ids = _lookup(resolver, kind, ref["id"])
+            actual, state_ids, automation = _lookup(resolver, kind, ref["id"])
         except ReferenceNotFound:
             problems.append(Problem(path, f"no {label} with id {ref['id']} exists in Indigo; look up the right id "
                                           f"for {ref['name']!r} (it may be unpublished or deleted)", NOT_FOUND))
@@ -165,6 +167,8 @@ def check_references(spec: dict, resolver: Resolver, check_names: bool = True) -
                                           "cause and validate again", LOOKUP_FAILED))
             unusable.add(path)
             continue
+        if automation and kind == "device":
+            problems.extend(_automation_device(path, ref, actual, automation, spec["id"]))
         if check_names and actual != ref["name"]:
             problems.append(Problem(path, f"{label} id {ref['id']} is named {actual!r} in Indigo but the spec says "
                                           f"{ref['name']!r}; check you picked the right {label}", NAME_MISMATCH))
@@ -174,6 +178,21 @@ def check_references(spec: dict, resolver: Resolver, check_names: bool = True) -
                                     f"its states are: {', '.join(sorted(state_ids)) or '(none)'}", UNKNOWN_STATE))
     problems.extend(_check_device_steps(spec, resolver, unusable))
     return problems
+
+
+def _automation_device(path: str, ref: dict, actual: str, automation: str, own_id: str) -> list:
+    """A rule must not switch a Majordomo automation device (its own or another's: that bypasses the switch and the
+    runaway breaker) and must not watch its own (its run states change on every run, so it would fire itself). Watching
+    another rule's device in `when` or `if` is allowed."""
+    if path.startswith("then["):
+        return [Problem(path, f"device {actual!r} (id {ref['id']}) is a Majordomo automation device: a rule may not "
+                              "act on one (that would bypass the on/off switch and the runaway breaker). Watch it in "
+                              "when or if instead", FORBIDDEN)]
+    if automation == own_id:
+        return [Problem(path, f"device {actual!r} (id {ref['id']}) is this rule's own device: a rule may not watch "
+                              "its own device (its run states change every time it runs, so it would fire itself)",
+                        FORBIDDEN)]
+    return []
 
 
 def _check_device_steps(spec: dict, resolver: Resolver, unusable: set) -> list:

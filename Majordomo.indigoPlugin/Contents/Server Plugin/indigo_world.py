@@ -43,6 +43,16 @@ def _fetch(collection, key: int, kind: str):
         raise _Broke(f"lookup of {kind} {key} failed ({_what(exc)})") from exc
 
 
+OWN_PLUGIN_ID = "com.simons-plugins.indigo-majordomo"
+
+
+def _automation_of(dev) -> str:
+    """The automation id when `dev` is one of this plugin's automation devices, else empty."""
+    if getattr(dev, "pluginId", "") == OWN_PLUGIN_ID and getattr(dev, "deviceTypeId", "") == "automation":
+        return str(dev.pluginProps.get("automationId", ""))
+    return ""
+
+
 def _naive_local(moment: Any, what: str) -> datetime:
     if not isinstance(moment, datetime):
         raise CannotRead(f"{what} returned {moment!r}, not a time")
@@ -220,7 +230,7 @@ class IndigoResolver:
 
     def get_device(self, device_id: int) -> DeviceInfo:
         return self._get(self._indigo.devices, device_id, "device",
-                         lambda dev: DeviceInfo(dev.name, frozenset(dev.states.to_dict())))
+                         lambda dev: DeviceInfo(dev.name, frozenset(dev.states.to_dict()), _automation_of(dev)))
 
     def get_variable_name(self, variable_id: int) -> str:
         return self._get(self._indigo.variables, variable_id, "variable", lambda var: var.name)
