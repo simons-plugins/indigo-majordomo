@@ -413,7 +413,7 @@ def with_then(*steps):
     {"device": DEV, "turn": "toggle"},
     {"device": DEV, "brightness": 0},
     {"device": DEV, "brightness": 100},
-    {"device": DEV, "heat_setpoint": 18.5},
+    {"device": DEV, "heat_setpoint": 18},
     {"device": DEV, "cool_setpoint": 24},
     {"variable": VAR, "set": "true"},
     {"action_group": {"id": 5, "name": "G"}},
@@ -869,3 +869,50 @@ POSITIONS = {
 def test_malformed_reference_is_rejected_at_every_position(position, ref):
     only(validate_spec(_position(position)(ref)), POSITIONS[position] + ".id")
     assert validate_spec(_position(position)({"id": 7, "name": "x"})) == []
+
+
+# -- setpoints are whole numbers for now; props follow what indigo.Dict accepts -----------------------------------
+
+
+@pytest.mark.parametrize("key", ["heat_setpoint", "cool_setpoint"])
+@pytest.mark.parametrize("value, ok", [(20, True), (20.0, True), (-5, True), (19.5, False), (0.1, False)])
+def test_setpoints_must_be_whole_numbers(key, value, ok):
+    problems = validate_spec(with_then({"device": DEV, key: value}))
+    assert (problems == []) is ok
+    if not ok:
+        assert f"then[0].{key}" == problems[0].path and "whole number" in problems[0].message
+        assert "integer" in problems[0].message
+
+
+def props_problems(props):
+    step = {"plugin_action": {"plugin_id": "com.x", "action_id": "go", "props": props}}
+    return validate_spec(with_then(step))
+
+
+def test_props_with_indigo_dict_values_are_accepted_nested():
+    assert props_problems({"a": 1, "b": 1.5, "c": True, "d": "x", "e": [1, "two", {"f": 3}], "g": {"h": [True]}}) == []
+
+
+@pytest.mark.parametrize("props, path", [
+    ({"a": None}, "a"),
+    ({"a": [1, None]}, "a[1]"),
+    ({"a": {"b": None}}, "a.b"),
+    ({"has space": 1}, "has space"),
+    ({"1abc": 1}, "1abc"),
+    ({"_x": 1}, "_x"),
+    ({"xmlThing": 1}, "xmlThing"),
+    ({"XMLthing": 1}, "XMLthing"),
+    ({"caf\u00e9": 1}, "caf\u00e9"),
+    ({"a": {"1b": 1}}, "a.1b"),
+])
+def test_props_indigo_would_refuse_are_reported_with_their_path(props, path):
+    problems = props_problems(props)
+    assert [p.path for p in problems] == [f"then[0].plugin_action.props.{path}"]
+
+
+def test_props_nested_too_deeply_are_reported():
+    deep = value = {}
+    for _ in range(12):
+        value["a"] = {}
+        value = value["a"]
+    assert any("too deeply" in p.message for p in props_problems(deep))

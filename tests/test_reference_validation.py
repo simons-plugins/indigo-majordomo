@@ -3,7 +3,7 @@
 import pytest
 
 from reference_validation import (DeviceInfo, LOOKUP_FAILED, LookupFailed, NAME_MISMATCH, NOT_FOUND, UNKNOWN_STATE,
-                                  ReferenceNotFound, check_references)
+                                  ReferenceNotFound, UNSUPPORTED, Unsupported, check_references)
 from spec_validation import validate_spec
 
 DEV = {"id": 10, "name": "Lamp"}
@@ -19,6 +19,8 @@ class FakeResolver:
         self.groups = groups or {}
         self.plugin_actions = plugin_actions or set()
         self.routes = routes or set()
+        self.step_checks = []
+        self.unsupported = set()
 
     def get_device(self, device_id):
         try:
@@ -46,6 +48,11 @@ class FakeResolver:
         if route not in self.routes:
             raise ReferenceNotFound(route)
 
+    def check_device_step(self, device_id, step_kind):
+        self.step_checks.append((device_id, step_kind))
+        if (device_id, step_kind) in self.unsupported:
+            raise Unsupported(f"no {step_kind}")
+
 
 class FailingResolver:
     """Every lookup fails: nothing is known about anything."""
@@ -56,6 +63,9 @@ class FailingResolver:
     get_variable_name = get_action_group_name = get_device
 
     def check_plugin_action(self, plugin_id, action_id):
+        raise LookupFailed("server busy")
+
+    def check_device_step(self, device_id, step_kind):
         raise LookupFailed("server busy")
 
     def check_notify_route(self, route):
@@ -358,3 +368,53 @@ def test_empty_lookup_failed_message_has_a_default_reason(exc):
 
     problems = check_references(spec(), Silent())
     assert problems and "()" not in problems[0].message and "no reason given" in problems[0].message
+
+
+# -- device capability -------------------------------------------------------------------------------------
+
+
+def step_spec(step):
+    return {"id": "t", "name": "T", "when": [{"variable": VAR, "changes": True}], "then": [step]}
+
+
+def lamp_resolver():
+    return FakeResolver(devices={10: DeviceInfo("Lamp", STATES)}, variables={20: "mode"})
+
+
+@pytest.mark.parametrize("step, kind", [
+    ({"device": DEV, "turn": "on"}, "turn"),
+    ({"device": DEV, "brightness": 50}, "brightness"),
+    ({"device": DEV, "heat_setpoint": 20}, "heat_setpoint"),
+    ({"device": DEV, "cool_setpoint": 24}, "cool_setpoint"),
+])
+def test_every_device_step_asks_the_resolver_whether_the_device_can_do_it(step, kind):
+    resolver = lamp_resolver()
+    assert check_references(step_spec(step), resolver) == []
+    assert resolver.step_checks == [(10, kind)]
+
+
+def test_an_unsupported_step_is_reported_at_the_step_with_its_own_kind():
+    resolver = lamp_resolver()
+    resolver.unsupported.add((10, "heat_setpoint"))
+    problems = check_references(step_spec({"device": DEV, "heat_setpoint": 20}), resolver)
+    assert [(p.path, p.kind) for p in problems] == [("then[0]", UNSUPPORTED)]
+    assert "Lamp" in problems[0].message and "no heat_setpoint" in problems[0].message
+
+
+def test_a_failed_capability_lookup_is_lookup_failed_not_unsupported():
+    resolver = lamp_resolver()
+    resolver.check_device_step = lambda device_id, kind: (_ for _ in ()).throw(LookupFailed("busy"))
+    problems = check_references(step_spec({"device": DEV, "brightness": 5}), resolver)
+    assert [p.kind for p in problems] == [LOOKUP_FAILED]
+
+
+def test_a_device_already_reported_missing_is_not_also_asked_about_its_capability():
+    resolver = FakeResolver(variables={20: "mode"})
+    problems = check_references(step_spec({"device": DEV, "brightness": 5}), resolver)
+    assert [p.kind for p in problems] == [NOT_FOUND] and resolver.step_checks == []
+
+
+def test_steps_that_are_not_device_steps_are_not_asked():
+    resolver = lamp_resolver()
+    check_references(step_spec({"log": "x"}), resolver)
+    assert resolver.step_checks == []

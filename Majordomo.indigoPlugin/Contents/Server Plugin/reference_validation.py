@@ -20,6 +20,7 @@ NOT_FOUND = "not_found"
 NAME_MISMATCH = "name_mismatch"
 UNKNOWN_STATE = "unknown_state"
 LOOKUP_FAILED = "lookup_failed"
+UNSUPPORTED = "unsupported"
 
 
 class ReferenceNotFound(Exception):
@@ -28,6 +29,10 @@ class ReferenceNotFound(Exception):
 
 class LookupFailed(Exception):
     """The lookup itself failed; whether the object exists is unknown."""
+
+
+class Unsupported(Exception):
+    """The device exists but cannot do what the step asks (its message says why)."""
 
 
 @dataclass(frozen=True)
@@ -66,6 +71,11 @@ class Resolver(Protocol):
 
     `check_plugin_action` and `check_notify_route` return None when the plugin
     action or notify route exists.
+
+    `check_device_step(device_id, step_kind)` returns None when the device can
+    do what the step asks. `step_kind` is `turn`, `brightness`, `heat_setpoint`
+    or `cool_setpoint`. It raises `Unsupported` when it cannot, `ReferenceNotFound`
+    when the device is gone and `LookupFailed` when it cannot tell.
     """
 
     def get_device(self, device_id: int) -> DeviceInfo: ...
@@ -77,6 +87,8 @@ class Resolver(Protocol):
     def check_plugin_action(self, plugin_id: str, action_id: str) -> None: ...
 
     def check_notify_route(self, route: str) -> None: ...
+
+    def check_device_step(self, device_id: int, step_kind: str) -> None: ...
 
 
 def _reason(exc: Exception) -> str:
@@ -130,6 +142,7 @@ def check_references(spec: dict, resolver: Resolver, check_names: bool = True) -
         raise ValueError(f"check_references needs a structurally valid spec, but validate_spec reported "
                          f"{len(structural)} problem(s); the first is: {structural[0]}")
     problems: list = []
+    unusable = set()  # paths of references that were not found or could not be looked up
     for path, kind, ref, state in _references(spec):
         if kind == "plugin_action":
             _check_existence(problems, path, f"action {ref['action_id']!r} of plugin {ref['plugin_id']!r}",
@@ -144,11 +157,13 @@ def check_references(spec: dict, resolver: Resolver, check_names: bool = True) -
         except ReferenceNotFound:
             problems.append(Problem(path, f"no {label} with id {ref['id']} exists in Indigo; look up the right id "
                                           f"for {ref['name']!r} (it may be unpublished or deleted)", NOT_FOUND))
+            unusable.add(path)
             continue
         except LookupFailed as exc:
             problems.append(Problem(path, f"could not check this {label} reference (id {ref['id']}): the lookup "
                                           f"failed ({_reason(exc)}). This does not mean it is missing; fix the "
                                           "cause and validate again", LOOKUP_FAILED))
+            unusable.add(path)
             continue
         if check_names and actual != ref["name"]:
             problems.append(Problem(path, f"{label} id {ref['id']} is named {actual!r} in Indigo but the spec says "
@@ -157,7 +172,30 @@ def check_references(spec: dict, resolver: Resolver, check_names: bool = True) -
             problems.append(Problem(_parent(path) + ".state",
                                     f"{label} {actual!r} (id {ref['id']}) has no state {state!r}; "
                                     f"its states are: {', '.join(sorted(state_ids)) or '(none)'}", UNKNOWN_STATE))
+    problems.extend(_check_device_steps(spec, resolver, unusable))
     return problems
+
+
+def _check_device_steps(spec: dict, resolver: Resolver, unusable: set) -> list:
+    """Can each device a step acts on do what the step asks? Devices already reported are not asked again."""
+    found: list = []
+    for i, step in enumerate(spec.get("then", [])):
+        kind = next((k for k in ("turn", "brightness", "heat_setpoint", "cool_setpoint") if k in step), None)
+        if kind is None or "device" not in step or f"then[{i}].device" in unusable:
+            continue
+        path, device = f"then[{i}]", step["device"]
+        try:
+            resolver.check_device_step(device["id"], kind)
+        except Unsupported as exc:
+            found.append(Problem(path, f"device {device['name']!r} (id {device['id']}) cannot do this step: "
+                                       f"{_reason(exc)}", UNSUPPORTED))
+        except ReferenceNotFound:
+            found.append(Problem(path, f"no device with id {device['id']} exists in Indigo", NOT_FOUND))
+        except LookupFailed as exc:
+            found.append(Problem(path, f"could not check whether device {device['id']} supports this step: the "
+                                       f"lookup failed ({_reason(exc)}). This does not mean it is unsupported; fix "
+                                       "the cause and validate again", LOOKUP_FAILED))
+    return found
 
 
 def _parent(path: str) -> str:

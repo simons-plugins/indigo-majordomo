@@ -38,6 +38,9 @@ _DURATION_RE = re.compile(r"([1-9][0-9]*)([smh])")
 _CLOCK_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 _SUN_TIME_RE = re.compile(r"(sunrise|sunset)(?:([+-])([1-9][0-9]*[smh]))?")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
+# indigo.Dict keys: ASCII, no spaces, must start with a letter, must not start with "xml" (any case)
+_DICT_KEY_RE = re.compile(r"[A-Za-z][\x21-\x7e]*")
+MAX_PROPS_DEPTH = 8
 
 
 @dataclass(frozen=True)
@@ -433,7 +436,39 @@ class _Checker:
             if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100:
                 self.add(here, f"brightness must be a whole number from 0 to 100, got {_describe(value)}")
         else:
-            self.number(value, here, f"{key} value")
+            self.setpoint(value, here, key)
+
+    def setpoint(self, value: Any, path: str, key: str) -> None:
+        """Whole numbers only, for now: Indigo documents the value as an integer and a fraction is untried."""
+        if _is_number(value) and float(value) == int(value):
+            return
+        if _is_numeric_type(value) and not _is_number(value):
+            self.add(path, f"{key} must be a finite number, got {_echo(value)}")
+        elif _is_numeric_type(value):
+            self.add(path, f"{key} must be a whole number: Indigo documents a setpoint as an integer, and a "
+                           f"fractional one has not been tried on a server; got {_echo(value)}")
+        else:
+            self.add(path, f"{key} must be a whole number, got {_describe(value)}")
+
+    def props_value(self, value: Any, path: str, depth: int = 0) -> None:
+        """What `indigo.Dict` accepts: bool, int, float, str, and lists or objects of those; never null."""
+        if depth > MAX_PROPS_DEPTH:
+            self.add(path, f"props are nested too deeply (more than {MAX_PROPS_DEPTH} levels)")
+        elif isinstance(value, dict):
+            for key, inner in value.items():
+                here = _join(path, str(key))
+                if not _DICT_KEY_RE.fullmatch(key) or key[:3].lower() == "xml":
+                    self.add(here, f"{_clip(repr(key))} is not a usable props key: Indigo needs ASCII with no "
+                                   "spaces, starting with a letter and not with \"xml\"")
+                self.props_value(inner, here, depth + 1)
+        elif isinstance(value, list):
+            for i, inner in enumerate(value):
+                self.props_value(inner, f"{path}[{i}]", depth + 1)
+        elif value is None:
+            self.add(path, "props cannot hold null: Indigo containers accept only booleans, numbers, strings, "
+                           "lists and objects")
+        elif _is_numeric_type(value) and not _is_number(value):
+            self.add(path, f"props numbers must be finite, got {_echo(value)}")
 
     def plugin_action(self, value: Any, path: str) -> None:
         if not self.obj(value, path, "plugin_action"):
@@ -446,8 +481,11 @@ class _Checker:
                 self.string(value[key], _join(path, key), key)
         if "device" in value:
             self.ref(value["device"], _join(path, "device"), "device")
-        if "props" in value and not isinstance(value["props"], dict):
-            self.add(_join(path, "props"), f"props must be an object, got {_type_name(value['props'])}")
+        if "props" in value:
+            if not isinstance(value["props"], dict):
+                self.add(_join(path, "props"), f"props must be an object, got {_type_name(value['props'])}")
+            else:
+                self.props_value(value["props"], _join(path, "props"))
 
     def notify(self, value: Any, path: str) -> None:
         if not self.obj(value, path, "notify"):
