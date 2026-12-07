@@ -473,3 +473,76 @@ def test_r2_a_device_is_not_written_before_its_rules_spec_is_known(indigo, tmp_p
     assert (len(indigo.state_writes), len(indigo.error_writes)) == writes
     settle(p2, clock)
     assert status(indigo, "a") == "off"
+
+
+def test_r2_4_each_blip_gets_its_own_grace_not_what_is_left_of_an_earlier_one(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {}, {"a": log_rule("a")})
+    dev_id = device_of(indigo, "a").id
+    indigo.devices.broken = {dev_id}
+    advance(p, clock, 1, 3)
+    indigo.devices.broken = set()
+    advance(p, clock, 10, 12)  # two minutes of working lookups
+    indigo.devices.broken = {dev_id}
+    advance(p, clock, 1, 3)
+    assert engine_on(p, "a") is True and "device:a" not in problem_keys(p)
+
+
+def test_r2_a_switch_off_that_arrives_while_the_loop_is_taking_its_snapshots_is_never_handled_after_a_later_update(
+        indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    dev_id = device_of(indigo, "r").id
+    fired = {"done": False}
+
+    def arrivals():
+        if not fired["done"]:
+            fired["done"] = True
+            p._control_event(("switch", dev_id, False))  # the person switches it off ...
+            p._enqueue(("variable", 9, "after"))  # ... and an update arrives after that
+
+    class Hooked:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def qsize(self):
+            n = self._inner.qsize()
+            arrivals()
+            return n
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    p._queue, p._control = Hooked(p._queue), Hooked(p._control)
+    advance(p, clock, 0.2, 3)
+    assert not ran(p, "r") and status(indigo, "r") == "off"
+
+
+def test_r2_9_controlling_steps_are_kept_even_after_many_different_harmless_ones():
+    steps = [{"delay": f"{i + 1}s"} for i in range(30)] + [{"action_group": {"id": 7, "name": "Disarm alarm"}}]
+    line = summarise(variable_spec("a", then=steps))
+    assert "Disarm alarm" in line and "more steps" in line and len(line) <= 200
+
+
+def test_r2_the_stores_file_states_tell_pending_unreadable_invalid_and_absent_apart(indigo, tmp_path, clock, monkeypatch):
+    import builtins
+    import spec_store
+    p = start(indigo, tmp_path, clock, {}, {"ok": log_rule("ok")})
+    folder = folder_of(tmp_path)
+    (folder / "new.json").write_text(json.dumps(log_rule("new")))
+    advance(p, clock, 5)  # seen once: not processed yet
+    assert p.store.file_state("new.json") == "pending" and p.store.file_state("ok.json") == "loaded"
+    assert p.store.file_state("nothing.json") == "absent"
+    (folder / "bad.json").write_text("{nope")
+    settle(p, clock)
+    assert p.store.file_state("bad.json") == "failing"
+    real_open = builtins.open
+
+    def refuse(path, *args, **kwargs):
+        if str(path).endswith("locked.json"):
+            raise PermissionError("not today")
+        return real_open(path, *args, **kwargs)
+
+    (folder / "locked.json").write_text(json.dumps(log_rule("locked")))
+    monkeypatch.setattr(spec_store, "open", refuse, raising=False)
+    settle(p, clock)
+    assert p.store.file_state("locked.json") == "checking"
