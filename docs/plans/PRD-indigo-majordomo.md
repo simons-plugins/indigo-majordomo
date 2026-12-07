@@ -77,6 +77,7 @@ no embedded code in v1.
   - variable changes / becomes
   - time of day, sun-relative time, interval
 - `if` (all must hold): device state, variable value, time window, sun up/down,
+  calendar (days of the week, months, days of the month, a yearly date range),
   another automation's state (planned, not in the first engine release).
   `any` / `all` / `not` nest up to 16 levels; nested conditions are common in
   real setups, so this is in v1.

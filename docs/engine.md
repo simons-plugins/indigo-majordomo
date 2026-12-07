@@ -214,6 +214,16 @@ an occurrence over midnight (`sunset+7h` with sunset at 21:30 is 04:30 the next 
   anchor could actually change the answer (a pair that starts after `now`, or has already ended, does not
   need it); otherwise the answer comes from the readable ones.
 
+Calendar conditions (`{"calendar": {...}}`): the verdict is **true** when every part given (`weekday`, `month`,
+`monthday`, `between`) holds for the local calendar date of `now`, otherwise **false**. It reads nothing from the
+world, so it is never unknown, even when the world cannot read anything. The tree node has `kind` `calendar`,
+`observed` (the weekday and date it used, such as `mon 2026-12-07`) and a `detail` with a yes or no per part. `now`
+is the time the engine is handed when it handles the firing (not the scheduled time), and conditions are evaluated
+once per firing: a time item due at 23:59 and handled at 00:03 uses the new date, and a `delay` across midnight does
+not re-evaluate. A day number a month lacks never matches there; a range compares (month, day) and wraps when its
+start is after its end; 29 February as an end includes 28 February and as a start begins on 1 March in a year
+without one. Details for authors: [spec-reference.md](spec-reference.md).
+
 The steps run only when the result is **true**. False and unknown both mean
 "do not act", but they are different outcomes: `conditions_false` and
 `conditions_unknown`.

@@ -238,7 +238,7 @@ Keys of the reply, after `ok` and `error` (all always present):
 | `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `disabled` or `tripped`, the engine's own words |
 | `summary` | the answer as a sentence. It also says when device and variable values are as read now while `at` was given, and when the snapshot that `enabled` and `tripped` came from is stale |
 | `whenJson` | JSON text, a list with one object per `when` item (below) |
-| `conditionsJson` | JSON text, the `if` tree: each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
+| `conditionsJson` | JSON text, the `if` tree (a `calendar` node has `kind` `calendar`, `source` `clock`, `observed` such as `sat 2026-12-12` and a `detail` with a yes or no per part, and follows `at`): each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
 | `stepsJson` | JSON text, the `then` steps in order: `index`, `kind`, `description` and `wouldRun`. They are described, never run |
 | `inputs` | every value read (a value longer than 500 characters of JSON is cut and ends with `...[truncated: ...]`, in `whenJson`, `conditionsJson` and `valueJson` alike; the comparison itself used the whole value): `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name` (for `sun`, the date the times are for), `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
 | `unusedAssumptions` | always empty when `ok`: an assumption nothing reads fails the call, and the failed reply lists them here |
@@ -250,7 +250,13 @@ Each `whenJson` item has `index`, `kind`, `edgeTriggered` (always true) and `wat
 - `device` and `variable`: `comparison`, `target`, `forDuration`, `source`, `value` (what it reads, or the assumed
   value), `reason`, `holdsNow` (`true`, `false`, `unknown`, or `not applicable` for `changes`), `fires` and
   sometimes `note`.
-- `time`: `nextFire`, the next time after `at` it would fire, and `fires`. `nextFire` is empty, with a `reason`,
+- `time`: `nextFire`, the next time after `at` it would fire, and `fires`. `nextFire` is always the next
+  occurrence of the time, whatever the conditions say. `nextCalendarFire` is the next occurrence on a date where the
+  `calendar` conditions in `if` that must all hold (the top level, and plain `all` groups) would hold, looking at
+  most 366 days ahead, with `nextCalendarFireReason`. It is empty, with a reason, when there is no calendar
+  condition, when one sits inside `any` or `not` (not worked out; `nextFire` still stands), when the automation is
+  disabled or tripped, when sun times cannot be read for a day that could match, or as `none within 366 days of
+  <date>`. Only conditions on the calendar are considered: device, variable, window and sun conditions are not. `nextFire` is empty, with a `reason`,
   when the automation is disabled or tripped, and when sunrise or sunset cannot be read for a day that could still
   hold the next time (a past day that cannot be read is skipped; explain never guesses past one that could matter).
 - `interval`: `nextFire` is always empty. Where an interval is in its cycle is engine state, which explain does not
