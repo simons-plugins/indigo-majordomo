@@ -20,23 +20,41 @@ reads a clock: every entry point takes `now`.
 | `tick(now)` | Advance time: time and interval triggers, `for` timers, `delay` steps, queued runs. |
 | `watched()` | The device states and variables to subscribe to (enabled automations only). |
 | `traces(id)` | The kept traces, oldest first. They are live: a running trace changes as the run goes on. |
-| `summary(id)` | `kept`, `dropped` (traces that fell off the ring, counted by outcome) and `last_problem` (the latest `failed` or `engine_error` trace as a dict), so a noisy automation cannot hide its own failure. |
+| `summary(id)` | `kept`, `dropped` (traces that fell off the ring, counted by outcome), `last_problem` (the latest `failed` or `engine_error` trace as a dict) and `tripped`, so a noisy automation cannot hide its own failure. `kept` plus the drops adds up to every trace recorded. |
 
-### Threads and re-entry
+### Threads, ordering and re-entry
 
-The engine owns one re-entrant lock and every public method takes it, so it is
-safe to call from several threads. A value event (`on_device_state`,
-`on_variable`) or `tick` that arrives while the same thread is already inside the
-engine, typically because a step changed a state the automation watches, is not
-handled on the spot. It is appended to a pending list and handled, in order, after
-the outermost call finishes. At most 50 pending events are handled per outermost
-call; any left over wait for the next call. So a step that changes a state its own
-automation watches is safe in every mode: no step runs twice, an abandoned run stays
-abandoned, nothing recurses. Loading, replacing or removing from inside a step is
-also safe; the running run is abandoned and its remaining steps do not run.
+The engine owns one re-entrant lock and every public method takes it, so it is safe to
+call from several threads.
 
-Loop detection and rate limits are a later slice. Until then an automation whose step
-keeps re-triggering itself runs at most 51 times per call into the engine.
+Value events and ticks are not handled where they arrive. Each is appended to one
+first-in first-out pending list and handled, in order, after the outermost call's own
+work. An event that arrives from inside a step (a step that changes a state its own
+automation watches) is simply appended too. Because a call's own event goes to the back
+of the list, a fresh event never overtakes an older one that is still waiting. At most
+50 pending events are handled per outermost call; the rest wait for the next call. The
+list holds at most 200: on overflow the new event is dropped and one `engine_error`
+trace (pending list full, possible loop) is recorded on each automation watching it, at
+most once per automation per minute (a dropped tick is recorded on every enabled
+automation).
+
+Only `on_device_state`, `on_variable`, `tick`, `load_automation` and
+`remove_automation` handle pending events. The read accessors `watched`, `traces` and
+`summary` take the lock and nothing else: they never handle an event and never run a
+step.
+
+So a step that changes a state the same automation watches is safe in all three modes:
+no step runs twice, an abandoned run stays abandoned, nothing raises and nothing
+recurses. Loading, replacing or removing from inside a step is also safe; the running
+run is abandoned and its remaining steps do not run.
+
+**Runaway breaker.** An automation that starts more than 30 runs within any 60 seconds
+(by the `now` values passed in) is tripped: one trace with outcome `tripped` says how many,
+its current and queued runs are abandoned, and it does nothing more (no firing, no trace per
+event) until `load_automation` is called for it again. `summary(id)["tripped"]` says so.
+Other automations are unaffected. A self-triggering automation therefore stops after 30 runs
+and the pending list stops growing. This is the whole of loop protection for now; rate limits
+proper are a later slice.
 
 Every comparison on a value the world returns happens inside a guarded read. A value of
 the wrong shape (None where a time is expected, a timezone-aware time next to a naive
@@ -64,7 +82,9 @@ comparison has stopped holding and then holds again.
 
 One event that matches several `when` items of the same automation causes **one**
 firing. The first matching item is recorded in `fired_by`; the other items still
-update their own state.
+update their own state. The exception is a `for` hold that had already run its time
+before the event: that is a firing of its own, so `[above 25 for 5m, becomes 40]` with 40
+arriving after the 5 minutes gives two firings, whether or not a tick came between.
 
 - Device state values are compared as they come. `becomes true` never matches
   `1`, and `becomes 1` never matches `true`.
@@ -88,17 +108,24 @@ starts its timer at load, and a plain trigger never fires from the seed. A value
 cannot be read at load leaves no baseline and records one `trigger_unknown` trace saying
 it could not be read at load; this is how a misspelled state becomes visible.
 
-When an automation is **replaced**, a `when` item identical (dict equality) to one in
-the old spec keeps its previous value, phase and running timer instead of being
-reseeded. Re-applying a spec with only its name changed 26 minutes into a 30 minute
-hold still fires at 30 minutes. A changed item is seeded afresh.
+A `for` comparison that already holds at load starts its timer at load, so it fires D
+after **every** restart or reload while the condition keeps holding. That is by design:
+the engine cannot know how long it held before it was loaded.
+
+When an automation is **replaced** and both the old and the new version are enabled, a
+`when` item identical (dict equality) to one in the old spec keeps its state: a value
+item its previous value, phase and running timer, a `time` item its handled occurrences,
+an `every` item its next due point. Re-applying a spec with only its name changed 26
+minutes into a 30 minute hold still fires at 30 minutes. A changed item is seeded afresh.
+A **disabled** version keeps no state: enabling seeds from the world again, so a timer
+restarts at the moment of enabling.
 
 ### `for`
 
 | Trigger | Behaviour |
 |---|---|
 | comparison + `for D` | timer starts when it holds, cancelled if it stops first; fires once at D |
-| `changes` + `for D` | fires once there has been no further change for D, counted from the latest change |
+| `changes` + `for D` | fires once there has been no further change for D, counted from the latest change. If the re-read at fire time differs from the last value seen, that is a change seen now: the wait starts again from then |
 
 A `changes` baseline starts nothing. A hold is noticed by `tick` or by the next
 event, whichever comes first.
@@ -114,7 +141,7 @@ run its time fires on the value that held; the event itself is the news.
 
 | `when` | Behaviour |
 |---|---|
-| `time` | fires when a tick sees an occurrence no more than 15 minutes after it was due; later than that it records `missed` (with the due time) once and does not fire |
+| `time` | fires when a tick sees an occurrence no more than 15 minutes after it was due; later than that it records `missed` (with the due time) once and does not fire. An occurrence due within the 15 minutes **before the load** records one `missed` at load (due before the engine loaded, may already have run) and is not fired; an identical item kept on replace records none |
 | `time` with sunrise or sunset | sun times from the world; unreadable: no firing, one `trigger_unknown` trace a day. Readable again later than the grace: `missed`, never a late firing |
 | `every D` | fires every D, counted from the load. A late `tick` fires once, not once per missed period. If `now` is found to be earlier than the last scheduled point by more than D (the clock was set back), it reschedules from `now`: no burst, no stall |
 
@@ -123,7 +150,9 @@ anchor day's clock time, or that day's sunrise or sunset plus the offset, which 
 land on the previous or next calendar day), each handled once. Nothing due at or before
 the load time ever fires or is reported missed. `sunset+10h` fires the next morning;
 `sunrise-10h` fires the evening before. A clock set backwards never fires an occurrence
-twice. A tick sequence that skips more than a day does not look further back than yesterday.
+twice, and if `now` is found more than a day earlier than the latest handled anchor (the clock
+was corrected backwards) the handled anchors later than today are dropped so the real days
+fire. A tick sequence that skips more than a day does not look further back than yesterday.
 
 `"enabled": false` automations are loaded but watch nothing and fire nothing.
 
@@ -161,9 +190,11 @@ Time windows: `after` is inclusive and `before` is exclusive, with one end or bo
 With both ends, **nominal order** decides whether the window wraps. A clock time is
 itself; sunrise counts as 06:00 and sunset as 18:00, each plus its offset.
 
-- Nominal `after` later than nominal `before`: an overnight window, true when `now` is at or
-  after `after` or before `before`, using the actual times. `after 22:00 before 06:00` is
-  true at 23:30 and 02:00, false at 12:00.
+- Nominal `after` later than nominal `before`: an overnight window. Each end is resolved for
+  the anchors yesterday, today and tomorrow, and `now` is inside when the most recent `after`
+  occurrence at or before `now` has no `before` occurrence between it and `now`.
+  `after 22:00 before 06:00` is true at 23:30 and 02:00, false at 12:00. `after sunset+7h,
+  before 06:00` with sunset at 21:30 is true only from 04:30 to 06:00.
 - Otherwise: a same-day window, true from `after` until `before`. If on a given day the
   actual `after` is at or later than the actual `before`, the window is empty that day and
   the verdict is false, with a detail saying so. Example: `after sunset, before 21:00` is a
@@ -200,7 +231,7 @@ runs. Removing one does the same and returns its final traces.
 
 ## Traces
 
-One record per firing, one per `trigger_unknown` or `missed`, and one per `engine_error`.
+One record per firing, one per `trigger_unknown`, `missed` or `tripped`, and one per `engine_error`.
 Fields: `automation_id`, `when`, `fired_by` (which `when` item and why: `previous` and
 `new`, or `value`, `held_for` and `since` for a hold, `due` for an interval, `occurrence`
 for a time), `conditions` (the verdict tree, with a `reason` on each unknown), `steps`
@@ -209,7 +240,9 @@ ran or completed; a delay's result states when it actually resumed, so a late re
 visible), `outcome` and an optional `detail`.
 
 A run is visible from the moment it exists: its trace enters the ring at once as
-`running` (or `queued` while it waits in the queue) and is updated in place.
+`running` (or `queued` while it waits in the queue) and is updated in place. The ring never
+evicts a `running` or `queued` trace: the oldest finished one goes instead, and a drop is
+counted under the final outcome the trace had.
 
 | Outcome | Meaning |
 |---|---|
@@ -223,7 +256,8 @@ A run is visible from the moment it exists: its trace enters the ring at once as
 | `abandoned` | `restart`, or the automation was replaced or removed, mid-run |
 | `trigger_unknown` | a trigger could not be used: a time that could not be worked out, a value that is not a number, a value that could not be read at load or at the end of a hold |
 | `missed` | a `time` occurrence was first seen more than 15 minutes after it was due |
-| `engine_error` | the engine itself failed for this automation (exception type and text in `detail`); the other automations were not affected |
+| `engine_error` | the engine itself failed for this automation (exception type and text in `detail`), or its pending events were dropped; the other automations were not affected |
+| `tripped` | the runaway breaker stopped the automation (the count and window are in `detail`) |
 
 The last 50 traces of each automation are kept. `summary(id)` counts the traces that
 fell off by outcome and keeps the latest `failed` or `engine_error` one. `Trace.to_dict()`

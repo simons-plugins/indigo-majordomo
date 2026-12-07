@@ -101,7 +101,8 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   misspelled state shows up).
 - **Fire once.** `above 5` fires when the value crosses 5, not on every reading
   above 5. It fires again only after the value has been at or below 5 and crosses again.
-  One event that matches several `when` items causes one firing.
+  One event that matches several `when` items causes one firing (a `for` hold that had
+  already run its time is a firing of its own).
 - **Unknown is not "stopped holding".** A reading that is not a usable number (None, NaN,
   non-numeric text, a bool) is ignored by `above`, `below`, `at_least` and `at_most`: it
   neither fires nor re-arms nor cancels a `for` timer, and a `trigger_unknown` trace
@@ -110,15 +111,20 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   it stops holding. If the value at load already holds, the timer starts then. Before
   firing, the engine reads the value again: still holding fires, no longer holding
   cancels, unreadable waits and says so. With `changes`, it fires after no further change
-  for the duration. Replacing an automation keeps the timer of an identical `when` item.
+  for the duration. A `for` comparison that already holds when the plugin starts fires D
+  after every restart, by design. Replacing an automation keeps the state of an identical
+  `when` item only when both versions are enabled; enabling starts afresh.
 - **Time.** A `time` fires once a day if the engine sees it within 15 minutes of when it
   was due. Later than that it is recorded as `missed` and does not fire. A time that
-  passed before the automation was loaded neither fires nor counts as missed. If sunrise
+  passed before the automation was loaded is not fired; if it was due within the 15
+  minutes before the load, one `missed` trace says it may already have run. If sunrise
   or sunset cannot be read, the trigger does not fire and a `trigger_unknown` trace says so.
 - **Time windows.** `after` is inclusive, `before` exclusive. A window with both ends wraps
   past midnight when the nominal `after` is later than the nominal `before` (a clock time is
   itself, sunrise counts as 06:00 and sunset as 18:00). `after sunset, before 21:00` is
-  a same-day window, and is empty (false) on a day when sunset is 21:00 or later.
+  a same-day window, and is empty (false) on a day when sunset is 21:00 or later. An overnight
+  window is true from the latest `after` until the next `before` (`after sunset+7h, before 06:00`
+  with sunset at 21:30 is true from 04:30 to 06:00).
 - **Unknown is not false.** An `if` item that cannot be read or compared is
   "unknown": `not` of unknown is unknown, `all` is false if any item is false
   and otherwise unknown if any is, `any` is true if any item is true and
@@ -130,7 +136,10 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   first out, at most 10 waiting; more are recorded `skipped_busy`).
 - **Traces.** Every firing leaves a trace with an `outcome`: `running`, `queued`, `ran`,
   `conditions_false`, `conditions_unknown`, `failed`, `skipped_busy`, `abandoned`,
-  `trigger_unknown`, `missed` or `engine_error`. A run is visible from the moment it starts.
+  `trigger_unknown`, `missed`, `engine_error` or `tripped`. A run is visible from the moment it
+  starts and is never dropped from the kept traces while it is running or queued.
+- **Runaway breaker.** An automation that starts more than 30 runs in 60 seconds is stopped
+  (outcome `tripped`) until it is loaded again.
 - **Clock.** Durations (`delay`, `for`, `every`) follow the wall clock the engine is given, so
   a delay that spans a daylight-saving change is an hour out.
 
