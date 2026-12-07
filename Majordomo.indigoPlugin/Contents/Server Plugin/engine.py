@@ -2,19 +2,27 @@
 
 Everything the engine knows about the outside comes through `engine_world.World`,
 and every entry point is handed `now`. The semantics are described in docs/engine.md.
+
+Threading: every public method takes one re-entrant lock, so the engine is safe to call from several
+threads. A value event that arrives while the same thread is already inside the engine (a step that changes
+a state the automation watches) is queued and handled, in order, after the outermost call finishes.
 """
 
 import copy
-from collections import deque
+import functools
+import threading
 from datetime import timedelta
 from typing import Any, NamedTuple, Optional
 
-from engine_conditions import NUMERIC_OPS, TRUE, FALSE, as_number, evaluate, resolve_time, same_value
-from engine_trace import STEP_FAILED, STEP_OK, Trace, jsonable
-from spec_validation import WHEN_COMPARISONS, parse_duration, parse_time, validate_spec
+from engine_conditions import FALSE, TRUE, evaluate
+from engine_trace import STEP_FAILED, STEP_OK, Ring, Trace, plain
+from engine_triggers import FIRE, MISSED, UNKNOWN, UNSET, ValueTrigger, make_trigger
+from engine_world import reason_of
+from spec_validation import parse_duration, validate_spec
 
 TRACE_LIMIT = 50
-_UNSET = object()
+QUEUE_LIMIT = 10
+PENDING_PER_CALL = 50
 
 
 class InvalidSpec(ValueError):
@@ -30,62 +38,12 @@ class Watched(NamedTuple):
     variables: frozenset  # of variable ids
 
 
-def _reason(exc: Exception) -> str:
-    reason = getattr(exc, "reason", None)
-    return reason if isinstance(reason, str) else f"{type(exc).__name__}: {exc}"
-
-
-class _Trigger:
-    """One `when` item and the state that belongs to it (so replacing an automation resets only its own)."""
-
-    def __init__(self, index: int, item: dict, now):
-        self.index = index
-        self.item = item
-        self.hold = parse_duration(item["for"]) if "for" in item else None
-        self.prev: Any = _UNSET
-        self.phase = "idle"  # for-triggers: idle, timing, fired
-        self.since = None
-        if "device" in item:
-            self.kind = "device"
-            self.key = (item["device"]["id"], item["state"])
-        elif "variable" in item:
-            self.kind = "variable"
-            self.key = item["variable"]["id"]
-        elif "time" in item:
-            self.kind = "time"
-            self.time = parse_time(item["time"])
-            self.floor = now  # an occurrence at or before the load never fires
-            self.done_date = None
-            self.unknown_date = None
-        else:
-            self.kind = "interval"
-            self.seconds = parse_duration(item["every"])
-            self.next_due = now + timedelta(seconds=self.seconds)
-        if self.kind in ("device", "variable"):
-            self.op = next(k for k in WHEN_COMPARISONS if k in item)
-            self.target = item[self.op]
-
-    def holds(self, value: Any) -> bool:
-        if self.op == "becomes":
-            return same_value(value, self.target)
-        number = as_number(value, self.kind == "variable")
-        return number is not None and NUMERIC_OPS[self.op](number, self.target)
-
-    def base_fired_by(self) -> dict:
-        info = {"when_index": self.index, "kind": self.kind}
-        if self.kind in ("device", "variable"):
-            info.update({"device" if self.kind == "device" else "variable": self.item[self.kind]["id"],
-                         "comparison": self.op, "target": jsonable(self.target)})
-            if self.kind == "device":
-                info["state"] = self.item["state"]
-        return info
-
-
 class _Run:
     def __init__(self, trace: Trace):
         self.trace = trace
         self.idx = 0
         self.wake = None
+        self.abandoned = False
 
 
 class _Automation:
@@ -94,9 +52,28 @@ class _Automation:
         self.id = spec["id"]
         self.enabled = spec.get("enabled", True)
         self.mode = spec.get("mode", "skip")
-        self.triggers = [_Trigger(i, item, now) for i, item in enumerate(spec["when"])]
+        self.triggers = [make_trigger(i, item, now) for i, item in enumerate(spec["when"])]
         self.current: Optional[_Run] = None
         self.queue: list = []
+
+
+def _locked(method):
+    """Take the engine lock; after the outermost call, handle events that arrived while it was running."""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            outermost = self._depth == 0
+            self._depth += 1
+            try:
+                result = method(self, *args, **kwargs)
+                if outermost:
+                    self._drain()
+                return result
+            finally:
+                self._depth -= 1
+
+    return wrapper
 
 
 class Engine:
@@ -104,163 +81,256 @@ class Engine:
         self.world = world
         self._autos: dict = {}
         self._rings: dict = {}
+        self._lock = threading.RLock()
+        self._depth = 0
+        self._pending: list = []  # events that arrived while the engine was already running a call
 
     # -- loading ---------------------------------------------------------
 
+    @_locked
     def load_automation(self, spec: dict, now) -> None:
         """Load a spec, or replace the automation with the same id. Other automations are untouched.
 
-        Raises `InvalidSpec` unless `validate_spec` accepts it. A replaced automation's
-        trace history is kept; its triggers' state and any run in progress are not.
+        Raises `InvalidSpec` unless `validate_spec` accepts it. Each watched device state and variable is read
+        once and treated as the first value seen (see docs/engine.md). A replaced automation keeps its trace
+        history; its current and queued runs are abandoned, and a `when` item identical to one of the old spec
+        keeps its value, phase and timer.
         """
         problems = validate_spec(spec)
         if problems:
             raise InvalidSpec(problems)
         auto = _Automation(copy.deepcopy(spec), now)
-        if auto.id in self._autos:
-            self._drop_runs(self._autos[auto.id], "replaced by a new version")
+        old = self._autos.get(auto.id)
+        self._rings.setdefault(auto.id, Ring(TRACE_LIMIT))
+        carried = set()
+        if old is not None:
+            self._drop_runs(old, "replaced by a new version")
+            unused = [t for t in old.triggers if isinstance(t, ValueTrigger) and t.prev is not UNSET]
+            for trig in auto.triggers:
+                match = next((o for o in unused if isinstance(trig, ValueTrigger) and o.item == trig.item), None)
+                if match:
+                    trig.carry_from(match)
+                    unused.remove(match)
+                    carried.add(trig.index)
         self._autos[auto.id] = auto
-        self._rings.setdefault(auto.id, deque(maxlen=TRACE_LIMIT))
+        if auto.enabled:
+            self._seed(auto, carried, now)
 
-    def remove_automation(self, automation_id: str) -> None:
-        """Remove an automation and its traces. Raises KeyError if it is not loaded."""
+    @_locked
+    def remove_automation(self, automation_id: str) -> list:
+        """Remove an automation. Its current and queued runs are abandoned.
+
+        Returns its final trace list (oldest first) so the caller can keep it. Raises KeyError if not loaded.
+        """
         auto = self._autos.pop(automation_id)
         self._drop_runs(auto, "automation removed")
-        del self._rings[automation_id]
+        return list(self._rings.pop(automation_id).items)
 
+    @_locked
     def watched(self) -> Watched:
         """The device states and variables the enabled automations need to be told about."""
         states, variables = set(), set()
         for auto in self._autos.values():
             if auto.enabled:
                 for trig in auto.triggers:
-                    if trig.kind == "device":
-                        states.add(trig.key)
-                    elif trig.kind == "variable":
-                        variables.add(trig.key)
+                    if isinstance(trig, ValueTrigger):
+                        (states if trig.kind == "device" else variables).add(trig.key)
         return Watched(frozenset(states), frozenset(variables))
 
+    @_locked
     def traces(self, automation_id: str) -> list:
-        """The kept traces of an automation, oldest first (at most TRACE_LIMIT). KeyError if not loaded."""
-        return list(self._rings[automation_id])
+        """The kept traces of an automation, oldest first (at most TRACE_LIMIT). KeyError if not loaded.
+
+        These are the engine's own objects: a running trace changes as the run goes on. `Trace.to_dict()`
+        gives a copy.
+        """
+        return list(self._rings[automation_id].items)
+
+    @_locked
+    def summary(self, automation_id: str) -> dict:
+        """`kept`, `dropped` (traces that fell off the ring, counted by outcome) and `last_problem`
+        (the most recent `failed` or `engine_error` trace as a dict, or None). KeyError if not loaded."""
+        return self._rings[automation_id].summary()
+
+    def _seed(self, auto: _Automation, carried: set, now) -> None:
+        for trig in auto.triggers:
+            if not isinstance(trig, ValueTrigger) or trig.index in carried:
+                continue
+            try:
+                value = trig.read(self.world)
+            except Exception as exc:  # no baseline: this is how a misspelled state becomes visible
+                self._unknown(auto, trig, f"{trig.label()} could not be read at load: {reason_of(exc)}", now, False)
+                continue
+            for signal in trig.on_value(value, now):
+                if signal.kind == UNKNOWN:
+                    self._unknown(auto, trig, f"{signal.detail} (at load, so it has no baseline)", now, False)
 
     # -- events ----------------------------------------------------------
 
+    @_locked
     def on_device_state(self, device_id: int, state: str, value: Any, now) -> None:
-        self._on_value("device", (device_id, state), value, now)
+        self._event(("device", (device_id, state), value, now))
 
+    @_locked
     def on_variable(self, variable_id: int, value: str, now) -> None:
-        self._on_value("variable", variable_id, value, now)
+        self._event(("variable", variable_id, value, now))
+
+    def _event(self, event: tuple) -> None:
+        if self._depth > 1:  # called from inside a step: handle it after the outermost call finishes
+            self._pending.append(event)
+        else:
+            self._on_value(*event)
+
+    def _drain(self) -> None:
+        handled = 0
+        while self._pending and handled < PENDING_PER_CALL:
+            handled += 1
+            event = self._pending.pop(0)
+            if event[0] == "tick":
+                self._tick(event[1])
+            else:
+                self._on_value(*event)
 
     def _on_value(self, kind: str, key: Any, value: Any, now) -> None:
         for auto in list(self._autos.values()):
-            if not auto.enabled:
-                continue
-            for trig in auto.triggers:
-                if trig.kind == kind and trig.key == key:
-                    self._trigger_value(auto, trig, value, now)
+            if self._live(auto) and auto.enabled:
+                self._guard(auto, now, f"{kind} event", lambda auto=auto: self._value_for(auto, kind, key, value, now))
 
-    def _trigger_value(self, auto: _Automation, trig: _Trigger, value: Any, now) -> None:
-        if trig.hold is not None:
-            self._check_hold(auto, trig, now)  # it may have held for long enough before this event
-        first, prev = trig.prev is _UNSET, trig.prev
-        trig.prev = value
-        if trig.op == "changes":
-            changed = not first and not same_value(prev, value)
-            if trig.hold is None:
-                if changed:
-                    self._fire(auto, dict(trig.base_fired_by(), previous=jsonable(prev), new=jsonable(value)), now)
-            elif changed:
-                trig.phase, trig.since = "timing", now
-        elif trig.hold is None:
-            if not first and trig.holds(value) and not trig.holds(prev):
-                self._fire(auto, dict(trig.base_fired_by(), previous=jsonable(prev), new=jsonable(value)), now)
-        elif not trig.holds(value):
-            trig.phase = "idle"
-        elif trig.phase == "idle":  # also true for a first value that already holds
-            trig.phase, trig.since = "timing", now
-
-    def _check_hold(self, auto: _Automation, trig: _Trigger, now) -> None:
-        if trig.phase == "timing" and now >= trig.since + timedelta(seconds=trig.hold):
-            trig.phase = "idle" if trig.op == "changes" else "fired"
-            self._fire(auto, dict(trig.base_fired_by(), value=jsonable(trig.prev), held_for=trig.item["for"],
-                                  since=trig.since.isoformat()), now)
+    def _value_for(self, auto: _Automation, kind: str, key: Any, value: Any, now) -> None:
+        signals = []
+        for trig in auto.triggers:
+            if isinstance(trig, ValueTrigger) and trig.kind == kind and trig.key == key:
+                signals.extend((trig, signal) for signal in trig.on_value(value, now))
+        self._dispatch(auto, signals, now, one_firing=True)
 
     # -- time ------------------------------------------------------------
 
+    @_locked
     def tick(self, now) -> None:
         """Advance delays, queued runs, `for` timers and time-based triggers to `now`."""
-        for auto in list(self._autos.values()):
-            self._pump(auto, now)
-            if not auto.enabled:
-                continue
-            for trig in auto.triggers:
-                if trig.kind in ("device", "variable"):
-                    if trig.hold is not None:
-                        self._check_hold(auto, trig, now)
-                elif trig.kind == "time":
-                    self._tick_time(auto, trig, now)
-                elif now >= trig.next_due:
-                    due = trig.next_due
-                    period = timedelta(seconds=trig.seconds)
-                    trig.next_due = due + period * ((now - due) // period + 1)  # a late tick fires once
-                    self._fire(auto, dict(trig.base_fired_by(), every=trig.item["every"], due=due.isoformat()), now)
+        if self._depth > 1:
+            self._pending.append(("tick", now))
+        else:
+            self._tick(now)
 
-    def _tick_time(self, auto: _Automation, trig: _Trigger, now) -> None:
-        today = now.date()
-        if trig.done_date == today:
-            return
-        info = dict(trig.base_fired_by(), time=trig.item["time"])
+    def _tick(self, now) -> None:
+        for auto in list(self._autos.values()):
+            if self._live(auto):
+                self._guard(auto, now, "tick", lambda auto=auto: self._tick_auto(auto, now))
+
+    def _tick_auto(self, auto: _Automation, now) -> None:
+        self._pump(auto, now)
+        if auto.enabled:
+            for trig in auto.triggers:
+                self._dispatch(auto, [(trig, signal) for signal in trig.tick(self.world, now)], now, False)
+
+    # -- signals, traces -------------------------------------------------
+
+    def _live(self, auto: _Automation) -> bool:
+        return self._autos.get(auto.id) is auto
+
+    def _guard(self, auto: _Automation, now, where: str, work) -> None:
+        """One automation's unexpected failure is its own `engine_error` trace; the others carry on."""
         try:
-            occurrence = resolve_time(trig.time, self.world, now)
-        except Exception as exc:  # recorded as a trigger_unknown trace, once a day
-            if trig.unknown_date != today:
-                trig.unknown_date = today
-                trace = Trace(auto.id, now, info, auto.spec["then"])
-                trace.outcome, trace.detail = "trigger_unknown", f"could not work out the time: {_reason(exc)}"
-                self._record(trace)
-            return
-        if now < occurrence:
-            return
-        trig.done_date = today
-        if occurrence > trig.floor:
-            self._fire(auto, dict(info, occurrence=occurrence.isoformat()), now)
+            work()
+        except Exception as exc:
+            trace = Trace(auto.id, now, {"kind": "engine", "where": where}, auto.spec["then"])
+            trace.outcome, trace.detail = "engine_error", reason_of(exc)
+            self._add(auto, trace)
+
+    def _add(self, auto: _Automation, trace: Trace) -> None:
+        ring = self._rings.get(auto.id)
+        if ring is not None:
+            ring.add(trace)
+
+    def _finished(self, trace: Trace) -> None:
+        ring = self._rings.get(trace.automation_id)
+        if ring is not None:
+            ring.note(trace)
+
+    def _unknown(self, auto: _Automation, trig, detail: str, now, once_a_day: bool = True) -> None:
+        if once_a_day:
+            if trig.unknown_date == now.date():
+                return
+            trig.unknown_date = now.date()
+        trace = Trace(auto.id, now, trig.base_fired_by(), auto.spec["then"])
+        trace.outcome, trace.detail = "trigger_unknown", detail
+        self._add(auto, trace)
+
+    def _dispatch(self, auto: _Automation, signals: list, now, one_firing: bool) -> None:
+        """Act on what triggers reported. One event makes one firing: the first matching item is recorded."""
+        fired = False
+        for trig, signal in signals:
+            if signal.kind == FIRE:
+                if not (one_firing and fired):
+                    self._fire(auto, signal.info, now)
+                fired = True
+            elif signal.kind == UNKNOWN:
+                self._unknown(auto, trig, signal.detail, now)
+            elif signal.kind == MISSED:
+                trace = Trace(auto.id, now, signal.info, auto.spec["then"])
+                trace.outcome, trace.detail = "missed", signal.detail
+                self._add(auto, trace)
 
     # -- firing and running ----------------------------------------------
 
     def _fire(self, auto: _Automation, fired_by: dict, now) -> None:
+        if not self._live(auto):
+            return
         trace = Trace(auto.id, now, fired_by, auto.spec["then"])
-        verdict, trace.conditions = evaluate(auto.spec.get("if", []), self.world, now)
+        verdict, tree = evaluate(auto.spec.get("if", []), self.world, now)
+        trace.conditions = plain(tree)
         if verdict != TRUE:
             trace.outcome = "conditions_false" if verdict == FALSE else "conditions_unknown"
-            self._record(trace)
+            self._add(auto, trace)
             return
         run = _Run(trace)
         if auto.current is None:
-            auto.current = run
+            auto.current, trace.outcome = run, "running"
         elif auto.mode == "skip":
             trace.outcome, trace.detail = "skipped_busy", "a run of this automation is still in progress"
-            self._record(trace)
+            self._add(auto, trace)
             return
         elif auto.mode == "restart":
             self._abandon(auto.current, "restarted by a newer firing")
-            auto.current = run
+            auto.current, trace.outcome = run, "running"
+        elif len(auto.queue) >= QUEUE_LIMIT:
+            trace.outcome = "skipped_busy"
+            trace.detail = f"a run is in progress and the queue is full ({QUEUE_LIMIT} runs waiting)"
+            self._add(auto, trace)
+            return
         else:
             auto.queue.append(run)
+            trace.outcome = "queued"
+        self._add(auto, trace)
         self._pump(auto, now)
 
     def _pump(self, auto: _Automation, now) -> None:
-        """Advance the current run, then each queued run, until one has to wait."""
-        while auto.current is not None:
-            if not self._advance(auto.current, now):
+        """Advance the current run, then each queued run in order, until one has to wait."""
+        while True:
+            if auto.current is None:
+                if not auto.queue:
+                    return
+                auto.current = auto.queue.pop(0)
+                auto.current.trace.outcome = "running"
+            run = auto.current
+            try:
+                done = self._advance(auto, run, now)
+            except Exception as exc:  # the engine's own failure, not a step's: end this run, keep the others
+                run.trace.outcome, run.trace.detail = "engine_error", reason_of(exc)
+                done = True
+            if not done:
                 return
-            self._record(auto.current.trace)
-            auto.current = auto.queue.pop(0) if auto.queue else None
+            self._finished(run.trace)
+            if auto.current is run:
+                auto.current = None
 
-    def _advance(self, run: _Run, now) -> bool:
+    def _advance(self, auto: _Automation, run: _Run, now) -> bool:
         """Run steps until one fails, a delay has to wait (False) or all are done."""
         steps = run.trace.steps
         while run.idx < len(steps):
+            if run.abandoned:  # replaced or removed while a step was running
+                return True
             rec = steps[run.idx]
             step = rec["step"]
             if "delay" in step:
@@ -268,27 +338,37 @@ class Engine:
                     run.wake = now + timedelta(seconds=parse_duration(step["delay"]))
                 if now < run.wake:
                     return False
-                rec.update(status=STEP_OK, result=f"waited {step['delay']}")
+                run.wake = None
+                rec.update(status=STEP_OK, at=now.isoformat(),
+                           result=f"waited {step['delay']}, resumed {now.isoformat()}")
             else:
                 try:
-                    rec.update(status=STEP_OK, result=self.world.execute(step))
+                    result = self.world.execute(copy.deepcopy(step))
                 except Exception as exc:  # recorded on the step; the run stops and is reported as failed
-                    rec.update(status=STEP_FAILED, error=f"{type(exc).__name__}: {exc}")
-                    run.trace.outcome = "failed"
+                    rec.update(status=STEP_FAILED, at=now.isoformat(), error=f"{type(exc).__name__}: {exc}")
+                    if not run.abandoned:
+                        run.trace.outcome = "failed"
                     return True
+                except BaseException as exc:  # e.g. KeyboardInterrupt: never run this step again, then let it go
+                    rec.update(status=STEP_FAILED, at=now.isoformat(), error=f"interrupted: {type(exc).__name__}")
+                    if not run.abandoned:
+                        run.trace.outcome, run.trace.detail = "failed", f"interrupted by {type(exc).__name__}"
+                    self._finished(run.trace)
+                    if auto.current is run:
+                        auto.current = None
+                    raise
+                rec.update(status=STEP_OK, at=now.isoformat(), result=plain(result))
             run.idx += 1
-        run.trace.outcome = "ran"
+        if not run.abandoned:
+            run.trace.outcome = "ran"
         return True
 
     def _abandon(self, run: _Run, why: str) -> None:
+        run.abandoned = True
         run.trace.outcome, run.trace.detail = "abandoned", why
-        self._record(run.trace)
+        self._finished(run.trace)
 
     def _drop_runs(self, auto: _Automation, why: str) -> None:
         for run in ([auto.current] if auto.current else []) + auto.queue:
             self._abandon(run, why)
         auto.current, auto.queue = None, []
-
-    def _record(self, trace: Trace) -> None:
-        self._rings[trace.automation_id].append(trace)
-

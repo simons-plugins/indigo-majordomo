@@ -18,6 +18,13 @@ class CannotRead(Exception):
         self.reason = reason
 
 
+def reason_of(exc: BaseException) -> str:
+    """Plain text for why a read or step failed: the reason of a `CannotRead`, else the type and message."""
+    if isinstance(exc, CannotRead):
+        return exc.reason
+    return f"{type(exc).__name__}: {exc}"
+
+
 class World(Protocol):
     def read_device_state(self, device_id: int, state: str) -> Any:
         """Return the state's current value, or raise `CannotRead`."""
