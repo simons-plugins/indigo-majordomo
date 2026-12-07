@@ -107,7 +107,7 @@ def test_a_rule_gets_a_relay_device_in_the_majordomo_folder_named_after_it_and_l
     dev = device_of(indigo, "logonly")
     assert dev.name == "Porch light" and dev.deviceTypeId == "automation"
     assert dev.pluginProps["automationId"] == "logonly" and dev.pluginProps["specHash"]
-    assert dev.folderId == indigo.device.folders.getId("Majordomo")
+    assert dev.folderId == next(f.id for f in indigo.devices.folders if f.name == "Majordomo")
     assert dev.states["onOffState"] is True and dev.states["status"] == "on"
     assert dev.states["summary"] == summarise(log_rule(name="Porch light"))
     assert (dev.states["runCount"], dev.states["lastFired"], dev.states["lastResult"]) == (0, "", "")

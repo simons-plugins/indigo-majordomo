@@ -242,20 +242,22 @@ class ManagedDevice(RelayDevice):
 
 
 class FolderCollection(dict):
-    """`indigo.devices.folders`: by id, with `in` and `[]` accepting a name as well."""
+    """`indigo.devices.folders`, and nothing more than the folders page documents (scripting/reference/folders.md):
+    `name in folders` and `id in folders`, and iterating gives folder objects with `id` and `name`. Indexing is by id
+    only (the page does not document a lookup by name). It has no `getId`: the page's `indigo.device.folders.getId`
+    example does not exist on a real server (`indigo.device` has no `folders`: checked live on Indigo 2026.1)."""
 
     def __contains__(self, key):
         return dict.__contains__(self, key) or any(f.name == key for f in self.values())
 
+    def __iter__(self):
+        return iter(list(self.values()))
+
     def __getitem__(self, key):
-        """By id only: the documented lookup by name is `indigo.device.folders.getId(name)`."""
         return dict.__getitem__(self, key)
 
-    def by_name(self, name):
-        for folder in self.values():
-            if folder.name == name:
-                return folder.id
-        raise ValueError("folder not found")
+    def __getattr__(self, name):
+        raise AttributeError(f"indigo.devices.folders has no {name!r} in the documented API")
 
 
 class FakePlugin:
@@ -299,22 +301,7 @@ class DeviceCollection(Collection):
         return iter(list(self.values()))
 
 
-class FolderIds:
-    """`indigo.device.folders`: getId(name), as documented in scripting/reference/folders.md."""
-
-    def __init__(self, owner):
-        self._owner = owner
-
-    def getId(self, name):
-        self._owner.managed.append(("folders.getId", name))
-        return self._owner.devices.folders.by_name(name)
-
-
 class DeviceNamespace(Namespace):
-    @property
-    def folders(self):
-        return FolderIds(self._owner)
-
     """`indigo.device`: the on/off commands record their calls (`indigo.calls`); `create` and `delete`, which only the
     plugin's own device management uses, are recorded in `indigo.managed` instead, and `indigo.fail["device.create"]`
     makes `create` raise."""

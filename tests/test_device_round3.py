@@ -233,3 +233,44 @@ def test_r3_3_a_file_that_is_only_new_is_still_pending_and_the_device_is_left_al
     p2 = new_plugin(indigo, tmp_path, clock, {})
     advance(p2, clock, 0.2, 2)
     assert p2.store.file_state("a.json") == "pending" and status(indigo, "a") == "off"
+
+
+# -- the live bug: finding an existing folder used an API that does not exist ------------------------------------------------
+
+
+def folder_ids(indigo):
+    return [f.id for f in indigo.devices.folders if f.name == "Majordomo"]
+
+
+def test_the_fake_has_no_device_folders_attribute_as_the_real_module_has_none(indigo):
+    with pytest.raises(AttributeError):
+        indigo.device.folders  # noqa: B018
+    with pytest.raises(AttributeError):
+        indigo.devices.folders.getId("x")
+
+
+def test_a_second_device_made_after_the_folder_exists_lands_in_the_folder(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "first", log_rule("first"))
+    add(p, clock, "second", log_rule("second"))
+    new_p = new_plugin(indigo, tmp_path, clock, {"startMode": "on"})  # a fresh manager: it must find the folder
+    settle(new_p, clock)
+    add(new_p, clock, "third", log_rule("third"))
+    folder = folder_ids(indigo)
+    assert len(folder) == 1
+    assert [device_of(indigo, r).folderId for r in ("first", "second", "third")] == folder * 3
+    assert [m for m in indigo.managed if m[0] == "folder.create"] == [("folder.create", "Majordomo")]
+
+
+def test_a_device_found_outside_the_folder_is_not_moved_and_later_devices_are_filed_properly(indigo, tmp_path, clock, caplog):
+    indigo.fail["folder.create"] = RuntimeError("no folders today")
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "early", log_rule("early"))
+    assert device_of(indigo, "early").folderId == 0 and "could not make the device folder" in caplog.text
+    del indigo.fail["folder.create"]
+    p2 = new_plugin(indigo, tmp_path, clock, {"startMode": "on"})
+    settle(p2, clock)
+    add(p2, clock, "late", log_rule("late"))
+    assert device_of(indigo, "early").folderId == 0  # a person may have moved it on purpose: left alone
+    assert device_of(indigo, "late").folderId == folder_ids(indigo)[0]
+    assert not [m for m in indigo.managed if "move" in m[0]]

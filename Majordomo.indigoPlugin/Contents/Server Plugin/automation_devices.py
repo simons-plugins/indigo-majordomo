@@ -593,20 +593,29 @@ class DeviceManager:
         return wanted if wanted not in names else f"{wanted} ({auto_id})"
 
     def _folder(self) -> Optional[int]:
-        """The id of the device folder (the documented lookup by name), made when missing. None (and a warning) when it
-        cannot be: the device is then made outside any folder."""
+        """The id of the device folder, made when missing. Only what the folders page documents is used: `name in
+        indigo.devices.folders`, iterating it (folder objects have `id` and `name`) and `indigo.devices.folder.create`.
+        (`indigo.device.folders.getId`, which that page shows, does not exist on a real server.) None (and a warning)
+        when it cannot be found or made: the device is then made outside any folder."""
         ind = self._ind
         try:
             if self._folder_id is None or self._folder_id not in ind.devices.folders:
-                if FOLDER_NAME in ind.devices.folders:
-                    self._folder_id = ind.device.folders.getId(FOLDER_NAME)
-                else:
-                    self._folder_id = ind.devices.folder.create(FOLDER_NAME).id
+                self._folder_id = self._find_folder()
+                if self._folder_id is None:
+                    try:
+                        self._folder_id = ind.devices.folder.create(FOLDER_NAME).id
+                    except ValueError:  # NameNotUniqueError: it appeared meanwhile
+                        self._folder_id = self._find_folder()
+                        if self._folder_id is None:
+                            raise
             return self._folder_id
         except Exception as exc:
             self._log.warning(f"could not make the device folder {FOLDER_NAME!r} ({type(exc).__name__}: {exc}); "
                               "devices are created outside it")
             return None
+
+    def _find_folder(self) -> Optional[int]:
+        return next((f.id for f in self._ind.devices.folders if f.name == FOLDER_NAME), None)
 
     # -- events from the loop's queue ------------------------------------------------------------------------------
 

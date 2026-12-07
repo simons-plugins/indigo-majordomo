@@ -700,8 +700,7 @@ def test_the_folder_is_found_by_the_documented_lookup(indigo, tmp_path, clock):
     indigo.devices.folder.create("Majordomo")
     p = start(indigo, tmp_path, clock, {"startMode": "on"})
     add(p, clock, "r", log_rule("r"))
-    assert ("folders.getId", "Majordomo") in indigo.managed
-    assert device_of(indigo, "r").folderId == indigo.device.folders.getId("Majordomo")
+    assert device_of(indigo, "r").folderId == next(f.id for f in indigo.devices.folders if f.name == "Majordomo")
     one_answer(p, indigo)
 
 
