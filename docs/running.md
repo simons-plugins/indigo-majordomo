@@ -19,7 +19,8 @@ names starting with a dot, are ignored.
 
 One thread does everything. The Indigo callbacks (`deviceUpdated`, `variableUpdated`) only check whether a
 watched state or variable changed and put the change on a queue. The plugin's loop is the only code that
-calls the engine, the spec store and Indigo commands. Every pass (five a second) it takes the time once,
+calls the engine, the spec store and Indigo commands. (The agent actions run on another thread and read a snapshot
+the loop publishes; see [agent-actions.md](agent-actions.md).) Every pass (five a second) it takes the time once,
 hands the queued changes to the engine, ticks the engine once a second, rescans the folder every 5 seconds,
 writes log lines and updates `status.json`. One Indigo device update that changes several watched states is
 one event, so an automation runs at most once for it. If more than 5000 changes are waiting, the oldest are
@@ -143,7 +144,8 @@ erroring device is treated as an ordinary value. Gate such an automation on a co
 
 ## Not built yet
 
-- Actions an AI agent can call to write, validate, dry-run or explain an automation.
+- Actions an AI agent can call to write, delete, enable, dry-run or explain an automation (the read-only ones
+  exist: see [agent-actions.md](agent-actions.md)).
 - Approval of new or changed automations before they act.
 - The device safety policy (a deny list for locks, doors, alarms).
 - Notify routes other than `log`.

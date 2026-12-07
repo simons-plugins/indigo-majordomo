@@ -51,6 +51,8 @@ wrong for your case, say why in the pull request.
 - Do not use `__file__` in `plugin.py`; it is undefined under Indigo.
 - An action must return quickly, and must return a string, number, bool or
   `None`. A returned dict whose keys are not valid XML names hangs the caller.
+  Agent actions use fixed letters-only keys and put ids in values (see `docs/agent-actions.md`); never call the
+  engine or the store from an action callback, only the loop does.
 - Never write to the Indigo database file (ADR-0002).
 
 **Failing honestly**
