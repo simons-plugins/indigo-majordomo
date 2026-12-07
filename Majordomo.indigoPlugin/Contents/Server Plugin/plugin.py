@@ -24,9 +24,12 @@ except ImportError:  # pragma: no cover - only true outside the Indigo host
 from agent_actions import AgentActions, fail_reply, read_spec_reference
 from agent_snapshot import TraceTexts, build_snapshot
 from automation_devices import DEVICE_TYPE, LEDGER_FILE, DeviceManager, Settings
+from dashboard import build_dashboard
+from dashboard_files import DashboardFiles
 from engine import Engine
 from indigo_world import IndigoReader, IndigoResolver, IndigoWorld
 from problems import Problems
+from run_history import HISTORY_FILE, RunHistory
 from spec_store import SpecStore
 from trace_report import TraceReporter
 
@@ -41,11 +44,23 @@ STATUS_TRACES = 10
 DEVICES_EVERY = 1.0  # the devices are also brought up to date at once when something about them changed
 SNAPSHOT_EVERY = 1.0  # a snapshot is also published at once when a file loads or goes or a problem comes or goes
 MAX_QUEUE = 5000
+DASHBOARD_EVERY = 2.0  # the dashboard data is built this often (it is written only when it changed, or as a heartbeat)
+PAGE_CHECK_EVERY = 60.0  # the installed dashboard page is compared with the bundled one this often
+PAGE_RETRY_EVERY = 30.0  # ... and this often while installing it fails
+HISTORY_SAVE_EVERY = 5.0  # the run history is saved at most this often, and only when it changed
 
 
 def _aware(moment: datetime) -> str:
     """A naive local time with its UTC offset, for the status file."""
     return moment.astimezone().isoformat(timespec="seconds")
+
+
+def _checked(value) -> bool:
+    """A checkbox pref as a bool: Indigo may hand a saved checkbox back as the text "false" (and a pref that was never
+    set, on an install from before it existed, is the default, on)."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "on")
+    return True if value is None else bool(value)
 
 
 def _same(old, new) -> bool:
@@ -83,6 +98,9 @@ class Plugin(indigo.PluginBase):
         self._devices = None  # automation_devices.DeviceManager, set in startup
         self._next_devices = None
         self._agent = None  # AgentActions, set in startup
+        self._history = None  # run_history.RunHistory (the dashboard's "Recently"), set in startup
+        self._dash = None  # dashboard_files.DashboardFiles, set in startup
+        self._next_dashboard = self._next_page = self._next_history_save = None  # monotonic deadlines
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -114,6 +132,7 @@ class Plugin(indigo.PluginBase):
         self._agent = AgentActions(lambda: self._snapshot, resolver, reference, lambda: self._mono(), self.logger,
                                    self.pluginVersion, clock=lambda: self._clock(),
                                    reader_factory=lambda: IndigoReader(indigo))
+        self._start_dashboard(now)
         indigo.devices.subscribeToChanges()
         indigo.variables.subscribeToChanges()
         self._devices.discover(now)
@@ -131,6 +150,12 @@ class Plugin(indigo.PluginBase):
             self._write_status(self._clock(), running=False, force=True)
         except Exception:
             self.logger.exception("could not write the final status.json")
+        self._finish_dashboard(self._clock())
+
+    def closedPrefsConfigUi(self, values_dict, user_cancelled):
+        """The settings dialog closed: look at the dashboard page setting on the next pass (the loop does the work)."""
+        if not user_cancelled:
+            self._next_page = None
 
     def _refresh_watched(self):
         """Called by the store after every single load or removal, and once at startup."""
@@ -143,6 +168,7 @@ class Plugin(indigo.PluginBase):
 
     def _spec_removed(self, auto_id, name, traces, now):
         """The store unloaded a rule: report its traces, and mark its device (which stays)."""
+        self._record_removed(auto_id, name, traces, now)
         try:
             self.reporter.report_removed(auto_id, name, traces, now)
         finally:
@@ -337,6 +363,7 @@ class Plugin(indigo.PluginBase):
         if self._next_status is None or mono >= self._next_status:
             self._next_status = mono + STATUS_CHECK_EVERY
             self._guard("writing status.json", self._write_status, now)
+        self._dashboard_steps(now, mono)  # last: each step is guarded, and none can stop or delay a rule
 
     def _handed(self, now):
         self._last_now = now if self._last_now is None else max(self._last_now, now)
@@ -479,3 +506,103 @@ class Plugin(indigo.PluginBase):
             handle.write(document)
         os.replace(temp, path)
         self._status_text, self._status_mono = text, mono
+
+    # -- dashboard (docs/dashboard.md): a page in Web Assets and a data file it polls ---------------------------
+
+    def _start_dashboard(self, now):
+        """Load the run history and make the file helper. Nothing here may stop startup."""
+        try:
+            self._history = RunHistory(os.path.join(self._prefs_folder, HISTORY_FILE))
+            failure = self._history.load(now)
+            if failure:
+                self.problems.failed("run history", failure, now)
+        except Exception as exc:
+            self._history = None
+            self.problems.failed("run history", f"the run history could not be set up: {type(exc).__name__}: {exc}",
+                                 now, exc)
+        try:
+            self._dash = DashboardFiles(indigo.server.getInstallFolderPath(), getattr(self, "pluginFolderPath", None),
+                                        self.logger)
+        except Exception as exc:
+            self._dash = None
+            self.problems.failed("dashboard", f"the dashboard could not be set up: {type(exc).__name__}: {exc}", now,
+                                 exc)
+
+    def _dashboard_steps(self, now, mono):
+        if self._history is not None and self.store is not None:
+            self._guard("recording run history", self._record_history, now)
+            if self._history.dirty and (self._next_history_save is None or mono >= self._next_history_save):
+                self._next_history_save = mono + HISTORY_SAVE_EVERY
+                self._guard("saving run history", self._save_history, now)
+        if self._dash is None:
+            return
+        if self._next_page is None or mono >= self._next_page:
+            self._next_page = mono + PAGE_RETRY_EVERY  # replaced by the longer wait below when it works
+            self._guard("installing the dashboard page", self._install_page, now)
+        if self._next_dashboard is None or mono >= self._next_dashboard:
+            self._next_dashboard = mono + DASHBOARD_EVERY
+            self._guard("writing the dashboard data", self._write_dashboard, now)
+
+    def _record_history(self, now):
+        texts, live = self.store.loaded_texts(), set()
+        loaded = self.store.loaded()
+        for auto_id, info in loaded.items():
+            try:
+                traces = self.engine.traces(auto_id)
+            except KeyError:
+                continue
+            live.update(id(t) for t in traces)
+            self._history.ingest(auto_id, info.get("name") or auto_id, traces, texts.get(auto_id))
+        self._history.forget_except(live, set(loaded))
+
+    def _record_removed(self, auto_id, name, traces, now):
+        """The traces of a rule the store just unloaded, before they are lost. Never raises."""
+        if self._history is None:
+            return
+        try:
+            self._history.ingest(auto_id, name or auto_id, traces, None)
+        except Exception as exc:
+            self.problems.failed("recording run history", f"recording run history failed: "
+                                 f"{type(exc).__name__}: {exc}", now, exc)
+
+    def _save_history(self, now):
+        self._history.save(now)
+        self.problems.ok("run history", now)  # a load problem clears once the new file is written
+
+    def _install_page(self, now):
+        self._dash.sync_page(_checked(self.pluginPrefs.get("manageDashboard")))
+        self._next_page = self._mono() + PAGE_CHECK_EVERY
+
+    def _dashboard_document(self, now, running):
+        """The dashboard data from what the loop already knows; None before the first snapshot exists."""
+        snapshot = self._snapshot
+        if snapshot is None:
+            return None
+        view = self._devices.view(self.engine)
+        names = {auto_id: rule.name for auto_id, rule in self._devices.rules.items()}
+        history = self._history
+        return build_dashboard(
+            snapshot=snapshot, view=view, names=names, records=history.records if history else [], now=now,
+            running=running, plugin_version=self.pluginVersion,
+            history_lost=history.lost_notice(now) if history else None,
+            plugin_problems=self.problems.current())
+
+    def _write_dashboard(self, now):
+        document = self._dashboard_document(now, True)
+        if document is not None:
+            self._dash.write_data(document, self._mono())
+
+    def _finish_dashboard(self, now):
+        """At shutdown: the last runs, the history on disk, and the data file saying the plugin is not running."""
+        for label, step in (("record the last runs", lambda: self._history and self._record_history(now)),
+                            ("save the run history", lambda: self._history and self._history.save(now)),
+                            ("write the final dashboard data", self._write_final_dashboard)):
+            try:
+                step()
+            except Exception:
+                self.logger.exception(f"could not {label}")
+
+    def _write_final_dashboard(self):
+        document = self._dashboard_document(self._clock(), False) if self._dash is not None else None
+        if document is not None:
+            self._dash.write_data(document, self._mono(), force=True)

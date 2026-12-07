@@ -40,4 +40,11 @@
     <Field id="namePrefixHelp" type="label" fontSize="small" fontColor="darkgray">
         <Label>Put before the name of every automation's Indigo device, so it is not mistaken for a real device (a person or an assistant can tell "Rule: Porch light on" from "Porch light"). Leave blank for no prefix. Existing devices are renamed once; a name you change by hand afterwards is kept.</Label>
     </Field>
+    <Field id="manageDashboard" type="checkbox" defaultValue="true">
+        <Label>Dashboard page:</Label>
+        <Description>Install and update the dashboard page</Description>
+    </Field>
+    <Field id="manageDashboardHelp" type="label" fontSize="small" fontColor="darkgray">
+        <Label>A read-only page showing your rules and what they did recently. Open it at http(s)://&lt;your Indigo server&gt;/static/pages/majordomo.html (Indigo's web server asks you to sign in). Unticked, the plugin does not copy or touch the page; a copy already installed is left alone. The data the page reads is written either way.</Label>
+    </Field>
 </PluginConfig>

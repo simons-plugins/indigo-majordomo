@@ -686,7 +686,8 @@ def test_the_config_dialog_explains_each_menu_with_a_label_field_not_a_descripti
     import xml.etree.ElementTree as ET
     root = ET.parse(os.path.join(os.path.dirname(automation_devices.__file__), "PluginConfig.xml")).getroot()
     fields = list(root.iter("Field"))
-    assert not list(root.iter("Description"))
+    # <Description> is documented only for checkboxes (plugin-dev/reference/xml/configui/checkbox.md)
+    assert not [d for f in fields if f.get("type") != "checkbox" for d in f.iter("Description")]
     menus = [f for f in fields if f.get("type") == "menu"]
     labels = {f.get("id"): f for f in fields if f.get("type") == "label"}
     assert [m.get("id") for m in menus] == ["startMode", "changeMode", "variablesControl"]
