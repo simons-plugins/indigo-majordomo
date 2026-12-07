@@ -184,7 +184,7 @@ def missed_text(record: dict) -> str:
     info = record.get("missed") or {}
     due = _clock_text(info.get("due"))
     if info.get("kind") == "stopped" and due:
-        return f"due {due} while Majordomo was stopped; no run is recorded"
+        return f"due {due} while Majordomo was stopped or stalled; no run is recorded"
     return f"due {due or 'earlier'}, before run history began; it may have run"
 
 

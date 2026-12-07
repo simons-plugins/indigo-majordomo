@@ -49,7 +49,8 @@ One column on a phone, the same page wider on a desktop.
   rule already ran). The dashboard judges it from the saved run history, once, when it is recorded, and keeps that wording:
   - a firing of the rule is recorded from the due time to a minute after it: no row at all, the existing row tells the story;
   - no such record, and the history (and the rule in it) began at or before the due time: **"due 12:00 while Majordomo was
-    stopped; no run is recorded"**, shown with a warning;
+    stopped or stalled; no run is recorded"**, shown with a warning (the engine reports a late due time the same way
+    whether the plugin was stopped or was running and noticed it late, so the row does not claim which);
   - the history began after the due time, or was lost: **"due 12:00, before run history began; it may have run"**, shown
     muted like "checked, did nothing"; if the due time is not known, "due earlier, before run history began; it may have
     run".
