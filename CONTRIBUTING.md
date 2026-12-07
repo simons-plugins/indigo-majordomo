@@ -53,6 +53,9 @@ wrong for your case, say why in the pull request.
   A returned dict whose keys are not valid XML names hangs the caller, so a dict reply has fixed, letters-only keys
   and never an id or other user text as a key (ids are values, in a list of objects; see
   `docs/agent-actions.md`). Never call the engine or the store from an action callback, only the loop does.
+- Every Indigo callback, including the on/off, `deviceDeleted`, `deviceStartComm` and menu callbacks of the automation
+  devices, only filters and enqueues; the loop does the work. Write a device state only when its value changed, with
+  keyword arguments (the third positional argument of `updateStateOnServer` is not the display value).
 - Never write to the Indigo database file (ADR-0002).
 
 **Failing honestly**

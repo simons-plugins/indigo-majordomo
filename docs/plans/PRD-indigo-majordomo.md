@@ -121,11 +121,16 @@ the first real example, `examples/coffee-tank-refilled.json`.
 
 ## 7. Visibility in Indigo
 
-Each automation is a plugin device, created by the plugin:
-- on/off is enabled/disabled
-- states: `lastFired`, `lastResult`, `runCount`, `consecutiveFailures`,
-  `approvalState`, `connected`-style health for unresolved references
-- deleting the device does not delete the spec silently; the plugin reports the mismatch
+Each automation is a plugin device (a relay), created by the plugin in a device folder "Majordomo", named after the
+automation and linked to its spec by the automation id in its props. Built in the device slice; see ADR-0004.
+- on/off is the switch: on means the rule may run. A rule runs only when its spec says `enabled` and its device is on.
+- a status with four values: on, off, waiting to be switched on, problem. "Waiting" is an off device the plugin
+  itself switched off (or created off) and nobody has switched on since.
+- states: a one-line plain-English summary, `lastFired`, `lastResult`, `runCount`, whether the spec is enabled
+  (`consecutiveFailures` and unresolved-reference health are not built yet)
+- deleting the device stops the rule and the plugin reports the mismatch (log and `status.json`); the spec file is
+  untouched and the device is not recreated by itself. A menu item recreates missing devices, off and waiting.
+- a removed spec leaves its device, marked problem and off; a second menu item removes such devices.
 
 ## 8. Safety
 
@@ -135,9 +140,12 @@ This is the selling point against HA, so it is a v1 requirement, not polish.
   controllers, alarm panels and anything carrying `MCPMustConfirm`; the user
   can widen or narrow it. The check lives at the single apply boundary, not
   in each caller.
-- **Approval**: an automation an agent creates or changes starts in a
-  `pending` state and does not act until approved. Where approval happens
-  (dashboard, Indigo device, or auto-approve for low-risk targets) is open (§13).
+- **Approval, as a soft gate first**: an automation an agent creates or changes is
+  switched off ("waiting to be switched on") when it controls devices, and does not act until its Indigo device is
+  switched on, which any client can do (ADR-0004; the plugin's settings choose the rule). It is soft because Indigo
+  cannot tell a person's tap from an agent's call: it makes switching on a separate, visible, logged act, not a defence
+  against a hostile caller. A **hard gate** (a one-time code sent to the phone, which the agent cannot read) is a later
+  option once notify routes exist.
 - **Runaway guards**: per-automation rate limit, loop detection when an
   automation's action fires its own `when`, auto-disable after repeated failures.
 - **Unknown is not false**: a device that cannot be read makes a condition
@@ -184,21 +192,25 @@ Protect do. Shows: automations and their state, recent traces, pending
 approvals with a readable summary and a diff against the previous version.
 Any handler behind it must return immediately; nothing slow runs in an IWS request.
 
-Layout and approval interaction to be discussed before building.
+Layout to be discussed before building. Approval is the device switch of §7 (ADR-0004); the dashboard shows it and can
+use the one-line summary each rule has.
 
 ## 12. Milestones
 
 - **M0** Skeleton plugin that installs and loads, with tests and repo docs.
 - **M1** Engine: device-state and time `when`, `if`, device and variable
   `then`, validation, traces. Specs edited by hand.
-- **M2** Agent surface (§9), explain, versions, rollback.
-- **M3** Safety policy and approval flow (§8).
-- **M4** Dashboard (§11).
+- **M2** Agent surface (§9), explain, versions, rollback. The read-only actions and the dry run are built.
+- **M2b** Each automation as an Indigo device, with start-mode settings and a plain-English summary (§7, ADR-0004).
+- **M3** A read-only dashboard (§11).
+- **M4** Write actions (`apply`, `delete`, `enable`, `versions`, `rollback`), validated at one boundary.
+- **M5** The safety policy and the hard approval gate (§8).
 
 ## 13. Open questions
 
 1. Vocabulary: call each automation a "standing order" in the UI and docs, or keep "automation".
-2. Where approval happens, and whether low-risk automations auto-approve.
+2. Approval starts as the soft gate of ADR-0004 (the device switch, with settings for which rules start off). Whether
+   to add a hard gate (a one-time code sent to the phone) once notify routes exist is open.
 3. Whether the spec folder should be a git repository the plugin commits to.
 4. Notification: which plugin action is the default (Pushover, dom.io push).
 5. Whether to offer an import that reads an existing native trigger's decoded

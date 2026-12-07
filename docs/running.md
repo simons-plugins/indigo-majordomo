@@ -77,6 +77,58 @@ Files in the folder that are not loaded for a reason other than a problem in the
 `.json` (so `A.JSON` and `a.json.bak` are ignored), a directory, a file that is not a regular file. Names that
 start with a dot or end with `~` or `.tmp` are ignored silently.
 
+## Automation devices
+
+Each automation has an Indigo device, made by the plugin in a device folder named "Majordomo" and named after the
+automation (a name already taken gets the automation id added). Any Indigo client, trigger, schedule or control page can
+switch it. The decision behind it is [ADR-0004](adr/0004-each-automation-is-an-indigo-device-with-a-soft-gate.md).
+
+**What on means.** A rule runs only when its spec says `enabled` (the default) **and** its device is on. A spec with
+`enabled: false` never runs, whatever the device says; the device shows "on (disabled in its spec)" so a person
+switching it on is not misled.
+
+**Status** (the display state): `on`, `off`, `waiting to be switched on`, `problem`. Waiting is an off device that the
+plugin switched off (or created off) and nobody has switched on since; one a person switched off is plain `off`. Problem
+means the spec file is gone or no longer loads, or the device was deleted. The relay's on/off is true only for `on`. Other
+states: `summary` (one plain-English line, such as "At 09:00 on weekdays: turn off Kitchen lights and Hall lights."),
+`specEnabled`, `lastFired`, `lastResult`, `runCount` (written at most every 10 seconds per rule, and only for firings that
+started a run; a firing whose conditions were false does not touch the device). Only values that changed are written.
+
+**Settings** (Plugins, Majordomo, Configure):
+
+| Setting | Choices | Default |
+|---|---|---|
+| New automations | start on / start off / start off only if they control devices | off only if they control devices |
+| Changed automations | keep their state / switch off / switch off only if they now control devices | switch off only if they now control devices |
+| Setting a variable | counts as controlling devices / does not count | counts |
+
+A rule **controls devices** when it has any step other than `log`, `notify` or `delay` (device steps, action groups and
+other plugins' actions always count; a variable write counts per the third setting). **Changed** means the file was
+reloaded with different text (a hash of the text is kept in the device); a touch with the same text and a plugin restart
+are not changes, and an edit made while the plugin was off is one. When the plugin switches a rule off under these
+settings, the device becomes `waiting` and the log says which rule and why. Switching a rule on or off is logged too.
+
+**The first run of this version.** Rules already present get devices that start **on**, whatever the settings say, so
+nothing you rely on stops. The settings apply to rules added or changed afterwards. The plugin keeps
+`automation-devices.json` next to `status.json` to know which is which, and it survives a crash part-way (a rule's entry
+is written before its device is made). Do not delete it; if it is lost while devices exist, the plugin takes the first run
+as done.
+
+**A device that cannot be created** is a reported problem. The rule does not run until it has a device, except during the
+first run, where a rule that was already running keeps running; creation is tried again every few seconds.
+
+**Deleting a device** stops the rule, and the plugin reports the mismatch (log, `problems`, and `device_mismatches` in
+`status.json`). The spec file is untouched, and the device is **not** recreated by itself. The menu item Plugins, Majordomo,
+Recreate Missing Automation Devices makes it again, switched off and waiting.
+
+**A removed spec file** does not delete its device (triggers or control pages may refer to it): the device is marked
+`problem` and off. If the file comes back the rule is `waiting`. Remove Devices of Deleted Automations deletes the devices
+whose spec is gone.
+
+The device callbacks only put an event on the queue; the loop writes the states and tells the engine, so a switch takes
+effect within a fifth of a second. The plugin's own state writes arrive back as device updates, which are ignored unless a
+rule watches that device state (a rule may watch another rule's device, as it may watch any device).
+
 ## Persistent problems
 
 A problem that repeats every pass (a failing tick, a folder that cannot be read, an unreadable file) is not
@@ -124,8 +176,9 @@ written once more with `running` false. Fields:
 | `folder`, `folder_error` | the automations folder, and why it cannot be listed (null when it can) |
 | `problems` | the current persistent problems: `key`, `message`, `since`, `count`. A problem stays listed until it has stayed clear for 10 minutes, and one that comes back in that time continues the old entry |
 | `ignored_files` | files not loaded for a reason other than a problem in the spec: `file`, `reason` |
-| `automations` | per loaded automation: `file`, `enabled`, the engine's `summary` (kept and dropped trace counts, the last problem, whether it is tripped) and its last 10 traces. An entry that could not be built is `{"error": ...}` and the others are still written |
+| `automations` | per loaded automation: `file`, `enabled`, `switch` (`on`, `off`, `waiting`, `problem` or `none`: no device), `device_id` (0 for none), `plain_english` (the one-line summary), the engine's `summary` (kept and dropped trace counts, the last problem, whether it is tripped) and its last 10 traces. An entry that could not be built is `{"error": ...}` and the others are still written |
 | `failed_files` | files that failed to load: `file`, `since`, and the `problems` with their path in the spec |
+| `device_mismatches` | rules whose device is missing or whose spec is gone: `automation`, `name`, `problem`, `device_id` |
 
 Every time the plugin writes itself (`written_at`, `started_at`, `last_drop_at`, `problems[].since`,
 `failed_files[].since`) carries a UTC offset. Times inside traces come from the engine and are naive local time.
@@ -146,10 +199,9 @@ erroring device is treated as an ordinary value. Gate such an automation on a co
 
 - Actions an AI agent can call to write, delete or enable an automation (the read-only ones, including the
   `explain` dry run, exist: see [agent-actions.md](agent-actions.md)).
-- Approval of new or changed automations before they act.
+- A hard approval gate (a code the agent cannot read); the device switch is a soft gate.
 - The device safety policy (a deny list for locks, doors, alarms).
 - Notify routes other than `log`.
-- Automations as Indigo devices, with their own states.
 - Persistence of engine state: a restart re-reads baselines, and `for` timers start again.
 - Checking that a plugin action id exists (only the plugin is checked).
 - A watched device or variable being deleted: nothing notices, and the automation simply stops seeing changes.

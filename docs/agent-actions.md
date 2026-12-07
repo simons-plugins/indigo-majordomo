@@ -103,6 +103,15 @@ the others are still listed), and the summary: `tripped` (the runaway breaker st
 kept), `dropped` (a list of `outcome`, `count` for traces that fell off), `lastProblem` and `lastTrace`, each an
 object with `outcome`, `detail`, `when` (all empty when there is none; `when` is naive local time).
 
+Each automation also carries what its Indigo device says (see [running.md](running.md#automation-devices)): `switch`
+(`on`: the device is on and the rule may run; `off`: a person switched it off; `waiting`: the plugin switched it off, or
+made it off, and nobody has switched it on since; `problem`: the spec file is gone or no longer loads, or the device was
+deleted; `none`: the rule has no device, for example one that could not be created), `deviceId` (0 when there is none) and
+`summaryLine`, one plain-English line made by fixed code (at most 200 characters, ending in `...` when cut), such as
+`At 09:00 on weekdays: turn off Kitchen lights and Hall lights.` A rule runs only when `enabled` is true **and** `switch`
+is `on`; `enabled: false` in the spec wins over the device. (In `get` the object called `summary` is the trace summary, so
+the line has its own key, `summaryLine`.)
+
 ```json
 {"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "stale": false, "pluginVersion": "2026.2.0",
  "startedAt": "2026-12-07T12:00:00+00:00",
@@ -126,8 +135,8 @@ While the plugin is still loading its files, the same call is:
 ## `get`
 
 Prop `id` (required): an automation id from `list`. Keys: `snapshotAt`, `startedAt`, `stale`, `id`, `name`,
-`enabled`, `file`, `loadedAt`, `summary` (the same object as in `list`, without `id`, `name`, `enabled`, `file`, `error`) and `specJson`, the
-text of the file as it was loaded.
+`enabled`, `file`, `loadedAt`, `switch`, `deviceId` and `summaryLine` (as in `list`), `summary` (the same object as in
+`list`, without `id`, `name`, `enabled`, `file`, `error`) and `specJson`, the text of the file as it was loaded.
 
 ```json
 {"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "startedAt": "2026-12-07T12:00:00+00:00",
@@ -232,10 +241,11 @@ Keys of the reply, after `ok` and `error` (all always present):
 | `snapshotAt`, `startedAt`, `stale` | as in `get`; empty for a `spec`, which is not read from the snapshot |
 | `source` | `loaded` (an `id`) or `spec` |
 | `id`, `name`, `enabled`, `tripped` | the automation. `tripped` is only known for a loaded one |
+| `switch`, `summaryLine` | the state of the rule's device (as in `list`; empty for a `spec` that is not loaded, which has no device yet) and its one-line summary |
 | `at`, `atAssumed` | the time used, and whether it came from the `at` prop |
 | `verdict` | the `if` tree as the engine evaluates it: `true`, `false` or `unknown` |
-| `wouldAct` | true only when the verdict is `true` and the automation is enabled and not tripped. Unknown is never true |
-| `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `disabled` or `tripped`, the engine's own words |
+| `wouldAct` | true only when the verdict is `true` and the automation is enabled, not tripped, and (for a loaded one) its device is on. Unknown is never true |
+| `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `disabled`, `tripped`, or for a loaded rule whose device is not on `switched_off`, `waiting`, `problem` or `no_device`. The conditions are still evaluated and `verdict` says what they would be; a rule that is not on does not run whatever they say, and its time clauses give no `nextFire` |
 | `summary` | the answer as a sentence. It also says when device and variable values are as read now while `at` was given, and when the snapshot that `enabled` and `tripped` came from is stale |
 | `whenJson` | JSON text, a list with one object per `when` item (below) |
 | `conditionsJson` | JSON text, the `if` tree (calendar nodes: see below the table): each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |

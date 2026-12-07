@@ -9,4 +9,6 @@ An Accepted ADR is never edited; a new ADR supersedes it.
 * [ADR-0002](0002-automations-are-text-specs-owned-by-the-plugin.md) - Automations are text specs owned and run by the plugin (accepted)
 * [ADR-0003](0003-no-llm-inside-the-plugin.md) - The plugin makes no LLM calls; the user's own AI client authors (accepted)
 
+* [ADR-0004](0004-each-automation-is-an-indigo-device-with-a-soft-gate.md) - Each automation is an Indigo device, and its switch is a soft gate (accepted)
+
 <!-- adrlogstop -->
