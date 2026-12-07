@@ -192,8 +192,12 @@ Protect do. Shows: automations and their state, recent traces, pending
 approvals with a readable summary and a diff against the previous version.
 Any handler behind it must return immediately; nothing slow runs in an IWS request.
 
-Layout to be discussed before building. Approval is the device switch of §7 (ADR-0004); the dashboard shows it and can
-use the one-line summary each rule has.
+**Status: the read-only part is built** (ADR-0006, `docs/dashboard.md`): a static page in Web Assets fed by a data file
+the plugin writes on its worker loop, with no handler behind it. It shows each rule's state and plain-English summary,
+what is waiting to be switched on, and recent runs with their detail, and keeps the run history across restarts.
+Approval is the device switch of §7 (ADR-0004); the page shows it. Pending approvals with a diff against the previous
+version wait for the write actions (M4).
+
 
 ## 12. Milestones
 
@@ -202,7 +206,7 @@ use the one-line summary each rule has.
   `then`, validation, traces. Specs edited by hand.
 - **M2** Agent surface (§9), explain, versions, rollback. The read-only actions and the dry run are built.
 - **M2b** Each automation as an Indigo device, with start-mode settings and a plain-English summary (§7, ADR-0004).
-- **M3** A read-only dashboard (§11).
+- **M3** A read-only dashboard (§11). Built.
 - **M4** Write actions (`apply`, `delete`, `enable`, `versions`, `rollback`), validated at one boundary.
 - **M5** The safety policy and the hard approval gate (§8).
 

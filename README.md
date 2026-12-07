@@ -90,6 +90,13 @@ readable so that you can check what it wrote.
 | Validate a file | Every problem at once, each with its location and how to fix it |
 | Explain (dry run) | "What would this do now, at 23:00, or if this sensor read 5?", with nothing executed |
 
+**A read-only page shows it all**
+
+- Your rules in plain English, with what is waiting for you, and what ran recently and why: what set each run off, each
+  condition's verdict, what each step did. Open it at
+  `http(s)://<your Indigo server>/static/pages/majordomo.html`. It has no controls, and the plugin installs it for you.
+  See [the dashboard](docs/dashboard.md).
+
 **It is careful**
 
 - A file that refers to a device, state or variable that does not exist is refused,
@@ -118,10 +125,9 @@ readable so that you can check what it wrote.
 
 In this order:
 
-1. **A page that shows your automations in plain English**, with their recent runs.
-2. **Saving from the assistant**: create, change, delete and roll back, so an
+1. **Saving from the assistant**: create, change, delete and roll back, so an
    assistant can author an automation end to end.
-3. **More notification routes**, and a stricter approval option for sensitive setups.
+2. **More notification routes**, and a stricter approval option for sensitive setups.
 
 Not planned: a visual rule editor, and creating or editing Indigo's own triggers
 and schedules. Majordomo does its own watching and leaves yours alone.
@@ -143,6 +149,8 @@ You need Indigo with plugin API 3.6 or later. It is developed and tested on Indi
    and the Indigo event log says whether it loaded or why it was refused. The
    [examples](examples/) are a starting point; their device ids are made up, so
    change them to yours.
+5. Open the dashboard at `http(s)://<your Indigo server>/static/pages/majordomo.html`
+   (Indigo's web server asks you to sign in). The plugin installs the page itself.
 
 **With an assistant.** The six requests above are ordinary Indigo plugin actions, so
 any MCP server that can run a plugin's actions can reach them.
