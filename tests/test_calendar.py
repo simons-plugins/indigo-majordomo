@@ -562,3 +562,9 @@ def test_none_found_says_it_may_hold_later_and_a_nearer_match_is_found(world, in
     assert far["nextCalendarFireReason"] == "none in the next 366 days after 2027-08-14; it may hold later"
     nearer = whens(ok(world, indigo, spec=friday13, at="2028-08-14T10:00"))[0]
     assert nearer["nextCalendarFire"] == "2028-10-13T09:00:00" and nearer["nextCalendarFireReason"] == ""
+
+
+@pytest.mark.parametrize("name", DAYS)
+def test_29_february_on_every_weekday_is_accepted_so_the_span_covers_a_whole_cycle(name):
+    assert problems({"calendar": {"weekday": [name], "monthday": [29], "month": ["feb"]}}) == []
+    assert problems({"calendar": {"weekday": [name], "between": {"from": "02-29", "to": "02-29"}}}) == []
