@@ -94,16 +94,31 @@ Identical `after` and `before` is an error: the window would be empty.
 
 Full detail in [engine.md](engine.md). What an author needs to know:
 
-- **Baseline.** The first value the engine sees for something is a baseline and
-  never fires a plain `when`. An automation fires on a change, not on a state.
+- **Baseline.** When an automation is loaded, the engine reads each device state and
+  variable it watches once and treats the value as the first value seen. A `when` never
+  fires from that first value. An automation fires on a change, not on a state. A value
+  that cannot be read at load is reported by a `trigger_unknown` trace (this is how a
+  misspelled state shows up).
 - **Fire once.** `above 5` fires when the value crosses 5, not on every reading
   above 5. It fires again only after the value has been at or below 5 and crosses again.
+  One event that matches several `when` items causes one firing.
+- **Unknown is not "stopped holding".** A reading that is not a usable number (None, NaN,
+  non-numeric text, a bool) is ignored by `above`, `below`, `at_least` and `at_most`: it
+  neither fires nor re-arms nor cancels a `for` timer, and a `trigger_unknown` trace
+  names it (at most once a day).
 - **`for`.** The timer starts when the comparison starts to hold and is cancelled if
-  it stops holding. If the first value seen already holds, the timer starts then.
-  With `changes`, it fires after no further change for the duration.
-- **Time.** A `time` fires once a day. A time that passed before the automation
-  was loaded is not fired late. If sunrise or sunset cannot be read, the trigger
-  does not fire and a `trigger_unknown` trace says so.
+  it stops holding. If the value at load already holds, the timer starts then. Before
+  firing, the engine reads the value again: still holding fires, no longer holding
+  cancels, unreadable waits and says so. With `changes`, it fires after no further change
+  for the duration. Replacing an automation keeps the timer of an identical `when` item.
+- **Time.** A `time` fires once a day if the engine sees it within 15 minutes of when it
+  was due. Later than that it is recorded as `missed` and does not fire. A time that
+  passed before the automation was loaded neither fires nor counts as missed. If sunrise
+  or sunset cannot be read, the trigger does not fire and a `trigger_unknown` trace says so.
+- **Time windows.** `after` is inclusive, `before` exclusive. A window with both ends wraps
+  past midnight when the nominal `after` is later than the nominal `before` (a clock time is
+  itself, sunrise counts as 06:00 and sunset as 18:00). `after sunset, before 21:00` is
+  a same-day window, and is empty (false) on a day when sunset is 21:00 or later.
 - **Unknown is not false.** An `if` item that cannot be read or compared is
   "unknown": `not` of unknown is unknown, `all` is false if any item is false
   and otherwise unknown if any is, `any` is true if any item is true and
@@ -111,7 +126,13 @@ Full detail in [engine.md](engine.md). What an author needs to know:
 - **Step failure.** If a step fails the remaining steps do not run and the trace
   shows which step failed and why.
 - **`mode`.** Matters only when a `delay` keeps a run open: `skip` ignores the new
-  firing, `restart` abandons the open run, `queue` runs the new one afterwards.
+  firing, `restart` abandons the open run, `queue` runs the new one afterwards (first in,
+  first out, at most 10 waiting; more are recorded `skipped_busy`).
+- **Traces.** Every firing leaves a trace with an `outcome`: `running`, `queued`, `ran`,
+  `conditions_false`, `conditions_unknown`, `failed`, `skipped_busy`, `abandoned`,
+  `trigger_unknown`, `missed` or `engine_error`. A run is visible from the moment it starts.
+- **Clock.** Durations (`delay`, `for`, `every`) follow the wall clock the engine is given, so
+  a delay that spans a daylight-saving change is an hour out.
 
 ## Checks against Indigo
 
