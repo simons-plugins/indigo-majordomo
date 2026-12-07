@@ -22,6 +22,7 @@ import re
 from datetime import datetime
 from typing import Callable, Optional
 
+from describe import summarise
 from engine import TRACE_LIMIT
 from explain import ExplainWorld, NOTHING_ASSUMED, explain, live_values_used, parse_assume, parse_at
 from reference_validation import LOOKUP_FAILED, check_references
@@ -46,14 +47,14 @@ _EMPTY = {
              "pendingFiles": [], "failedFileCount": 0, "failedFiles": [], "ignoredFiles": [], "problemCount": 0,
              "problems": []},
     "get": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "name": "", "enabled": False, "file": "",
-            "loadedAt": "", "summary": _SUMMARY, "specJson": ""},
+            "loadedAt": "", "switch": "", "deviceId": 0, "summaryLine": "", "summary": _SUMMARY, "specJson": ""},
     "traces": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "loadedAt": "", "total": 0,
                "returned": 0, "tracesJson": "[]"},
     "validate": {"valid": False, "referencesChecked": False, "replaces": False, "fileName": "",
                  "problemCount": 0, "problems": [], "notChecked": []},
     "explain": {"snapshotAt": "", "startedAt": "", "stale": False, "source": "", "id": "", "name": "",
                 "enabled": False, "tripped": False, "at": "", "atAssumed": False, "verdict": "", "wouldAct": False,
-                "outcome": "", "summary": "", "whenJson": "[]", "conditionsJson": "{}", "stepsJson": "[]",
+                "outcome": "", "switch": "", "summaryLine": "", "summary": "", "whenJson": "[]", "conditionsJson": "{}", "stepsJson": "[]",
                 "inputs": [], "unusedAssumptions": [], "problemCount": 0, "problems": [], "notChecked": []},
 }
 
@@ -230,7 +231,7 @@ class AgentActions:
         automations = []
         for e in snap.entries:
             item = {"id": e.id, "name": e.name, "enabled": e.enabled, "file": e.file, "loadedAt": e.loaded_at,
-                    "error": e.error}
+                    "error": e.error, "switch": e.switch, "deviceId": e.device_id, "summaryLine": e.summary_line}
             item.update(_summary(e))
             automations.append(item)
         failed = [{"file": f.file, "since": f.since, "problems": [{"path": p, "kind": k, "message": m}
@@ -247,7 +248,8 @@ class AgentActions:
     def _get(self, props) -> dict:
         entry, meta = self._entry(props)
         return dict(meta, id=entry.id, name=entry.name, enabled=entry.enabled, file=entry.file,
-                    loadedAt=entry.loaded_at, summary=_summary(entry), specJson=entry.spec_text)
+                    loadedAt=entry.loaded_at, switch=entry.switch, deviceId=entry.device_id,
+                    summaryLine=entry.summary_line, summary=_summary(entry), specJson=entry.spec_text)
 
     def _traces(self, props) -> dict:
         entry, meta = self._entry(props)
@@ -341,15 +343,18 @@ class AgentActions:
         if auto_id is not None:
             entry, meta = self._entry(props)
             data, problems = self._structure(entry.spec_text, "explain")
-            enabled, tripped, source = entry.enabled, entry.tripped, "loaded"
+            enabled, tripped, source, switch = entry.enabled, entry.tripped, "loaded", entry.switch
             skipped = [{"path": "(document)", "reason": "references were not checked against Indigo (use validate); "
                                                          "one that cannot be read shows as an unknown condition"}]
         else:
             data, problems = self._structure(spec_text, "explain")
             if not problems:
                 problems, _ = self._reference_problems(data)
-            enabled, tripped, source = data.get("enabled", True) if not problems else True, False, "spec"
+            enabled, tripped, source, switch = data.get("enabled", True) if not problems else True, False, "spec", None
             skipped = [] if problems else _skipped_by_design(data)
+            skipped.append({"path": "switch", "reason": "this spec is not loaded, so it has no device yet: when it is "
+                                                        "applied the plugin makes one, on or off as its settings say "
+                                                        "(new automations start)"})
             skipped.append({"path": "tripped", "reason": "this spec is not loaded, so whether the runaway breaker "
                                                          "has stopped it is not known"})
         if problems:
@@ -357,7 +362,7 @@ class AgentActions:
                             "be explained; fix them (validate gives the same list) and call explain again",
                             {"problemCount": len(problems), "problems": [_problem(p) for p in problems]})
         world = ExplainWorld(self._reader_factory(), assumed)
-        payload = explain(data, world, at, enabled, tripped)
+        payload = explain(data, world, at, enabled, tripped, switch)
         unused = payload["unusedAssumptions"]
         if unused or world.kind_problems:
             raise CallError("the assumptions cannot be used: " + "; ".join(unused + world.kind_problems)
@@ -381,8 +386,9 @@ class AgentActions:
                     {"path": "mode", "reason": "whether a run of this automation is already in progress, which its "
                                                "mode (skip, restart, queue) would act on"},
                     {"path": "then", "reason": "whether each step would succeed in Indigo: nothing is sent to Indigo"}]
+        line = entry.summary_line if auto_id is not None and entry.summary_line else summarise(data)
         return dict(meta, source=source, id=data["id"], name=data["name"], enabled=enabled, tripped=tripped,
-                    at=at.isoformat(), atAssumed=at_text is not None, notChecked=skipped, **payload)
+                    switch=switch or "", summaryLine=line, at=at.isoformat(), atAssumed=at_text is not None, notChecked=skipped, **payload)
 
 
 class _Once:

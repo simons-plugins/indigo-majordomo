@@ -13,7 +13,7 @@ change would fire it.
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Optional
 
 from describe import describe_step  # noqa: F401  (the one wording of a step; explain shows it with ids)
 from engine_conditions import FALSE, TRUE, UNKNOWN, evaluate, resolve_time
@@ -532,20 +532,34 @@ def _inputs(spec: dict, world: ExplainWorld, names: dict) -> list:
 # -- the whole thing ------------------------------------------------------------------------------------------------
 
 
-def explain(spec: dict, world: ExplainWorld, at: datetime, enabled: bool, tripped: bool) -> dict:
-    """The payload of the explain action for a structurally valid `spec`. Reads only; acts on nothing."""
-    silenced = "disabled" if not enabled else "tripped" if tripped else ""
+SWITCH_WORDS = {"off": ("switched_off", "switched off"), "waiting": ("waiting", "waiting to be switched on"),
+                "problem": ("problem", "in a problem state (its device or spec is wrong)"),
+                "none": ("no_device", "without a device")}
+
+
+def explain(spec: dict, world: ExplainWorld, at: datetime, enabled: bool, tripped: bool,
+            switch: Optional[str] = None) -> dict:
+    """The payload of the explain action for a structurally valid `spec`. Reads only; acts on nothing.
+
+    `switch` is the state of the rule's Indigo device (on, off, waiting, problem, none) for a loaded rule, None for a
+    spec that is not loaded. A rule that is not on does not run, whatever its conditions say.
+    """
+    held = SWITCH_WORDS.get(switch or "on")
+    silenced = ("disabled" if not enabled else "tripped" if tripped else held[1] if held else "")
     whens = [_when(i, item, world, at, silenced, spec.get("if", [])) for i, item in enumerate(spec["when"])]
     verdict, tree = evaluate(spec.get("if", []), world, at)
     names: dict = {}
     conditions = _tree(tree, {"all": spec.get("if", [])}, "if", world, names, top=True)
     steps = spec["then"]
-    would_act = verdict == TRUE and enabled and not tripped
+    would_act = verdict == TRUE and enabled and not tripped and not held
     if not enabled:
         outcome, why = "disabled", "The automation is disabled, so it watches nothing and nothing can fire it."
     elif tripped:
         outcome, why = "tripped", ("The runaway breaker has stopped this automation until it is loaded again, so "
                                   "it would not act.")
+    elif held:
+        outcome, why = held[0], (f"The automation is {held[1]}, so it does not run, whatever its conditions say "
+                                 f"(they would be {verdict} at {at.isoformat()}). Switch its device on to let it run.")
     else:
         outcome = {TRUE: "would_run", FALSE: "conditions_false", UNKNOWN: "conditions_unknown"}[verdict]
         ending = {TRUE: f"so its {len(steps)} step{'s' if len(steps) != 1 else ''} would run, in order",

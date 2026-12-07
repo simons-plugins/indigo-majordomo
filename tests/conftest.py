@@ -42,6 +42,9 @@ class PluginBase:
     def deviceUpdated(self, origDev, newDev):
         self.base_calls.append("deviceUpdated")
 
+    def deviceDeleted(self, dev):
+        self.base_calls.append("deviceDeleted")
+
     def variableUpdated(self, origVar, newVar):
         self.base_calls.append("variableUpdated")
 
@@ -108,6 +111,7 @@ class Collection(dict):
 
     def __init__(self):
         super().__init__()
+        self.folders = FolderCollection()
         self.broken = set()
         self.error = RuntimeError("database unavailable")
         self.subscribed = False
@@ -123,9 +127,13 @@ class Collection(dict):
     def subscribeToChanges(self):
         self.subscribed = True
 
+    def iter(self, filter=""):
+        """Documented: `indigo.devices.iter("self")` is the plugin's own devices."""
+        return [d for d in list(self.values()) if filter != "self" or getattr(d, "pluginId", None)]
+
 
 COMMANDS = {
-    "device": {"turnOn", "turnOff", "toggle"},
+    "device": {"turnOn", "turnOff", "toggle", "create", "delete"},
     "dimmer": {"setBrightness"},
     "thermostat": {"setHeatSetpoint", "setCoolSetpoint"},
     "variable": {"updateValue"},
@@ -167,6 +175,80 @@ class ThermostatDevice(Device):
     pass
 
 
+STATE_IDS = None
+
+
+def declared_state_ids():
+    """The state ids Devices.xml declares for the automation device, plus those a relay device inherits."""
+    global STATE_IDS
+    if STATE_IDS is None:
+        import xml.etree.ElementTree as ET
+        tree = ET.parse(os.path.join(PLUGIN_DIR, "Devices.xml"))
+        STATE_IDS = {"onOffState"} | {s.get("id") for s in tree.getroot().iter("State")}
+    return STATE_IDS
+
+
+class ManagedDevice(RelayDevice):
+    """A device the plugin created (`indigo.device.create`). Only documented methods exist, and state ids must be
+    declared in Devices.xml (an undeclared id is an error in Indigo too). Every state write is recorded in
+    `indigo.state_writes` as (device id, keys), so a test can say that an unchanged value was not written again."""
+
+    def __init__(self, owner, dev_id, name, description, device_type, props, folder):
+        super().__init__(dev_id, name, FakeDict({"onOffState": False}))
+        self._owner = owner
+        self.pluginId, self.deviceTypeId, self.description, self.folderId = (
+            "com.simons-plugins.indigo-majordomo", device_type, description, folder)
+        self._props = FakeDict(props)
+
+    @property
+    def pluginProps(self):
+        return self._props
+
+    @property
+    def onState(self):
+        return self.states["onOffState"]
+
+    def updateStatesOnServer(self, changes):
+        keys = []
+        for change in changes:
+            if set(change) - {"key", "value", "uiValue", "decimalPlaces", "triggerEvents", "clearErrorState"}:
+                raise ValueError(f"updateStatesOnServer: unknown keys in {sorted(change)}")
+            if change["key"] not in declared_state_ids():
+                raise ValueError(f"the device has no state {change['key']!r}")
+            self.states._data[change["key"]] = change["value"]
+            keys.append(change["key"])
+        self._owner.state_writes.append((self.id, keys, changes))
+
+    def updateStateOnServer(self, key, value, *args, **kwargs):
+        self.updateStatesOnServer([dict(key=key, value=value, **kwargs)])
+
+    def setErrorStateOnServer(self, message):
+        self.errorState = message or ""
+        self._owner.error_writes.append((self.id, message))
+
+    def replacePluginPropsOnServer(self, props):
+        self._props = FakeDict(dict(props))
+        self._owner.prop_writes.append((self.id, dict(props)))
+
+    def stateListOrDisplayStateIdChanged(self):
+        self._owner.state_list_refreshes.append(self.id)
+
+
+class FolderCollection(dict):
+    """`indigo.devices.folders`: by id, with `in` and `[]` accepting a name as well."""
+
+    def __contains__(self, key):
+        return dict.__contains__(self, key) or any(f.name == key for f in self.values())
+
+    def __getitem__(self, key):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        for folder in self.values():
+            if folder.name == key:
+                return folder
+        raise KeyError(key)
+
+
 class FakePlugin:
     def __init__(self, installed=True, enabled=True):
         self.installed, self.enabled = installed, enabled
@@ -201,6 +283,67 @@ class Namespace:
         return command
 
 
+class DeviceCollection(Collection):
+    """`indigo.devices`: iterating it gives the device objects, as the real one does."""
+
+    def __iter__(self):
+        return iter(list(self.values()))
+
+
+class DeviceNamespace(Namespace):
+    """`indigo.device`: the on/off commands record their calls (`indigo.calls`); `create` and `delete`, which only the
+    plugin's own device management uses, are recorded in `indigo.managed` instead, and `indigo.fail["device.create"]`
+    makes `create` raise."""
+
+    def create(self, **kwargs):
+        owner = self._owner
+        allowed = {"protocol", "address", "description", "deviceTypeId", "folder", "name", "pluginId", "props"}
+        if set(kwargs) - allowed or not {"protocol", "deviceTypeId", "name"} <= set(kwargs):
+            raise TypeError(f"indigo.device.create: bad arguments {sorted(kwargs)}")
+        if kwargs["protocol"] != "plugin":
+            raise ValueError("only plugin devices can be created here")
+        owner.managed.append(("device.create", dict(kwargs)))
+        if "device.create" in owner.fail:
+            raise owner.fail["device.create"]
+        if any(d.name == kwargs["name"] for d in owner.devices.values()):
+            raise ValueError("NameNotUniqueError")
+        if kwargs.get("folder") is not None and kwargs["folder"] not in owner.devices.folders:
+            raise ValueError("folder does not exist")
+        owner.next_id += 1
+        dev = ManagedDevice(owner, owner.next_id, kwargs["name"], kwargs.get("description", ""),
+                            kwargs["deviceTypeId"], kwargs.get("props", {}), kwargs.get("folder", 0))
+        owner.devices[dev.id] = dev
+        return dev
+
+    def delete(self, dev_id):
+        owner = self._owner
+        owner.managed.append(("device.delete", dev_id))
+        if "device.delete" in owner.fail:
+            raise owner.fail["device.delete"]
+        if dev_id not in owner.devices:
+            raise KeyError(dev_id)
+        del owner.devices[dev_id]
+
+
+class FolderCommands:
+    """`indigo.devices.folder`: create (a duplicate name raises ValueError("NameNotUniqueError"), as documented)."""
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    def create(self, name):
+        owner = self._owner
+        owner.managed.append(("folder.create", name))
+        if "folder.create" in owner.fail:
+            raise owner.fail["folder.create"]
+        if name in owner.devices.folders:
+            raise ValueError("NameNotUniqueError")
+        owner.next_id += 1
+        folder = types.SimpleNamespace(id=owner.next_id, name=name, remoteDisplay=True)
+        owner.devices.folders[folder.id] = folder
+        return folder
+
+
 class FakeServer:
     def __init__(self, owner):
         self._owner = owner
@@ -232,6 +375,10 @@ class FakeServer:
 class FakeIndigo(types.ModuleType):
     PluginBase = PluginBase
     Dict = FakeDict
+    kProtocol = types.SimpleNamespace(Plugin="plugin")
+    # documented: indigo.kDeviceAction.TurnOn / TurnOff / Toggle / RequestStatus (device-methods, relay example)
+    kDeviceAction = types.SimpleNamespace(TurnOn="TurnOn", TurnOff="TurnOff", Toggle="Toggle",
+                                          RequestStatus="RequestStatus")
     Device, RelayDevice, DimmerDevice, ThermostatDevice = Device, RelayDevice, DimmerDevice, ThermostatDevice
     SensorDevice, SpeedControlDevice = SensorDevice, SpeedControlDevice
 
@@ -242,10 +389,14 @@ class FakeIndigo(types.ModuleType):
     def reset(self):
         self.calls = []
         self.fail = {}
-        self.devices, self.variables, self.actionGroups = Collection(), Collection(), Collection()
+        self.devices, self.variables, self.actionGroups = DeviceCollection(), Collection(), Collection()
+        self.devices.folder = FolderCommands(self)
+        self.managed, self.state_writes, self.error_writes, self.prop_writes = [], [], [], []
+        self.state_list_refreshes = []
+        self.next_id = 900000
         self.server = FakeServer(self)
         for name, commands in COMMANDS.items():
-            setattr(self, name, Namespace(self, name, commands))
+            setattr(self, name, (DeviceNamespace if name == "device" else Namespace)(self, name, commands))
 
     def add_device(self, dev_id, name="Dev", kind="dimmer", **states):
         """`kind` is the device class: dimmer, relay, speedcontrol, sensor or thermostat."""

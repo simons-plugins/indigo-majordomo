@@ -17,6 +17,8 @@ from engine_trace import Trace
 EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
 T0 = datetime(2026, 12, 7, 12, 0, 0)
 PLUGIN_ID = "com.simons-plugins.indigo-majordomo"
+# The settings that make a rule start on and stay on when changed, as every rule did before automations were devices.
+OLD_BEHAVIOUR = {"startMode": "on", "changeMode": "keep"}
 
 
 class Clock:
@@ -82,7 +84,7 @@ def clock():
 @pytest.fixture
 def plugin(indigo, tmp_path, clock):
     indigo.server.install_folder = str(tmp_path)
-    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.1.0", {})
+    p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.1.0", dict(OLD_BEHAVIOUR))
     p._clock, p._mono = clock, clock.monotonic
     assert p.startup() is None
     return p
@@ -619,7 +621,8 @@ def replace_spy(monkeypatch):
     real = os.replace
 
     def spy(src, dst):
-        writes.append((src, dst, os.path.exists(src)))
+        if str(dst).endswith("status.json"):  # the devices ledger is written the same way, and is not counted here
+            writes.append((src, dst, os.path.exists(src)))
         real(src, dst)
 
     monkeypatch.setattr(plugin_module.os, "replace", spy)

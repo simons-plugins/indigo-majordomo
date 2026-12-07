@@ -52,10 +52,13 @@ class _Record:
 
 class SpecStore:
     def __init__(self, folder: str, engine, resolver, logger, problems, on_change: Optional[Callable] = None,
-                 on_removed: Optional[Callable] = None, before_load: Optional[Callable] = None):
+                 on_removed: Optional[Callable] = None, before_load: Optional[Callable] = None,
+                 decide: Optional[Callable] = None):
         """`on_change()` is called after every single load or removal; `on_removed(automation_id, name, traces,
         now)` gets the traces `remove_automation` returned. Both are guarded: a failure in one is a problem of
-        its own and never changes what was loaded or removed."""
+        its own and never changes what was loaded or removed. `decide(spec, text, now)` is called with a spec that is
+        about to be loaded, before `before_load` and before the engine sees it (the plugin sets the rule's switch
+        there)."""
         self.folder = folder
         self.folder_error: Optional[str] = None
         self.first_scan_complete = False  # set once a scan has left no seen file waiting to be processed
@@ -66,6 +69,7 @@ class SpecStore:
         self._on_change = on_change
         self._on_removed = on_removed
         self._before_load = before_load
+        self._decide = decide
         self._files: dict = {}
         self._ignored: dict = {}
         self._now = None
@@ -237,6 +241,8 @@ class SpecStore:
                 problems = [Problem(ROOT, f"checking references failed unexpectedly ({type(exc).__name__}: {exc})",
                                     LOOKUP_FAILED)]
         if not problems:
+            if self._decide:
+                self._callback("decide", self._decide, spec, text, self._now)
             if self._before_load:
                 self._callback("before load", self._before_load, spec)
             try:
