@@ -262,3 +262,17 @@ def test_thirty_runs_in_a_minute_are_fine_and_the_window_slides():
     for n in range(30):  # one run every 2 seconds for two minutes never has more than 30 in a minute
         engine.on_variable(2, f"h{n}", at(12, 2, 0) + timedelta(seconds=2 * n))
     assert "tripped" not in outcomes(engine)
+
+
+def test_enabling_starts_time_and_interval_items_afresh_from_the_enabling_time():
+    engine, world = engine_with(spec([{"every": "10m"}], enabled=False), now=at(12, 0, 0))
+    engine.load_automation(spec([{"every": "10m"}]), at(12, 7, 0))
+    engine.tick(at(12, 10, 0))
+    assert engine.traces("t") == []
+    engine.tick(at(12, 17, 0))
+    assert outcomes(engine) == ["ran"]
+
+    engine, world = engine_with(spec([{"time": "15:00"}], enabled=False), now=at(12))
+    engine.load_automation(spec([{"time": "15:00"}]), at(15, 5))
+    engine.tick(at(15, 6))
+    assert outcomes(engine) == ["missed"] and world.executed == []
