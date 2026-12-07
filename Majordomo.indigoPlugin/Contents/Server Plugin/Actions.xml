@@ -1,0 +1,69 @@
+<?xml version="1.0"?>
+<!-- Read-only actions for other plugins and AI agents (docs/agent-actions.md). All are uiPath="hidden", so they
+     do not appear in the Mac client's action menus; they are called with
+     indigo.server.getPlugin(plugin_id).executeAction(action_id, props=..., waitUntilDone=True). The label field
+     in each ConfigUI is the text an agent reads through a tool such as list_plugin_actions. None of these actions
+     writes a file, changes an automation or commands a device. Every reply is a dict with `ok` and `error`. -->
+<Actions>
+    <Action id="spec_reference" uiPath="hidden">
+        <Name>Spec Reference (for agents)</Name>
+        <CallbackMethod>action_spec_reference</CallbackMethod>
+        <ConfigUI>
+            <Field id="spec_reference_help" type="label">
+                <Label>Read this first. Returns the automation spec format as Markdown text in the text key of the reply. Takes no props. Read-only.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="list" uiPath="hidden">
+        <Name>List Automations (for agents)</Name>
+        <CallbackMethod>action_list</CallbackMethod>
+        <ConfigUI>
+            <Field id="list_help" type="label">
+                <Label>Returns every loaded automation (id, name, enabled, file, tripped, last problem, last trace), the files that failed to load with their problems, ignored files and the plugin's current problems. Takes no props. Read-only. Answers from a snapshot at most about a second old; snapshotAt says when, and stale is true if the plugin's loop has stopped refreshing it.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="get" uiPath="hidden">
+        <Name>Get Automation (for agents)</Name>
+        <CallbackMethod>action_get</CallbackMethod>
+        <ConfigUI>
+            <Field id="id" type="textfield">
+                <Label>Automation id:</Label>
+            </Field>
+            <Field id="get_help" type="label">
+                <Label>Prop id (required): an automation id from the list action. Returns the spec as loaded (JSON text in specJson), its file name and its summary. Read-only.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="traces" uiPath="hidden">
+        <Name>Get Traces (for agents)</Name>
+        <CallbackMethod>action_traces</CallbackMethod>
+        <ConfigUI>
+            <Field id="id" type="textfield">
+                <Label>Automation id:</Label>
+            </Field>
+            <Field id="limit" type="textfield">
+                <Label>Limit:</Label>
+            </Field>
+            <Field id="traces_help" type="label">
+                <Label>Props: id (required), limit (optional whole number 1 to 50, default 10). Returns the newest traces first, as a JSON array in the text key tracesJson. Read-only.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="validate" uiPath="hidden">
+        <Name>Validate Spec (for agents)</Name>
+        <CallbackMethod>action_validate</CallbackMethod>
+        <ConfigUI>
+            <Field id="spec" type="textfield">
+                <Label>Spec JSON:</Label>
+            </Field>
+            <Field id="validate_help" type="label">
+                <Label>Prop spec (required): the whole automation spec as JSON text. Checks the structure, then checks every device, variable, action group and plugin it names against Indigo, and returns every problem with its path, kind and message and valid true or false. A reference that could not be looked up is a problem, never a pass. Loads and saves nothing.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+</Actions>
