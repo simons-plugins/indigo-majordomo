@@ -1006,9 +1006,11 @@ def test_status_problem_and_failed_file_times_carry_a_utc_offset(plugin, clock):
     assert datetime.fromisoformat(data["failed_files"][0]["since"]).tzinfo is not None
 
 
-def test_shutdown_after_a_startup_that_returned_its_error_does_not_raise(indigo, tmp_path):
+def test_shutdown_after_a_startup_that_returned_its_error_does_not_raise_or_log_an_error(indigo, tmp_path, caplog):
     (tmp_path / "Preferences").write_text("a file, not a folder")
     indigo.server.install_folder = str(tmp_path)
     p = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.1.0", {})
     assert p.startup()
+    caplog.clear()
     p.shutdown()
+    assert error_records(caplog) == []
