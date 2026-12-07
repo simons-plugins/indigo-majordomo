@@ -1,70 +1,309 @@
-"""Majordomo M0 test rig (PRD 10, 12).
+"""Majordomo: runs automation specs from a folder (see docs/running.md).
 
-One action, "Run automation", that logs exactly what Indigo hands it so the
-event log shows whether a native trigger's `event_data` names the trigger.
-Nothing else is implemented.
+This file only connects Indigo to the engine. Threading model: `runConcurrentThread` is the ONLY caller of the
+engine, the spec store and Indigo commands. The Indigo callbacks (`deviceUpdated`, `variableUpdated`) only filter
+against the watched set and put what changed on a queue; the loop drains the queue, ticks once a second,
+rescans the spec folder every 5 seconds, writes trace lines and keeps `status.json`. There is no lock.
 """
+
+import json
+import os
+import queue
+import time
+from datetime import datetime, timedelta
 
 try:
     import indigo
 except ImportError:  # pragma: no cover - only true outside the Indigo host
     pass
 
+from engine import Engine
+from indigo_world import IndigoResolver, IndigoWorld
+from problems import Problems
+from spec_store import SpecStore
+from trace_report import TraceReporter
 
-def _plain(value):
-    """Convert indigo.Dict / indigo.List (recursively) to plain dict / list."""
-    if hasattr(value, "items"):
-        return {k: _plain(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)) or type(value).__name__ == "List":
-        return [_plain(v) for v in value]
-    return value
+PASS_SLEEP = 0.2
+# Cadence is kept on a monotonic clock, so a wall clock set back (daylight saving, a time sync) stalls nothing.
+TICK_EVERY = 1.0
+SCAN_EVERY = 5.0
+STATUS_CHECK_EVERY = 5.0
+STATUS_HEARTBEAT = 60.0
+CLOCK_SET_BACK = timedelta(minutes=5)  # a wall clock this far behind the last time handed out was set back
+STATUS_TRACES = 10
+MAX_QUEUE = 5000
+
+
+def _aware(moment: datetime) -> str:
+    """A naive local time with its UTC offset, for the status file."""
+    return moment.astimezone().isoformat(timespec="seconds")
+
+
+def _same(old, new) -> bool:
+    """Same type and same value (1 and True are different; NaN equals NaN)."""
+    return type(old) is type(new) and (old == new or (old != old and new != new))
 
 
 class Plugin(indigo.PluginBase):
     def __init__(self, plugin_id, plugin_display_name, plugin_version, plugin_prefs, **kwargs):
         super().__init__(plugin_id, plugin_display_name, plugin_version, plugin_prefs, **kwargs)
+        self._clock = datetime.now  # wall time: for the engine, the store and the status file
+        self._mono = time.monotonic  # for the loop's own cadence
+        self.problems = Problems(self.logger, lambda: self._mono())
+        self.engine = None
+        self.store = None
+        self.reporter = None
+        self._prefs_folder = None
+        self._queue = queue.SimpleQueue()
+        self._dropped = 0
+        self._dropped_seen = 0
+        self._last_drop_at = None
+        self._last_now = None  # the latest time handed to the engine
+        self._watch = None  # (device id -> frozenset of states, frozenset of variable ids), replaced whole
+        self._started_at = None
+        self._next_tick = self._next_scan = self._next_status = None  # monotonic deadlines
+        self._status_text = None
+        self._status_mono = None
+
+    # -- lifecycle -----------------------------------------------------------
 
     def startup(self):
         # No super().startup() -- the base class does not define one.
-        self.logger.info(f"{self.pluginDisplayName} {self.pluginVersion} started (M0 test rig)")
+        self._started_at = now = self._clock()
+        self.logger.info(f"{self.pluginDisplayName} {self.pluginVersion} starting")
+        try:
+            self._prefs_folder = os.path.join(indigo.server.getInstallFolderPath(), "Preferences", "Plugins",
+                                              self.pluginId)
+            self.engine = Engine(IndigoWorld(indigo))
+            self.reporter = TraceReporter(self.logger, self.engine)
+            self.store = SpecStore(os.path.join(self._prefs_folder, "automations"), self.engine,
+                                   IndigoResolver(indigo), self.logger, self.problems,
+                                   on_change=self._refresh_watched, on_removed=self.reporter.report_removed,
+                                   before_load=self._include_spec)
+        except OSError as exc:
+            return f"could not create the automations folder: {exc}"
+        indigo.devices.subscribeToChanges()
+        indigo.variables.subscribeToChanges()
+        self._refresh_watched()
+        self.store.rescan(now)  # sees the files; they load once a second scan finds them unchanged
+        self._next_scan = self._mono() + SCAN_EVERY
+        self.logger.info(f"watching {self.store.folder} for automation files")
 
     def shutdown(self):
-        # No super().shutdown() -- the base class does not define one.
+        # No super().shutdown() -- the base class does not define one. Engine state is not persisted.
         self.logger.info(f"{self.pluginDisplayName} shutting down")
-
-    def run_automation(self, action, dev=None, callerWaitingForResult=None, event_data=None):
-        log = self.logger.info
+        if self.store is None:  # startup returned its error message: there is nothing to write
+            return
         try:
-            log(f"Run automation: action type id = {getattr(action, 'pluginTypeId', None)!r}")
-            log(f"Run automation: deviceId = {getattr(action, 'deviceId', None)!r}")
-            log(f"Run automation: props = {_plain(action.props)!r}")
-            log(f"Run automation: event_data type = {type(event_data).__name__}")
-            if event_data is None:
-                log("Run automation: event_data NOT SUPPLIED (None)")
-                return "ok"
-            plain = _plain(event_data)
-            log(f"Run automation: event_data contents = {plain!r}")
-            if "event-indigo-id" not in plain:
-                log("Run automation: event_data SUPPLIED but has NO event-indigo-id")
-                return "ok"
-            trigger_id = plain["event-indigo-id"]
-            log(
-                f"Run automation: event_data HAS event-indigo-id = {trigger_id!r}, "
-                f"event-type = {plain.get('event-type', '<absent>')!r}, "
-                f"source = {plain.get('source', '<absent>')!r}"
-            )
-            try:
-                trigger = indigo.triggers[trigger_id]
-            except KeyError:
-                log(
-                    f"Run automation: no trigger with id {trigger_id!r} "
-                    "(KeyError; it may be a schedule or action group)"
-                )
-            except Exception:
-                self.logger.exception(f"Run automation: trigger lookup for id {trigger_id!r} FAILED (not a KeyError)")
-            else:
-                log(f"Run automation: trigger {trigger_id!r} is named {trigger.name!r}")
+            self._write_status(self._clock(), running=False, force=True)
         except Exception:
-            self.logger.exception("Run automation: unexpected failure while logging")
-            return "error"
-        return "ok"
+            self.logger.exception("could not write the final status.json")
+
+    def _refresh_watched(self):
+        """Called by the store after every single load or removal, and once at startup."""
+        watched = self.engine.watched()
+        devices: dict = {}
+        for device_id, state in watched.device_states:
+            devices.setdefault(device_id, set()).add(state)
+        self._watch = ({k: frozenset(v) for k, v in devices.items()}, frozenset(watched.variables))
+
+    def _include_spec(self, spec):
+        """Start watching a spec's items before the engine reads its baseline, so nothing in between is filtered."""
+        if not spec.get("enabled", True):
+            return
+        devices = dict(self._watch[0]) if self._watch else {}
+        variables = set(self._watch[1]) if self._watch else set()
+        for item in spec["when"]:
+            if "device" in item:
+                device_id = item["device"]["id"]
+                devices[device_id] = frozenset(devices.get(device_id, ())) | {item["state"]}
+            elif "variable" in item:
+                variables.add(item["variable"]["id"])
+        self._watch = (devices, frozenset(variables))
+
+    # -- Indigo callbacks: filter and queue, nothing else -----------------------
+
+    def deviceUpdated(self, origDev, newDev):
+        try:
+            super().deviceUpdated(origDev, newDev)
+        except Exception as exc:
+            self._callback_problem("deviceUpdated base", exc)
+        else:
+            self._callback_ok("deviceUpdated base")
+        try:
+            self._queue_device(origDev, newDev)
+        except Exception as exc:
+            self._callback_problem("deviceUpdated", exc)
+        else:
+            self._callback_ok("deviceUpdated")
+
+    def _queue_device(self, origDev, newDev):
+        watch = self._watch
+        wanted = watch[0].get(newDev.id) if watch else None
+        if not wanted:
+            return
+        changed = {}
+        for state in wanted:
+            if state not in newDev.states:
+                continue
+            value = newDev.states[state]
+            if state in origDev.states and _same(origDev.states[state], value):
+                continue
+            changed[state] = value
+        if changed:
+            self._enqueue(("device", newDev.id, changed))
+
+    def variableUpdated(self, origVar, newVar):
+        try:
+            super().variableUpdated(origVar, newVar)
+        except Exception as exc:
+            self._callback_problem("variableUpdated base", exc)
+        else:
+            self._callback_ok("variableUpdated base")
+        try:
+            watch = self._watch
+            if watch and newVar.id in watch[1] and not _same(origVar.value, newVar.value):
+                self._enqueue(("variable", newVar.id, newVar.value))
+        except Exception as exc:
+            self._callback_problem("variableUpdated", exc)
+        else:
+            self._callback_ok("variableUpdated")
+
+    def _enqueue(self, item):
+        """Queue a change with the time it arrived. If the queue is over its limit, the oldest are dropped."""
+        arrival = self._clock()
+        self._queue.put(item + (arrival,))
+        while self._queue.qsize() > MAX_QUEUE:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+            self._dropped += 1
+            self._last_drop_at = arrival
+
+    def _callback_problem(self, what, exc):
+        self.problems.failed(f"callback {what}", f"{what} could not queue the change: {type(exc).__name__}: {exc}",
+                             self._clock(), exc)
+
+    def _callback_ok(self, what):
+        """Only the path that just succeeded is cleared, and only when it was a problem."""
+        key = f"callback {what}"
+        if self.problems.is_current(key):
+            self.problems.ok(key, self._clock())
+
+    # -- the loop (the only thread that touches the engine) ----------------------
+
+    def runConcurrentThread(self):
+        try:
+            while True:
+                self._cycle()
+                self.sleep(PASS_SLEEP)
+        except self.StopThread:
+            pass
+
+    def _guard(self, label, fn, now):
+        """One part of a pass. A failure is a persistent problem, not a traceback every pass, and stops nothing."""
+        try:
+            fn(now)
+        except Exception as exc:
+            self.problems.failed(label, f"{label} failed: {type(exc).__name__}: {exc}", now, exc)
+        else:
+            self.problems.ok(label, now)
+
+    def _cycle(self):
+        """One pass of the loop; `now` is read once and used for everything in it."""
+        now, mono = self._clock(), self._mono()
+        if self._last_now is not None and now < self._last_now - CLOCK_SET_BACK:
+            self._last_now = now  # the wall clock was set back: do not keep stamping events from the old future
+        self._guard("draining events", self._drain, now)
+        if self._next_tick is None or mono >= self._next_tick:
+            self._next_tick = mono + TICK_EVERY
+            self._guard("engine tick", self._tick, now)
+        if self._next_scan is None or mono >= self._next_scan:
+            self._next_scan = mono + SCAN_EVERY
+            self._guard("scanning the automations folder", self._scan, now)
+        self._guard("reporting traces", self._report, now)
+        self.problems.expire(now)
+        if self._next_status is None or mono >= self._next_status:
+            self._next_status = mono + STATUS_CHECK_EVERY
+            self._guard("writing status.json", self._write_status, now)
+
+    def _handed(self, now):
+        self._last_now = now if self._last_now is None else max(self._last_now, now)
+
+    def _tick(self, now):
+        self.engine.tick(now)
+        self._handed(now)
+
+    def _scan(self, now):
+        self.store.rescan(now)
+        self._handed(now)
+
+    def _drain(self, now):
+        if self._dropped > self._dropped_seen:
+            self._dropped_seen = self._dropped
+            self.problems.failed("event queue overflow", f"{self._dropped} device or variable updates were dropped "
+                                 "because the plugin could not keep up", now)
+        else:
+            self.problems.ok("event queue overflow", now)
+        failed = False
+        for _ in range(self._queue.qsize()):
+            try:
+                kind, key, value, arrival = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            # Events keep their order and never go back in time; none is later than this pass.
+            stamp = min(max(arrival, self._last_now or arrival), now)
+            try:
+                if kind == "device":
+                    self.engine.on_device_states(key, value, stamp)
+                else:
+                    self.engine.on_variable(key, value, stamp)
+            except Exception as exc:  # this event is lost; the others are not
+                failed = True
+                self.problems.failed("engine event", f"passing a {kind} change to the engine failed: "
+                                     f"{type(exc).__name__}: {exc}", now, exc)
+            self._handed(stamp)
+        if not failed:
+            self.problems.ok("engine event", now)
+
+    def _report(self, now):
+        self.reporter.report(self.store.loaded(), now)
+
+    # -- status file -------------------------------------------------------------
+
+    def _status(self, running) -> dict:
+        automations = {}
+        for auto_id, info in sorted(self.store.loaded().items()):
+            try:
+                automations[auto_id] = {
+                    "file": info["file"], "enabled": info["enabled"], "summary": self.engine.summary(auto_id),
+                    "traces": [t.to_dict() for t in self.engine.traces(auto_id)[-STATUS_TRACES:]],
+                }
+            except Exception as exc:
+                automations[auto_id] = {"error": f"{type(exc).__name__}: {exc}"}
+        return {
+            "started_at": _aware(self._started_at), "plugin_version": self.pluginVersion,
+            "dropped_events": self._dropped,
+            "last_drop_at": _aware(self._last_drop_at) if self._last_drop_at else None,
+            "running": running, "folder": self.store.folder, "folder_error": self.store.folder_error,
+            "problems": self.problems.current(), "ignored_files": self.store.ignored_files(),
+            "automations": automations, "failed_files": self.store.failed_files(),
+        }
+
+    def _write_status(self, now, running=True, force=False):
+        """Atomic write, when something other than `written_at` changed, or as a heartbeat every 60 seconds."""
+        content = self._status(running)
+        text = json.dumps(content, sort_keys=True, allow_nan=False)
+        mono = self._mono()
+        due = self._status_mono is None or not 0 <= mono - self._status_mono < STATUS_HEARTBEAT
+        if text == self._status_text and not due and not force:
+            return
+        document = json.dumps(dict(content, written_at=_aware(now)), indent=1, sort_keys=True,
+                              allow_nan=False)
+        path = os.path.join(self._prefs_folder, "status.json")
+        temp = path + ".tmp"
+        with open(temp, "w", encoding="utf-8") as handle:
+            handle.write(document)
+        os.replace(temp, path)
+        self._status_text, self._status_mono = text, mono

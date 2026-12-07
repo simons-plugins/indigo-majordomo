@@ -12,6 +12,7 @@ outermost call's own work; an event that arrives from inside a step is simply ap
 import copy
 import functools
 import threading
+from collections import deque
 from datetime import timedelta
 from typing import Any
 
@@ -162,7 +163,17 @@ class Engine:
 
     @_locked
     def on_device_state(self, device_id: int, state: str, value: Any, now) -> None:
-        self._enqueue(("device", (device_id, state), value, now))
+        """One watched state changed: a thin wrapper over `on_device_states`."""
+        self.on_device_states(device_id, {state: value}, now)
+
+    @_locked
+    def on_device_states(self, device_id: int, states: dict, now) -> None:
+        """One device update changed these watched states (state -> new value), all at once.
+
+        An automation fires at most once for the update, whichever of its `when` items match; the first
+        matching item, in spec order, is the one recorded in `fired_by`.
+        """
+        self._enqueue(("device", device_id, dict(states), now))
 
     @_locked
     def on_variable(self, variable_id: int, value: str, now) -> None:
@@ -179,7 +190,7 @@ class Engine:
         now = event[-1]
         for auto in list(self._autos.values()):
             watching = auto.enabled and (event[0] == "tick" or any(
-                isinstance(t, ValueTrigger) and t.kind == event[0] and t.key == event[1] for t in auto.triggers))
+                isinstance(t, ValueTrigger) and t.kind == event[0] and self._matches(t, event) for t in auto.triggers))
             last = auto.overflow_at
             if watching and (last is None or not 0 <= (now - last).total_seconds() < 60):
                 auto.overflow_at = now
@@ -187,6 +198,12 @@ class Engine:
                 trace.outcome = "engine_error"
                 trace.detail = f"pending list full ({PENDING_LIMIT} events), possible loop; an event was dropped"
                 self._add(auto, trace)
+
+    @staticmethod
+    def _matches(trig, event: tuple) -> bool:
+        if event[0] == "device":
+            return trig.key[0] == event[1] and trig.key[1] in event[2]
+        return trig.key == event[1]
 
     def _drain(self) -> None:
         handled = 0
@@ -199,14 +216,20 @@ class Engine:
                 self._on_value(*event)
 
     def _on_value(self, kind: str, key: Any, value: Any, now) -> None:
+        """`key` is a variable id, or for kind "device" the device id and `value` the {state: value} dict."""
         for auto in list(self._autos.values()):
             if self._live(auto) and auto.enabled and not auto.tripped:
                 self._guard(auto, now, f"{kind} event", lambda auto=auto: self._value_for(auto, kind, key, value, now))
 
     def _value_for(self, auto: Automation, kind: str, key: Any, value: Any, now) -> None:
         signals = []
-        for trig in auto.triggers:
-            if isinstance(trig, ValueTrigger) and trig.kind == kind and trig.key == key:
+        for trig in auto.triggers:  # in spec order, so the first matching `when` item is the one recorded
+            if not (isinstance(trig, ValueTrigger) and trig.kind == kind):
+                continue
+            if kind == "device":
+                if trig.key[0] == key and trig.key[1] in value:
+                    signals.extend((trig, signal) for signal in trig.on_value(value[trig.key[1]], now))
+            elif trig.key == key:
                 signals.extend((trig, signal) for signal in trig.on_value(value, now))
         self._dispatch(auto, signals, now, one_firing=True)
 
@@ -316,9 +339,9 @@ class Engine:
 
     def _runaway(self, auto: Automation, trace: Trace, now) -> bool:
         """Count a run start. More than RUNAWAY_LIMIT in RUNAWAY_WINDOW_SECONDS trips the automation."""
+        # Half-open: exactly 60 s old is out. A start from the future (the clock was set back) is out too.
+        auto.starts = deque(t for t in auto.starts if 0 <= (now - t).total_seconds() < RUNAWAY_WINDOW_SECONDS)
         auto.starts.append(now)
-        while (now - auto.starts[0]).total_seconds() >= RUNAWAY_WINDOW_SECONDS:  # half-open: exactly 60 s old is out
-            auto.starts.popleft()
         if len(auto.starts) <= RUNAWAY_LIMIT:
             return False
         auto.tripped = True
