@@ -147,10 +147,10 @@ def test_r3_2_a_persons_off_survives_a_restart_when_the_ledger_write_failed(indi
     assert status(indigo, "a") == "off"
     monkeypatch.setattr(automation_devices.os, "replace", real)
     p2 = new_plugin(indigo, tmp_path, clock, {})
+    assert ledger(p2)["rules"]["a"]["on"] is False  # written to match at once, before anything else could
     settle(p2, clock)
     advance(p2, clock, 5, 2)
     assert status(indigo, "a") == "off" and not engine_on(p2, "a")
-    assert ledger(p2)["rules"]["a"]["on"] is False  # the ledger is written to match
     assert caplog.text.count("disagree") == 1
 
 
