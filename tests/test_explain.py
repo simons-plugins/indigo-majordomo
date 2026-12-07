@@ -291,6 +291,29 @@ def test_at_given_as_a_number_is_refused(world, indigo):
 # -- the when clauses are edge based ----------------------------------------------------------------------------------------
 
 
+ALLOWED_WHEN_KEYS = {
+    "device": {"index", "kind", "edgeTriggered", "watches", "comparison", "target", "forDuration", "fires", "holdsNow",
+               "source", "value", "reason", "note"},
+    "variable": {"index", "kind", "edgeTriggered", "watches", "comparison", "target", "forDuration", "fires",
+                 "holdsNow", "source", "value", "reason", "note"},
+    "time": {"index", "kind", "edgeTriggered", "watches", "nextFire", "reason", "fires"},
+    "interval": {"index", "kind", "edgeTriggered", "watches", "nextFire", "reason", "fires"}}
+
+
+def assert_edge_only(reply):
+    """Structure, not wording: a `when` item only has the fields below, so none can claim it fires at `at`; each
+    says what change would fire it, and the verdict is only about the conditions."""
+    import re
+    for item in whens(reply):
+        assert set(item) <= ALLOWED_WHEN_KEYS[item["kind"]], sorted(set(item) - ALLOWED_WHEN_KEYS[item["kind"]])
+        assert item["edgeTriggered"] is True and re.match(r"fires (on|once a day|every) ", item["fires"])
+        if item["kind"] in ("device", "variable"):
+            assert "the value being at some level does not fire it" in item["fires"]
+            assert item["holdsNow"] in ("true", "false", "unknown", "not applicable")
+        assert set(item) - {"nextFire"} >= {"fires"} and item.get("nextFire", "") != reply["at"]
+    assert "about the conditions only" in reply["summary"] and "whenJson says what would fire" in reply["summary"]
+
+
 @pytest.mark.parametrize("brightness, holds", [(30, "false"), (80, "true")])
 def test_a_state_trigger_says_what_change_would_fire_it_and_never_that_it_fires_now(world, indigo, brightness, holds):
     indigo.devices[5].states = FakeDict({"brightnessLevel": brightness, "onState": False})
@@ -302,9 +325,7 @@ def test_a_state_trigger_says_what_change_would_fire_it_and_never_that_it_fires_
     assert "staying that way for 5m" in variable_when["fires"]
     if holds == "true":
         assert "fires only after the value stops holding" in device_when["note"]
-    text = json.dumps(reply).lower()
-    for phrase in ("fire now", "fires now", "firing now", "would fire now", "fires immediately"):
-        assert phrase not in text
+    assert_edge_only(reply)
 
 
 def test_the_comparisons_are_each_described_as_a_change(world, indigo):
@@ -744,3 +765,70 @@ def test_a_local_time_that_does_not_exist_is_refused_and_an_ambiguous_one_is_the
     assert ok(world, indigo, spec=full_spec(), at="2026-03-29T00:30")["at"] == "2026-03-29T00:30:00"
     assert ok(world, indigo, spec=full_spec(), at="2026-10-25T01:30")["at"] == "2026-10-25T01:30:00"
     fails(world, indigo, "does not exist", spec=full_spec(), at="2026-03-29 01:00:00")
+
+
+# == review round, group D: tests that must be able to fail =================================================
+
+
+def paths_of(reply):
+    return {n["path"]: n["reason"] for n in reply["notChecked"]}
+
+
+def test_not_checked_in_id_mode_lists_exactly_these(world, indigo, clock):
+    load_full(world, clock)
+    notes = paths_of(ok(world, indigo, id="full"))
+    assert set(notes) == {"(document)", "when", "runaway", "mode", "then"}
+    assert "use validate" in notes["(document)"] and "unknown condition" in notes["(document)"]
+    assert "mode" in notes["mode"] and "in progress" in notes["mode"]
+    assert "nothing is sent to Indigo" in notes["then"]
+
+
+def test_not_checked_in_spec_mode_lists_exactly_these(world, indigo):
+    notes = paths_of(ok(world, indigo, spec=full_spec()))
+    assert set(notes) == {"then[6].plugin_action.action_id", "then[6].plugin_action.props", "tripped", "when",
+                          "runaway", "mode", "then"}
+    assert "not loaded" in notes["tripped"] and "in progress" in notes["mode"]
+    assert "only the plugin is checked" in notes["then[6].plugin_action.action_id"]
+    assert "nothing is sent to Indigo" in notes["then"]
+
+
+@pytest.mark.parametrize("odd", [float("nan"), float("inf"), -float("inf"), datetime(2026, 1, 1, 12, 0), object(),
+                                 {"a": 1}, [1, 2], b"bytes"])
+def test_odd_live_values_are_carried_as_plain_json_never_a_crash(world, indigo, clock, odd):
+    def strict(text):
+        def refuse(name):
+            raise AssertionError(f"{name} in a JSON text")
+        return json.loads(text, parse_constant=refuse)
+
+    load_full(world, clock)
+    indigo.devices[5].states = {"brightnessLevel": odd, "onState": odd}
+    reply = ok(world, indigo, id="full", at="23:00")
+    json.dumps(reply, allow_nan=False)
+    for key in ("whenJson", "conditionsJson", "stepsJson"):
+        strict(reply[key])
+    first = whens(reply)[0]
+    assert first["source"] == "live" and first["holdsNow"] == "unknown" and first["value"] is not None
+    leaf = tree(reply)["children"][0]
+    assert leaf["verdict"] == "false" and "observed" in leaf  # equals False: a different value, not an error
+    device_inputs = [i for i in reply["inputs"] if i["kind"] == "device"]
+    assert device_inputs and all(i["source"] == "live" for i in device_inputs)
+    for i in device_inputs:
+        strict(i["valueJson"])
+    if isinstance(odd, float) or isinstance(odd, (datetime, bytes)) or type(odd) is object:
+        assert "repr" in first["value"] and "repr" in leaf["observed"]
+
+
+def test_more_than_200_assumptions_are_refused(world, indigo):
+    many = {"variables": [{"variable": {"id": i}, "value": "x"} for i in range(1, 202)]}
+    reply = fails(world, indigo, "more than 200", spec=full_spec(), assume=many)
+    assert reply["verdict"] == ""
+    ok_many = {"variables": [{"variable": {"id": i}, "value": "x"} for i in range(1, 201)]}
+    # 200 is within the limit; they are refused here only because nothing reads most of them
+    fails(world, indigo, "never reads it", spec=full_spec(), assume=ok_many)
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
+def test_not_a_number_in_assume_is_refused(world, indigo, value):
+    text = '{"devices": [{"device": {"id": 5}, "state": "brightnessLevel", "value": %s}]}' % value
+    reply = fails(world, indigo, "assume.devices[0].value", spec=full_spec(), assume=text)
+    assert "finite number" in reply["error"]
