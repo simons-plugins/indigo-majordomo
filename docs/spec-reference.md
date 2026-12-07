@@ -90,6 +90,29 @@ Identical `after` and `before` is an error: the window would be empty.
 | write to the event log | `log`: non-empty string |
 | notify | `notify`: `{"message": non-empty str, "title"?: str, "via"?: route name, or non-empty list of route names}` |
 
+## How the engine reads a spec
+
+Full detail in [engine.md](engine.md). What an author needs to know:
+
+- **Baseline.** The first value the engine sees for something is a baseline and
+  never fires a plain `when`. An automation fires on a change, not on a state.
+- **Fire once.** `above 5` fires when the value crosses 5, not on every reading
+  above 5. It fires again only after the value has been at or below 5 and crosses again.
+- **`for`.** The timer starts when the comparison starts to hold and is cancelled if
+  it stops holding. If the first value seen already holds, the timer starts then.
+  With `changes`, it fires after no further change for the duration.
+- **Time.** A `time` fires once a day. A time that passed before the automation
+  was loaded is not fired late. If sunrise or sunset cannot be read, the trigger
+  does not fire and a `trigger_unknown` trace says so.
+- **Unknown is not false.** An `if` item that cannot be read or compared is
+  "unknown": `not` of unknown is unknown, `all` is false if any item is false
+  and otherwise unknown if any is, `any` is true if any item is true and
+  otherwise unknown if any is. Only a true result runs the steps.
+- **Step failure.** If a step fails the remaining steps do not run and the trace
+  shows which step failed and why.
+- **`mode`.** Matters only when a `delay` keeps a run open: `skip` ignores the new
+  firing, `restart` abandons the open run, `queue` runs the new one afterwards.
+
 ## Checks against Indigo
 
 Validation has two stages. The structure checks above need no Indigo. The
