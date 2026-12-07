@@ -119,12 +119,14 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   passed before the automation was loaded is not fired; if it was due within the 15
   minutes before the load, one `missed` trace says it may already have run. If sunrise
   or sunset cannot be read, the trigger does not fire and a `trigger_unknown` trace says so.
-- **Time windows.** `after` is inclusive, `before` exclusive. A window with both ends wraps
-  past midnight when the nominal `after` is later than the nominal `before` (a clock time is
-  itself, sunrise counts as 06:00 and sunset as 18:00). `after sunset, before 21:00` is
-  a same-day window, and is empty (false) on a day when sunset is 21:00 or later. An overnight
-  window is true from the latest `after` until the next `before` (`after sunset+7h, before 06:00`
-  with sunset at 21:30 is true from 04:30 to 06:00).
+- **Time windows.** `after` is inclusive, `before` exclusive, and sun offsets may carry an end over
+  midnight, so each end is looked at on yesterday, today and tomorrow. With both ends, you are inside
+  when some (`after`, `before`) pair contains now. Whether the window wraps past midnight is decided by the
+  nominal order of the ends (a clock time is itself, sunrise counts as 06:00 and sunset as 18:00, plus
+  offsets): `after sunset, before 21:00` is a same-day window, empty (false) on a day when sunset is 21:00
+  or later; `after sunset+7h, before 06:00` is overnight, and with sunset at 21:30 true only from 04:30 to
+  06:00. With one end, the occurrence falling on today decides: `after sunset+7h` is true from 04:30 to
+  midnight, `before sunrise-10h` from midnight to 21:00.
 - **Unknown is not false.** An `if` item that cannot be read or compared is
   "unknown": `not` of unknown is unknown, `all` is false if any item is false
   and otherwise unknown if any is, `any` is true if any item is true and
@@ -139,7 +141,7 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   `trigger_unknown`, `missed`, `engine_error` or `tripped`. A run is visible from the moment it
   starts and is never dropped from the kept traces while it is running or queued.
 - **Runaway breaker.** An automation that starts more than 30 runs in 60 seconds is stopped
-  (outcome `tripped`) until it is loaded again.
+  (outcome `tripped`) until it is loaded again; reloading starts it from fresh state.
 - **Clock.** Durations (`delay`, `for`, `every`) follow the wall clock the engine is given, so
   a delay that spans a daylight-saving change is an hour out.
 

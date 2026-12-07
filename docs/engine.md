@@ -49,10 +49,13 @@ recurses. Loading, replacing or removing from inside a step is also safe; the ru
 run is abandoned and its remaining steps do not run.
 
 **Runaway breaker.** An automation that starts more than 30 runs within any 60 seconds
-(by the `now` values passed in) is tripped: one trace with outcome `tripped` says how many,
+(by the `now` values passed in; the window is half-open, so a start exactly 60 seconds old no longer
+counts, and a steady run every 2 seconds never trips) is tripped: one trace with outcome `tripped` says how many,
 its current and queued runs are abandoned, and it does nothing more (no firing, no trace per
 event) until `load_automation` is called for it again. `summary(id)["tripped"]` says so.
-Other automations are unaffected. A self-triggering automation therefore stops after 30 runs
+A tripped automation keeps no state across the reload: like a disabled one it is seeded afresh, so
+it neither fires nor loses what happened while it was stopped. `tripped` also counts as a problem
+outcome, so `summary(id)["last_problem"]` shows it. Other automations are unaffected. A self-triggering automation therefore stops after 30 runs
 and the pending list stops growing. This is the whole of loop protection for now; rate limits
 proper are a later slice.
 
@@ -117,8 +120,8 @@ When an automation is **replaced** and both the old and the new version are enab
 item its previous value, phase and running timer, a `time` item its handled occurrences,
 an `every` item its next due point. Re-applying a spec with only its name changed 26
 minutes into a 30 minute hold still fires at 30 minutes. A changed item is seeded afresh.
-A **disabled** version keeps no state: enabling seeds from the world again, so a timer
-restarts at the moment of enabling.
+A **disabled** or **tripped** version keeps no state: enabling or reloading seeds from the world
+again, so a timer restarts at that moment.
 
 ### `for`
 
@@ -190,16 +193,26 @@ Time windows: `after` is inclusive and `before` is exclusive, with one end or bo
 With both ends, **nominal order** decides whether the window wraps. A clock time is
 itself; sunrise counts as 06:00 and sunset as 18:00, each plus its offset.
 
-- Nominal `after` later than nominal `before`: an overnight window. Each end is resolved for
-  the anchors yesterday, today and tomorrow, and `now` is inside when the most recent `after`
-  occurrence at or before `now` has no `before` occurrence between it and `now`.
-  `after 22:00 before 06:00` is true at 23:30 and 02:00, false at 12:00. `after sunset+7h,
-  before 06:00` with sunset at 21:30 is true only from 04:30 to 06:00.
-- Otherwise: a same-day window, true from `after` until `before`. If on a given day the
-  actual `after` is at or later than the actual `before`, the window is empty that day and
-  the verdict is false, with a detail saying so. Example: `after sunset, before 21:00` is a
-  same-day window (nominal 18:00 against 21:00); when sunset is 21:30 it is empty, so it is
-  false at midday and not an accidental overnight window.
+Every end is resolved on the anchors yesterday, today and tomorrow, because a sun offset can carry
+an occurrence over midnight (`sunset+7h` with sunset at 21:30 is 04:30 the next morning).
+
+- **Both ends.** Build the pairs (after, before) by anchor day; `now` is inside when some pair has
+  `after <= now < before`. A pair whose `after` is not before its `before` is that day's empty
+  window, and a false verdict then says "empty today". Which pairing applies is decided by nominal order:
+  - Nominal `after` later than nominal `before` (overnight): pair each `after` with the next anchor
+    day's `before`. `after 22:00 before 06:00` is true at 23:30 and 02:00, false at 12:00.
+    `after sunset+7h, before 06:00` with sunset at 21:30 is true only from 04:30 to 06:00.
+  - Otherwise (same day): pair `after` and `before` of the same anchor day. `after sunset, before 21:00`
+    is empty on a day when sunset is 21:00 or later. With sunrise at 07:00 and sunset at 21:30,
+    `after sunset+7h, before sunset+10h` is true from 04:30 to 07:30, and `after sunrise-10h, before
+    sunrise` from 21:00 to 07:00.
+- **One end.** The occurrence, among the three anchors, that falls on `now`'s calendar date decides.
+  `after sunset+7h` is true from 04:30 to midnight, `before sunrise-10h` is true from 00:00 to 21:00. If no
+  occurrence falls on that date the verdict is false, with a detail saying so.
+- **Unreadable sun times.** If an anchor's sun times cannot be read, the verdict is unknown only when that
+  anchor could actually change the answer (a pair that starts after `now`, or has already ended, does not
+  need it); otherwise the answer comes from the readable ones.
+
 The steps run only when the result is **true**. False and unknown both mean
 "do not act", but they are different outcomes: `conditions_false` and
 `conditions_unknown`.
@@ -265,6 +278,16 @@ returns a deep copy of plain data that `json.dumps(..., allow_nan=False)` accept
 the world returned: a value JSON cannot hold (NaN, infinity, a set, bytes, an object)
 becomes `{"repr": "...", "type": "..."}`, so it cannot be mistaken for text. Changing the
 returned dict changes nothing in the engine or the loaded spec.
+
+## Notes for whoever embeds the engine
+
+- Take `now` under one lock of your own, so it never goes backwards between calls from different
+  threads (the engine copes with a clock set back, but a reordered `now` is noise).
+- Reload only the automation whose spec changed. Any reload clears a trip and, for a disabled or
+  tripped version, its state.
+- Log every `tripped` and `engine_error` trace prominently: they mean an automation stopped or the
+  engine failed, and nobody is watching the ring.
+- The baseline is read inside `load_automation`, so the world must be able to answer reads at that moment.
 
 ## Not in the engine core
 
