@@ -76,6 +76,10 @@ class SpecStore:
         return {rec.auto_id: {"file": name, "name": rec.name, "enabled": rec.enabled}
                 for name, rec in list(self._files.items()) if rec.auto_id}
 
+    def loaded_texts(self) -> dict:
+        """Automation id -> the text of the file as it was loaded."""
+        return {rec.auto_id: rec.text for rec in list(self._files.values()) if rec.auto_id and rec.text is not None}
+
     def failed_files(self) -> list:
         """Files with problems, as plain data. A file that is loaded but now unreadable is listed too."""
         return [{"file": name, "since": rec.since,
