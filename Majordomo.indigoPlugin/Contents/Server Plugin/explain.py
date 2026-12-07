@@ -405,25 +405,29 @@ def _has_calendar(item: Any) -> bool:
     return isinstance(item, list) and any(_has_calendar(v) for v in item)
 
 
-def _plain_calendars(items: list, out: list) -> bool:
-    """Collect the calendar items that must all hold (the top level and plain `all` groups). False when one sits
-    inside an `any` or a `not`, where this cannot be worked out simply."""
+def _plain_calendars(items: list, out: list, others: list) -> bool:
+    """Collect the calendar items that must all hold (the top level and plain `all` groups); `others` gets one entry
+    for each other condition met on the way. False when a calendar item sits inside an `any` or a `not`, where this
+    cannot be worked out simply."""
     for item in items:
         if "calendar" in item:
             out.append(item["calendar"])
         elif "all" in item:
-            if not _plain_calendars(item["all"], out):
+            if not _plain_calendars(item["all"], out, others):
                 return False
         elif _has_calendar(item):
             return False
+        else:
+            others.append(item)
     return True
 
 
 def _next_calendar_fire(tod, world: ExplainWorld, at: datetime, calendars: list) -> tuple:
     """(iso time, reason): the next occurrence after `at` on a date where every calendar item holds.
 
-    The date of the occurrence itself is what counts, as the engine evaluates conditions on the date it handles the
-    firing. It looks at most CALENDAR_SEARCH_DAYS days ahead. A sun time is read only for days that could match.
+    The date of the occurrence itself is what counts: the engine judges a calendar condition of a time firing on the
+    date the time was due, however late it handles it. It looks at most CALENDAR_SEARCH_DAYS days ahead. A sun time is
+    read only for days that could match.
     """
     start = at.date()
     for k in range(-1, CALENDAR_SEARCH_DAYS + 1):
@@ -439,21 +443,26 @@ def _next_calendar_fire(tod, world: ExplainWorld, at: datetime, calendars: list)
             if _only_past(tod, anchor, at):
                 continue
             return "", f"cannot work out the time for {anchor.isoformat()}: {reason_of(exc)}"
-    return "", f"none within {CALENDAR_SEARCH_DAYS} days of {at.date().isoformat()}"
+    return "", f"none in the next {CALENDAR_SEARCH_DAYS} days after {at.date().isoformat()}; it may hold later"
 
 
 def _calendar_fire(tod, world: ExplainWorld, at: datetime, if_items: list, silenced: str, out: dict) -> None:
     out.update(nextCalendarFire="", nextCalendarFireReason="")
     calendars: list = []
+    others: list = []
     if silenced:
         out["nextCalendarFireReason"] = f"the automation is {silenced}, so nothing fires it"
     elif not _has_calendar(if_items):
         out["nextCalendarFireReason"] = "there is no calendar condition in if"
-    elif not _plain_calendars(if_items, calendars):
+    elif not _plain_calendars(if_items, calendars, others):
         out["nextCalendarFireReason"] = ("a calendar condition sits inside any or not, so the next matching time is "
                                          "not worked out; nextFire is the next occurrence only")
     else:
         out["nextCalendarFire"], out["nextCalendarFireReason"] = _next_calendar_fire(tod, world, at, calendars)
+        if others:
+            out["nextCalendarFireReason"] = " ".join(filter(None, [
+                out["nextCalendarFireReason"] + ";" if out["nextCalendarFireReason"] else "",
+                "this allows for the calendar conditions only; the other conditions in if are judged when it fires"]))
 
 
 def _time_when(item: dict, world: ExplainWorld, at: datetime, out: dict, silenced: str, if_items: list) -> None:

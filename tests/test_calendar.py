@@ -51,7 +51,10 @@ def problems(item):
     {"monthday": [1, 15, "last"]}, {"between": {"from": "12-01", "to": "01-06"}},
     {"between": {"from": "02-29", "to": "02-29"}},
     {"weekday": ["weekdays"], "month": ["jun"], "monthday": [1, 2], "between": {"from": "01-01", "to": "12-31"}},
-    {"monthday": [31], "month": ["jan", "feb"]}])
+    {"monthday": [31], "month": ["jan", "feb"]}, {"monthday": [29], "month": ["feb"]},
+    {"between": {"from": "02-29", "to": "02-29"}}, {"monthday": [30, 31, "last"], "month": ["feb"]},
+    {"weekday": ["fri"], "monthday": [13]}, {"weekday": ["mon"], "monthday": [29], "month": ["feb"]},
+    {"month": ["jun"], "between": {"from": "06-30", "to": "07-02"}}])
 def test_valid_calendar_items(cal):
     assert problems({"calendar": cal}) == []
 
@@ -100,8 +103,14 @@ def test_valid_calendar_items(cal):
     ({"calendar": {"between": {"from": "02-30", "to": "03-01"}}}, "if[0].calendar.between.from", "02-30 does not exist"),
     ({"calendar": {"between": {"from": "12-00", "to": "03-01"}}}, "if[0].calendar.between.from", "\"MM-DD\""),
     ({"calendar": {"between": {"from": "٠١-٠١", "to": "03-01"}}}, "if[0].calendar.between.from", "\"MM-DD\""),
-    ({"calendar": {"monthday": [30, 31], "month": ["feb"]}}, "if[0].calendar.monthday", "never holds"),
-    ({"calendar": {"monthday": [31], "month": ["apr", "jun", "sep", "nov"]}}, "if[0].calendar.monthday", "never holds"),
+    ({"calendar": {"monthday": [30, 31], "month": ["feb"]}}, "if[0].calendar", "never holds"),
+    ({"calendar": {"monthday": [31], "month": ["apr", "jun", "sep", "nov"]}}, "if[0].calendar", "never holds"),
+    ({"calendar": {"month": ["jan"], "between": {"from": "06-01", "to": "06-30"}}}, "if[0].calendar", "never holds"),
+    ({"calendar": {"monthday": [10], "between": {"from": "02-01", "to": "02-05"}}}, "if[0].calendar", "never holds"),
+    ({"calendar": {"monthday": [31], "between": {"from": "04-01", "to": "04-30"}}}, "if[0].calendar", "never holds"),
+    ({"calendar": {"weekday": ["mon"], "monthday": [29], "month": ["feb"], "between": {"from": "03-01", "to": "03-31"}}},
+     "if[0].calendar", "never holds"),
+    ({"calendar": {"weekday": ["mon"]}, "foo": 1}, "if[0].foo", "unknown key"),
     # not confusable with the window, and no mixing of kinds
     ({"calendar": {"weekday": ["mon"]}, "after": "09:00"}, "if[0]", "exactly one of"),
     ({"calendar": {"weekday": ["mon"]}, "after": "09:00", "before": "10:00"}, "if[0].calendar", "unknown key"),
@@ -113,6 +122,15 @@ def test_valid_calendar_items(cal):
 def test_every_refusal_has_a_path_and_names_what_is_accepted(item, path, fragment):
     found = problems(item)
     assert any(p == path and fragment in m for p, m in found), found
+
+
+def test_many_calendar_items_validate_quickly():
+    started = time.monotonic()
+    many = [{"calendar": {"weekday": ["fri"], "monthday": [13]}} for _ in range(300)]
+    many += [{"calendar": {"weekday": ["mon"], "monthday": [29], "month": ["feb"], "between": {"from": "02-01", "to": "03-01"}}}
+             for _ in range(300)]
+    assert validate_spec(spec([{"every": "1h"}], if_=many)) == []
+    assert time.monotonic() - started < 2.0
 
 
 def test_a_calendar_item_nests_in_groups_with_paths():
@@ -290,16 +308,64 @@ def test_a_calendar_condition_works_with_a_value_trigger_too():
     assert outcomes(engine) == ["ran", "conditions_false"]
 
 
-def test_the_date_is_that_of_when_the_engine_handles_the_firing_not_of_the_scheduled_time():
-    # 23:59 on Friday, first seen at 00:03 on Saturday (inside the 15 minute grace): Saturday's date decides.
+def late(which, due_day, seen_day):
+    """A 23:59 time rule, loaded the evening of `due_day`, first seen at 00:03 on `seen_day` (inside the grace)."""
+    data = spec([{"time": "23:59"}], if_=[{"calendar": {"weekday": [which]}}])
+    engine, world = engine_with(data, now=at(20, day=due_day))
+    engine.tick(at(0, 3, 0, day=seen_day))
+    return engine, world
+
+
+def test_a_late_time_firing_is_judged_on_the_date_it_was_due_friday_seen_on_saturday_runs():
+    engine, world = late("weekdays", 11, 12)  # due Friday 23:59, seen Saturday 00:03
+    assert outcomes(engine) == ["ran"] and len(world.executed) == 1
+    node = engine.traces("t")[0].conditions["children"][0]
+    assert node["verdict"] == "true" and "fri 2026-12-11" in node["observed"]
+    assert "due" in node["detail"] and "2026-12-11" in node["detail"]
+
+
+def test_sunday_due_and_seen_monday_does_not_run_a_weekdays_rule():
+    engine, world = late("weekdays", 13, 14)  # due Sunday 23:59, seen Monday 00:03
+    assert outcomes(engine) == ["conditions_false"] and world.executed == []
+    assert "sun 2026-12-13" in engine.traces("t")[0].conditions["children"][0]["observed"]
+
+
+def test_sunday_due_and_seen_monday_runs_a_weekends_rule():
+    engine, world = late("weekends", 13, 14)
+    assert outcomes(engine) == ["ran"] and len(world.executed) == 1
+
+
+def test_seen_on_time_uses_the_same_date_and_a_device_firing_uses_the_handling_date():
     data = spec([{"time": "23:59"}], if_=[{"calendar": {"weekday": ["weekdays"]}}])
-    engine, _ = engine_with(data, now=at(20, day=11))
-    engine.tick(at(0, 3, 0, day=12))
-    assert outcomes(engine) == ["conditions_false"]
-    # seen on time, at 23:59:00 on Friday, it runs
     engine, _ = engine_with(data, now=at(20, day=11))
     engine.tick(at(23, 59, 0, day=11))
     assert outcomes(engine) == ["ran"]
+    from engine_fakes import DEV
+    dev = spec([{"device": DEV, "state": "temp", "above": 5}], if_=[{"calendar": {"weekday": ["weekdays"]}}])
+    world = FakeWorld()
+    world.devices[(1, "temp")] = 1
+    engine, world = engine_with(dev, world=world, now=at(20, day=11))
+    engine.on_device_state(1, "temp", 9, at(0, 3, 0, day=12))  # Saturday 00:03: the date it is handled
+    assert outcomes(engine) == ["conditions_false"]
+    node = engine.traces("t")[0].conditions["children"][0]
+    assert "sat 2026-12-12" in node["observed"] and "due" not in node["detail"]
+
+
+def test_a_hold_and_an_interval_firing_use_the_handling_date():
+    from engine_fakes import DEV
+    hold = spec([{"device": DEV, "state": "temp", "above": 5, "for": "5m"}],
+                if_=[{"calendar": {"weekday": ["weekdays"]}}])
+    world = FakeWorld()
+    world.devices[(1, "temp")] = 1
+    engine, world = engine_with(hold, world=world, now=at(23, 0, day=11))
+    engine.on_device_state(1, "temp", 9, at(23, 58, 0, day=11))
+    world.devices[(1, "temp")] = 9
+    engine.tick(at(0, 3, 30, day=12))  # the hold ends after midnight: Saturday decides
+    assert outcomes(engine) == ["conditions_false"]
+    interval = spec([{"every": "30m"}], if_=[{"calendar": {"weekday": ["weekdays"]}}])
+    engine, _ = engine_with(interval, now=at(23, 40, day=11))
+    engine.tick(at(0, 10, 0, day=12))
+    assert outcomes(engine) == ["conditions_false"]
 
 
 def test_conditions_are_evaluated_once_so_a_delay_across_midnight_still_runs():
@@ -406,7 +472,7 @@ def test_next_matching_fire_is_empty_with_a_reason_when_it_cannot_be_worked_out(
 def test_next_matching_fire_says_none_within_the_search_bound(world, indigo):
     rare = calendar_spec(**{"if": [{"calendar": {"between": {"from": "02-29", "to": "02-29"}}}]})
     item = whens(ok(world, indigo, spec=rare, at="2026-12-01T10:00"))[0]
-    assert item["nextCalendarFire"] == "" and "none within 366 days" in item["nextCalendarFireReason"]
+    assert item["nextCalendarFire"] == "" and "none in the next 366 days after 2026-12-01; it may hold later" in item["nextCalendarFireReason"]
     assert whens(ok(world, indigo, spec=rare, at="2027-12-01T10:00"))[0]["nextCalendarFire"] == "2028-02-29T09:00:00"
 
 
@@ -436,3 +502,63 @@ def test_next_matching_fire_uses_the_date_an_offset_sun_time_lands_on(world, ind
     # and an occurrence anchored on the day before `at` can still be the next one
     tuesday = calendar_spec(when=[{"time": "sunset+9h"}], **{"if": [{"calendar": {"weekday": ["tue"]}}]})
     assert whens(ok(world, indigo, spec=tuesday, at="2026-12-08T00:30"))[0]["nextCalendarFire"] == "2026-12-08T01:00:00"
+
+
+def test_what_explain_predicts_for_a_time_firing_is_what_the_engine_does(world, indigo):
+    data = calendar_spec(when=[{"time": "23:59"}], **{"if": [{"calendar": {"weekday": ["weekdays"]}}]})
+    predicted = whens(ok(world, indigo, spec=data, at="2026-12-11T23:00"))[0]["nextCalendarFire"]
+    assert predicted == "2026-12-11T23:59:00"
+    engine, _ = engine_with(spec([{"time": "23:59"}], if_=[{"calendar": {"weekday": ["weekdays"]}}]), now=at(20, day=11))
+    engine.tick(at(0, 3, 0, day=12))  # the occurrence is seen late, on Saturday
+    assert outcomes(engine) == ["ran"] and engine.traces("t")[0].fired_by["occurrence"] == "2026-12-11T23:59:00"
+    sunday = whens(ok(world, indigo, spec=data, at="2026-12-12T12:00"))[0]
+    assert sunday["nextFire"] == "2026-12-12T23:59:00" and sunday["nextCalendarFire"] == "2026-12-14T23:59:00"
+
+
+def test_next_matching_fire_needs_the_day_before_anchor_for_an_early_sun_offset(world, indigo):
+    data = calendar_spec(when=[{"time": "sunrise-10h"}], **{"if": [{"calendar": {"weekday": ["fri"]}}]})
+    item = whens(ok(world, indigo, spec=data, at="2026-12-07T12:00"))[0]
+    assert item["nextCalendarFire"] == "2026-12-11T21:00:00"  # sunrise 07:00 on Saturday the 12th, minus 10h
+
+
+def test_next_matching_fire_needs_every_top_level_calendar_item(world, indigo):
+    data = calendar_spec(**{"if": [{"calendar": {"weekday": ["sat"]}}, {"calendar": {"monthday": [5]}}]})
+    item = whens(ok(world, indigo, spec=data, at="2026-12-07T10:00"))[0]
+    assert item["nextCalendarFire"] == "2027-06-05T09:00:00" and date(2027, 6, 5).weekday() == 5
+
+
+def test_an_unreadable_sun_time_for_a_past_day_still_gives_the_next_matching_time(world, indigo):
+    real = indigo.server.calculateSunset
+
+    def sunset(day):
+        if day == date(2026, 12, 6):
+            raise RuntimeError("no sun yesterday")
+        return real(day)
+
+    indigo.server.calculateSunset = sunset
+    data = calendar_spec(when=[{"time": "sunset-20m"}], **{"if": [{"calendar": {"weekday": ["weekdays"]}}]})
+    item = whens(ok(world, indigo, spec=data, at="2026-12-07T12:00"))[0]
+    assert item["nextCalendarFire"] == "2026-12-07T15:40:00" and "no sun" not in item["nextCalendarFireReason"]
+
+
+def test_other_conditions_are_not_part_of_the_next_matching_time_and_the_reason_says_so(world, indigo):
+    data = calendar_spec(**{"if": [{"calendar": {"weekday": ["weekdays"]}}, {"after": "10:00"}]})
+    item = whens(ok(world, indigo, spec=data, at="2026-12-07T08:00"))[0]
+    assert item["nextCalendarFire"] == "2026-12-07T09:00:00"
+    assert "calendar conditions only" in item["nextCalendarFireReason"]
+    assert "judged when it fires" in item["nextCalendarFireReason"]
+    nested = calendar_spec(**{"if": [{"all": [{"calendar": {"weekday": ["mon"]}}, {"sun": "up"}]}]})
+    assert "calendar conditions only" in whens(ok(world, indigo, spec=nested))[0]["nextCalendarFireReason"]
+    other = calendar_spec(**{"if": [{"calendar": {"weekday": ["mon"]}}, {"any": [{"sun": "up"}, {"sun": "down"}]}]})
+    assert "calendar conditions only" in whens(ok(world, indigo, spec=other))[0]["nextCalendarFireReason"]
+    only = whens(ok(world, indigo, spec=calendar_spec()))[0]
+    assert only["nextCalendarFireReason"] == ""
+
+
+def test_none_found_says_it_may_hold_later_and_a_nearer_match_is_found(world, indigo):
+    friday13 = calendar_spec(**{"if": [{"calendar": {"weekday": ["fri"], "monthday": [13]}}]})
+    far = whens(ok(world, indigo, spec=friday13, at="2027-08-14T10:00"))[0]  # the next one is 2028-10-13, 426 days on
+    assert far["nextCalendarFire"] == ""
+    assert far["nextCalendarFireReason"] == "none in the next 366 days after 2027-08-14; it may hold later"
+    nearer = whens(ok(world, indigo, spec=friday13, at="2028-08-14T10:00"))[0]
+    assert nearer["nextCalendarFire"] == "2028-10-13T09:00:00" and nearer["nextCalendarFireReason"] == ""

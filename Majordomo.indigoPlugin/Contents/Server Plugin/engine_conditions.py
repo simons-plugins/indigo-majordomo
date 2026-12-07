@@ -97,34 +97,38 @@ def _group(kind: str, children: list, combined: str) -> dict:
     return node
 
 
-def evaluate(items: list, world, now: datetime) -> tuple:
-    """Evaluate a list of `if` items as an `all`. Returns (verdict, tree); no items is true."""
+def evaluate(items: list, world, now: datetime, day: Optional[date] = None) -> tuple:
+    """Evaluate a list of `if` items as an `all`. Returns (verdict, tree); no items is true.
+
+    `day` is the date calendar conditions are judged on when it is not `now`'s: a firing of a time item passes the
+    date its time was due. Time windows and sun conditions always use `now`.
+    """
     if not items:
         return TRUE, {"kind": "all", "verdict": TRUE, "detail": "no conditions", "children": []}
-    node = _all(items, world, now)
+    node = _all(items, world, now, day)
     return node["verdict"], node
 
 
-def _all(items: list, world, now: datetime) -> dict:
-    children = [_item(item, world, now) for item in items]
+def _all(items: list, world, now: datetime, day: Optional[date]) -> dict:
+    children = [_item(item, world, now, day) for item in items]
     verdicts = [c["verdict"] for c in children]
     return _group("all", children, combine_all(verdicts))
 
 
-def _item(item: dict, world, now: datetime) -> dict:
+def _item(item: dict, world, now: datetime, day: Optional[date]) -> dict:
     if "all" in item:
-        return _all(item["all"], world, now)
+        return _all(item["all"], world, now, day)
     if "any" in item:
-        children = [_item(child, world, now) for child in item["any"]]
+        children = [_item(child, world, now, day) for child in item["any"]]
         verdicts = [c["verdict"] for c in children]
         return _group("any", children, combine_any(verdicts))
     if "not" in item:
-        child = _item(item["not"], world, now)
+        child = _item(item["not"], world, now, day)
         return _group("not", [child], negate(child["verdict"]))
     if "sun" in item:
         return _sun(item["sun"], world, now)
     if "calendar" in item:
-        return _calendar(item["calendar"], now)
+        return _calendar(item["calendar"], now, day)
     if "after" in item or "before" in item:
         return _window(item, world, now)
     return _value(item, world)
@@ -162,13 +166,16 @@ def _value(item: dict, world) -> dict:
     return node
 
 
-def _calendar(value: dict, now: datetime) -> dict:
-    """Weekday, month, day of month and date range of `now`'s local calendar date. It reads nothing else, so it is
-    never unknown. Every part given must hold."""
-    parts = calendar_parts(value, now.date())
+def _calendar(value: dict, now: datetime, due: Optional[date]) -> dict:
+    """Weekday, month, day of month and date range of one local calendar date: `due` (the date a time firing was
+    due) when given, else `now`'s. It reads nothing else, so it is never unknown. Every part given must hold."""
+    day = due or now.date()
+    parts = calendar_parts(value, day)
     shown = "; ".join(f"{name} {json.dumps(value[name])}: {'yes' if ok else 'no'}" for name, ok in parts)
+    if due:
+        shown += f" [judged on {due.isoformat()}, the date this time was due; handled {now.isoformat()}]"
     return {"kind": "calendar", "detail": f"calendar {shown}", "verdict": TRUE if all(ok for _, ok in parts) else FALSE,
-            "observed": f"{DAY_NAMES[now.weekday()]} {now.date().isoformat()}"}
+            "observed": f"{DAY_NAMES[day.weekday()]} {day.isoformat()}"}
 
 
 def _sun(want: str, world, now: datetime) -> dict:

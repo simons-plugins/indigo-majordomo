@@ -17,7 +17,8 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
+from functools import lru_cache
 from typing import Any, NamedTuple, Optional
 
 ROOT = "(document)"
@@ -155,13 +156,16 @@ def parse_calendar(value: dict) -> Calendar:
 
 
 def calendar_parts(value: dict, day: date) -> list:
+    return _parts(parse_calendar(value), day)
+
+
+def _parts(cal: Calendar, day: date) -> list:
     """[(part name, matches)] for each part given, on `day`. All must match for the condition to hold.
 
     A day number a month does not have never matches in that month. A range is compared by (month, day), so
     29 February as its end includes the last day February has, and as its start begins on the day after the 28th
     in a year with no 29 February. A range whose start is after its end wraps over new year.
     """
-    cal = parse_calendar(value)
     out = []
     if cal.weekdays is not None:
         out.append(("weekday", day.weekday() in cal.weekdays))
@@ -178,6 +182,26 @@ def calendar_parts(value: dict, day: date) -> list:
 
 def calendar_holds(value: dict, day: date) -> bool:
     return all(ok for _, ok in calendar_parts(value, day))
+
+
+# Between 1901 and 2099 the calendar repeats every 28 years: the same dates fall on the same weekdays, and leap years
+# come in the same places (1900 and 2100 are not leap years, and are outside). So a combination of weekday, month,
+# day of month and date range that holds on some date ever holds on some date in any 28 consecutive years of that
+# period; if it holds on none of these 10227 days it never holds. Validation uses this with the same evaluation
+# function the engine uses, so there is one rule.
+_CYCLE_START = date(1901, 1, 1)
+_CYCLE_DAYS = 28 * 365 + 7  # the leap days of 1904, 1908 .. 1928
+
+
+@lru_cache(maxsize=512)
+def _can_hold(key: str) -> bool:
+    cal = parse_calendar(json.loads(key))
+    return any(all(ok for _, ok in _parts(cal, _CYCLE_START + timedelta(days=n))) for n in range(_CYCLE_DAYS))
+
+
+def calendar_can_hold(value: dict) -> bool:
+    """False when no date satisfies every part of this (valid) calendar condition."""
+    return _can_hold(json.dumps(value, sort_keys=True))
 
 
 def _is_numeric_type(value: Any) -> bool:
@@ -307,6 +331,7 @@ class _Checker:
         """A calendar condition: weekday, month, monthday and between, at least one, all of them must hold."""
         if not self.obj(value, path, "a calendar condition"):
             return
+        before = len(self.problems)
         self.unknown_keys(value, path, CALENDAR_KEYS)
         if not any(key in value for key in CALENDAR_KEYS):
             self.add(path, f"a calendar condition needs at least one of: {', '.join(CALENDAR_KEYS)}")
@@ -314,18 +339,17 @@ class _Checker:
             self.names(value["weekday"], _join(path, "weekday"), "a day name", DAY_NAMES + tuple(DAY_SHORTHANDS),
                        lambda n: DAY_SHORTHANDS[n] if n in DAY_SHORTHANDS else (DAY_NAMES.index(n),),
                        "weekdays and weekends are shorthands for mon to fri and sat, sun")
-        months = None
         if "month" in value:
-            months = self.names(value["month"], _join(path, "month"), "a month name", MONTH_NAMES,
+            self.names(value["month"], _join(path, "month"), "a month name", MONTH_NAMES,
                                 lambda n: (MONTH_NAMES.index(n) + 1,), "")
         if "monthday" in value:
-            days = self.monthdays(value["monthday"], _join(path, "monthday"))
-            if days is not None and months is not None and LAST not in value["monthday"] and not any(
-                    d <= MONTH_MAX_DAYS[m - 1] for m in months for d in days):
-                self.add(_join(path, "monthday"), "this never holds: none of these days exists in the listed months "
-                         "(days 30 and 31 do not exist in February, and 31 not in a month with 30 days)")
+            self.monthdays(value["monthday"], _join(path, "monthday"))
         if "between" in value:
             self.between(value["between"], _join(path, "between"))
+        if len(self.problems) == before and not calendar_can_hold(value):
+            self.add(path, "this never holds: no date satisfies all of its parts together (every day of a 28 year "
+                           "span was tried, which covers every weekday, month, day and leap year combination). "
+                           "Examples: 31 with a 30 day month, a month outside the date range, 30 February")
 
     def names(self, value: Any, path: str, what: str, accepted: tuple, expand, note: str) -> Optional[set]:
         """A non-empty list of lowercase names from `accepted`, none twice. Returns what they stand for."""

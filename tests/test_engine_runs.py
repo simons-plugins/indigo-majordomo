@@ -271,10 +271,10 @@ def test_an_interrupt_leaves_a_queued_run_to_start_on_the_next_call():
 def break_evaluate_for_device_99(monkeypatch):
     real = engine_module.evaluate
 
-    def evaluate(items, world, now):
+    def evaluate(items, world, now, day=None):
         if any(item.get("device", {}).get("id") == 99 for item in items):
             raise RuntimeError("boom")
-        return real(items, world, now)
+        return real(items, world, now, day)
 
     monkeypatch.setattr(engine_module, "evaluate", evaluate)
 
