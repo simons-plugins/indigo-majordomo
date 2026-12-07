@@ -296,7 +296,8 @@ ALLOWED_WHEN_KEYS = {
                "source", "value", "reason", "note"},
     "variable": {"index", "kind", "edgeTriggered", "watches", "comparison", "target", "forDuration", "fires",
                  "holdsNow", "source", "value", "reason", "note"},
-    "time": {"index", "kind", "edgeTriggered", "watches", "nextFire", "reason", "fires"},
+    "time": {"index", "kind", "edgeTriggered", "watches", "nextFire", "reason", "fires", "nextCalendarFire",
+             "nextCalendarFireReason"},
     "interval": {"index", "kind", "edgeTriggered", "watches", "nextFire", "reason", "fires"}}
 
 

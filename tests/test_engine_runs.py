@@ -624,6 +624,7 @@ EXAMPLE_WATCHES = {
     "dehumidifier-tank-full.json": ({(1300000001, "tankFull")}, set()),
     "freezer-too-warm.json": ({(1300000007, "temperature")}, set()),
     "porch-light-evening.json": (set(), set()),
+    "weekday-morning-lights-off.json": (set(), set()),
     "window-open-heating-down.json": ({(1300000002, "onOffState")}, set()),
 }
 

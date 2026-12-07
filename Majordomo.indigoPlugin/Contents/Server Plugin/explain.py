@@ -19,13 +19,14 @@ from engine_conditions import FALSE, TRUE, UNKNOWN, evaluate, resolve_time
 from engine_trace import plain, safe_repr
 from engine_triggers import ValueTrigger, make_trigger
 from engine_world import reason_of
-from spec_validation import parse_time
+from spec_validation import calendar_holds, parse_time
 
 LIVE, ASSUMED, UNREADABLE = "live", "assumed", "unreadable"
 MAX_ASSUME_CHARS = 64 * 1024
 MAX_ASSUME_ENTRIES = 200
 MAX_AT_CHARS = 64
 MAX_VALUE_CHARS = 500  # the longest value echoed in a reply; longer ones are cut and say so
+CALENDAR_SEARCH_DAYS = 366  # how far ahead the next calendar-matching time is looked for
 NEXT_FIRE_ANCHORS = (-1, 0, 1, 2)  # an offset of up to 12 hours can move an occurrence a day either way
 _ECHO = 200
 
@@ -398,11 +399,69 @@ def _only_past(tod, day, at: datetime) -> bool:
     return datetime.combine(day + timedelta(days=1), datetime.min.time()) + timedelta(seconds=tod.offset_seconds) <= at
 
 
-def _time_when(item: dict, world: ExplainWorld, at: datetime, out: dict, silenced: str) -> None:
+def _has_calendar(item: Any) -> bool:
+    if isinstance(item, dict):
+        return "calendar" in item or any(_has_calendar(v) for v in item.values())
+    return isinstance(item, list) and any(_has_calendar(v) for v in item)
+
+
+def _plain_calendars(items: list, out: list) -> bool:
+    """Collect the calendar items that must all hold (the top level and plain `all` groups). False when one sits
+    inside an `any` or a `not`, where this cannot be worked out simply."""
+    for item in items:
+        if "calendar" in item:
+            out.append(item["calendar"])
+        elif "all" in item:
+            if not _plain_calendars(item["all"], out):
+                return False
+        elif _has_calendar(item):
+            return False
+    return True
+
+
+def _next_calendar_fire(tod, world: ExplainWorld, at: datetime, calendars: list) -> tuple:
+    """(iso time, reason): the next occurrence after `at` on a date where every calendar item holds.
+
+    The date of the occurrence itself is what counts, as the engine evaluates conditions on the date it handles the
+    firing. It looks at most CALENDAR_SEARCH_DAYS days ahead. A sun time is read only for days that could match.
+    """
+    start = at.date()
+    for k in range(-1, CALENDAR_SEARCH_DAYS + 1):
+        anchor = start + timedelta(days=k)
+        near = [anchor + timedelta(days=d) for d in ((0,) if tod.anchor == "clock" else (-1, 0, 1))]
+        if not any(all(calendar_holds(c, d) for c in calendars) for d in near):
+            continue
+        try:
+            occurrence = resolve_time(tod, world, at, anchor)
+            if occurrence > at and all(calendar_holds(c, occurrence.date()) for c in calendars):
+                return occurrence.isoformat(), ""
+        except Exception as exc:
+            if _only_past(tod, anchor, at):
+                continue
+            return "", f"cannot work out the time for {anchor.isoformat()}: {reason_of(exc)}"
+    return "", f"none within {CALENDAR_SEARCH_DAYS} days of {at.date().isoformat()}"
+
+
+def _calendar_fire(tod, world: ExplainWorld, at: datetime, if_items: list, silenced: str, out: dict) -> None:
+    out.update(nextCalendarFire="", nextCalendarFireReason="")
+    calendars: list = []
+    if silenced:
+        out["nextCalendarFireReason"] = f"the automation is {silenced}, so nothing fires it"
+    elif not _has_calendar(if_items):
+        out["nextCalendarFireReason"] = "there is no calendar condition in if"
+    elif not _plain_calendars(if_items, calendars):
+        out["nextCalendarFireReason"] = ("a calendar condition sits inside any or not, so the next matching time is "
+                                         "not worked out; nextFire is the next occurrence only")
+    else:
+        out["nextCalendarFire"], out["nextCalendarFireReason"] = _next_calendar_fire(tod, world, at, calendars)
+
+
+def _time_when(item: dict, world: ExplainWorld, at: datetime, out: dict, silenced: str, if_items: list) -> None:
     tod = parse_time(item["time"])
     out.update(watches=f"the time of day {item['time']}", nextFire="", reason="",
                fires="fires once a day at that time, if the plugin is running and sees it within 15 minutes of it; "
                      "a time that passed while the plugin was not running does not fire later")
+    _calendar_fire(tod, world, at, if_items, silenced, out)
     if silenced:
         out["reason"] = f"the automation is {silenced}, so nothing fires it and there is no next time"
         return
@@ -426,13 +485,13 @@ def _time_when(item: dict, world: ExplainWorld, at: datetime, out: dict, silence
         out["reason"] = "no occurrence was found in the next days"
 
 
-def _when(index: int, item: dict, world: ExplainWorld, at: datetime, silenced: str) -> dict:
+def _when(index: int, item: dict, world: ExplainWorld, at: datetime, silenced: str, if_items: list) -> dict:
     trig = make_trigger(index, item, at)
     out = {"index": index, "kind": trig.kind, "edgeTriggered": True}
     if isinstance(trig, ValueTrigger):
         _value_when(trig, world, out)
     elif trig.kind == "time":
-        _time_when(item, world, at, out, silenced)
+        _time_when(item, world, at, out, silenced, if_items)
     else:
         out.update(watches=f"every {item['every']}", nextFire="", reason="",
                    fires=f"fires every {item['every']}, counted from when the automation was loaded; the position "
@@ -503,7 +562,7 @@ def _inputs(spec: dict, world: ExplainWorld, names: dict) -> list:
 def explain(spec: dict, world: ExplainWorld, at: datetime, enabled: bool, tripped: bool) -> dict:
     """The payload of the explain action for a structurally valid `spec`. Reads only; acts on nothing."""
     silenced = "disabled" if not enabled else "tripped" if tripped else ""
-    whens = [_when(i, item, world, at, silenced) for i, item in enumerate(spec["when"])]
+    whens = [_when(i, item, world, at, silenced, spec.get("if", [])) for i, item in enumerate(spec["when"])]
     verdict, tree = evaluate(spec.get("if", []), world, at)
     names: dict = {}
     conditions = _tree(tree, {"all": spec.get("if", [])}, "if", world, names, top=True)

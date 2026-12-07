@@ -6,6 +6,7 @@ cannot be read, a number compared with text, or sun times that cannot be read
 make an item "unknown", never "false".
 """
 
+import json
 import math
 import operator
 from datetime import date, datetime, timedelta
@@ -13,7 +14,7 @@ from typing import Any, Optional
 
 from engine_trace import plain, safe_repr
 from engine_world import reason_of
-from spec_validation import TimeOfDay, parse_time
+from spec_validation import DAY_NAMES, TimeOfDay, calendar_parts, parse_time
 
 TRUE, FALSE, UNKNOWN = "true", "false", "unknown"
 
@@ -122,6 +123,8 @@ def _item(item: dict, world, now: datetime) -> dict:
         return _group("not", [child], negate(child["verdict"]))
     if "sun" in item:
         return _sun(item["sun"], world, now)
+    if "calendar" in item:
+        return _calendar(item["calendar"], now)
     if "after" in item or "before" in item:
         return _window(item, world, now)
     return _value(item, world)
@@ -157,6 +160,15 @@ def _value(item: dict, world) -> dict:
     except Exception as exc:  # a value of a strange type that cannot be compared
         node.update(verdict=UNKNOWN, reason=f"cannot compare: {reason_of(exc)}")
     return node
+
+
+def _calendar(value: dict, now: datetime) -> dict:
+    """Weekday, month, day of month and date range of `now`'s local calendar date. It reads nothing else, so it is
+    never unknown. Every part given must hold."""
+    parts = calendar_parts(value, now.date())
+    shown = "; ".join(f"{name} {json.dumps(value[name])}: {'yes' if ok else 'no'}" for name, ok in parts)
+    return {"kind": "calendar", "detail": f"calendar {shown}", "verdict": TRUE if all(ok for _, ok in parts) else FALSE,
+            "observed": f"{DAY_NAMES[now.weekday()]} {now.date().isoformat()}"}
 
 
 def _sun(want: str, world, now: datetime) -> dict:

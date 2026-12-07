@@ -22,6 +22,7 @@ Conventions being proposed:
 - `then`: steps run in order.
 - Durations are strings: `"90s"`, `"10m"`, `"2h"`. Times are `"23:00"` or
   sun-relative: `"sunset-20m"`, `"sunrise+1h"`.
+- `{"calendar": {"weekday": ["weekdays"]}}` in `if` limits an automation to some days; see `weekday-morning-lights-off.json`.
 - No branching inside `then`, as with a native Indigo trigger. Two outcomes
   are two automations. No embedded scripts.
 - `{"log": "text"}` writes a line to the Indigo event log. `notify` sends
