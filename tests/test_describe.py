@@ -64,7 +64,7 @@ def test_several_whens_are_joined_with_or():
     ({"sun": "down"}, ", if the sun is down"),
     ({"any": [{"sun": "up"}, {"after": "22:00"}]}, ", if (the sun is up or it is after 22:00)"),
     ({"all": [{"sun": "up"}, {"before": "10:00"}]}, ", if (the sun is up and it is before 10:00)"),
-    ({"not": {"sun": "up"}}, ", if not the sun is up"),
+    ({"not": {"sun": "up"}}, ", if not (the sun is up)"),
 ])
 def test_each_kind_of_condition(cond, text):
     assert summarise(rule([{"time": "09:00"}], if_=[cond])).startswith("At 09:00" + text + ": ")
@@ -73,7 +73,9 @@ def test_each_kind_of_condition(cond, text):
 @pytest.mark.parametrize("cal, text", [
     ({"weekday": ["weekdays"]}, "on weekdays"), ({"weekday": ["weekends"]}, "on weekends"),
     ({"weekday": ["mon", "wed"]}, "on Mon, Wed"), ({"month": ["dec", "jan"]}, "in Dec, Jan"),
-    ({"monthday": [1, "last"]}, "on day 1, the last day of the month"),
+    ({"monthday": [1, "last"]}, "on day 1 or the last day of the month"),
+    ({"monthday": ["last"]}, "on the last day of the month"),
+    ({"monthday": [1, 15]}, "on day 1, 15 of the month"),
     ({"between": {"from": "12-01", "to": "01-06"}}, "between 1 Dec and 6 Jan"),
     ({"weekday": ["mon"], "month": ["jun"]}, "on Mon in Jun")])
 def test_each_kind_of_calendar_condition(cal, text):
@@ -95,6 +97,8 @@ def test_a_calendar_inside_a_group_stays_in_the_group_and_others_follow_if():
     ({"variable": VAR, "set": "away"}, "set variable house_mode to 'away'"),
     ({"action_group": {"id": 3, "name": "Goodnight"}}, "run action group Goodnight"),
     ({"plugin_action": {"plugin_id": "com.x.y", "action_id": "go"}}, "run action go of plugin com.x.y"),
+    ({"plugin_action": {"plugin_id": "com.x.y", "action_id": "go", "device": {"id": 3, "name": "Door"}}},
+     "run action go of plugin com.x.y on Door"),
     ({"delay": "30s"}, "wait 30s"), ({"log": "hi"}, "write to the log"),
     ({"notify": {"message": "m"}}, "send a notification"),
 ])

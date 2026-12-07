@@ -111,8 +111,9 @@ runaway breaker stopped the rule), `on_no_device` (the rule **runs** but has no 
 devices arrived and making its device is being retried) or `none` (it has no device and does not run). `deviceId` is
 0 when there is none. `summaryLine` is one plain-English line made by fixed code, such as
 `At 09:00 on weekdays: turn off Kitchen lights and Hall lights.` It is at most 200 characters; when a rule is too long it
-is the part that says when that is cut (ending in `...`), and the steps, which are what a person approves, are kept
-(only a list of steps too long for the whole line is itself cut, also ending in `...`). A rule runs only when `enabled` is
+is the part that says when that is cut (ending in `...`), and the steps, which are what a person approves, are kept:
+steps that control something are always shown, repeated log, notify and delay steps are collapsed (`write to the log (14
+times)`), and any steps still left out are counted (`and 3 more steps`). A rule runs only when `enabled` is
 true **and** `switch` is `on` or `on_no_device`; `enabled: false` in the spec wins over the device. (In `get` the object called `summary` is the trace summary, so
 the line has its own key, `summaryLine`.)
 

@@ -63,7 +63,11 @@ to the phone) is a later option once notify routes exist (PRD section 8).
   version starts** (those rules are upgrades whenever they load: not "when no file is pending", which a transient lookup
   failure can make true early), and per rule the id of the device it was given, how it started and whether on. A rule's
   entry is written **before** its device is created, and a found device's id is written into an entry that lacks it, so a
-  crash at any point leaves the rule known and the creation is retried. Cases: a recorded name with no entry is the
+  crash at any point leaves the rule known and the creation is retried. A recorded upgrade name is used up when the rule's
+  entry is written (or its device is removed), and a name whose file did not load at first start is dropped. The entry also
+  holds the rule's **intent** (on or off, and whether the plugin put it off), written when it changes and read at start in
+  preference to the device's state, so a rule survives restarts while its spec cannot be checked. A device whose id differs
+  from the id the ledger names is never adopted. Cases: a recorded name with no entry is the
   upgrade (create on); no entry and not a recorded name is a new spec (create per the settings); an entry that holds a
   device id with no such device is a deleted device (report, do not recreate).
 * **A lost, unreadable, corrupt or newer-version ledger** is kept aside (`.bad`) and never silently overwritten. Devices that
@@ -74,7 +78,9 @@ to the phone) is a later option once notify routes exist (PRD section 8).
 * **One answer.** Whether a rule runs is worked out in one place from three facts (the spec: loaded, being checked,
   failing or absent; the device: present, missing, unknown or not made yet; the intent: on, off or waiting), and the engine,
   the device, `status.json` and `list`, `get` and `explain` are all built from it. A lookup that fails is neither "exists"
-  nor "deleted": it switches the rule off with a reported problem. The one rule that runs without a device is an upgrade
+  nor "deleted": a rule being loaded or not running is switched off with a reported problem; a rule that is running keeps its
+  last known answer for 30 seconds of consecutive failed lookups, so a blip does not abandon a run, and is then stopped, and
+  starts again by itself when the lookup works. The one rule that runs without a device is an upgrade
   rule whose device could not be made yet, and every surface says so (`on_no_device`).
 * **Deciding is pure; creating follows acceptance.** A rule's switch is decided from what is already known before the
   engine loads it; the device, the ledger entry and the stored hash are written only after the engine accepted the spec. A

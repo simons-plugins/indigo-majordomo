@@ -101,8 +101,9 @@ class SpecStore:
         return rec.seen_sig is not None and rec.seen_sig != rec.sig and not rec.unreadable
 
     def file_state(self, name: str) -> str:
-        """What the store knows about a spec file: `loaded`; `checking` (the only problem is a lookup that failed, so
-        it is retried); `failing` (there is a file and it does not load, or is not settled yet); `absent` (no file)."""
+        """What the store knows about a spec file: `loaded`; `checking` (a lookup failed, or the file could not be read,
+        so it is retried: it may be fine); `failing` (there is a file and it is not valid); `pending` (not processed
+        yet); `absent` (no file)."""
         rec = self._files.get(name)
         if rec is None or (rec.missing and not rec.auto_id):
             return "absent"
@@ -110,9 +111,11 @@ class SpecStore:
             return "absent"
         if rec.auto_id and not rec.problems():
             return "loaded"
-        if rec.retry:
+        if rec.retry or rec.unreadable:
             return "checking"
-        return "failing"
+        if rec.verdict:
+            return "failing"
+        return "pending"
 
     def failed_files(self) -> list:
         """Files with problems, as plain data. A file that is loaded but now unreadable is listed too."""

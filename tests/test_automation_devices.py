@@ -215,7 +215,7 @@ def test_rules_already_present_on_the_first_run_start_on_whatever_the_settings_s
     add(p, clock, "c", device_rule("c"))  # a rule added afterwards follows the setting
     assert status(indigo, "c") == "waiting"
     ledger = json.loads(open(p._devices.ledger.path).read())
-    assert ledger["upgradeNames"] == ["a", "b"]
+    assert ledger["upgradeNames"] == []  # used up: the rules have their entries
     assert {k: v["origin"] for k, v in ledger["rules"].items()} == {"a": "upgrade", "b": "upgrade", "c": "new"}
 
 
@@ -243,7 +243,7 @@ def test_the_upgrade_survives_a_crash_half_way_through_creating_devices(indigo, 
     with pytest.raises(Crash):
         settle(p, clock)
     ledger = json.loads(open(os.path.join(p._prefs_folder, automation_devices.LEDGER_FILE)).read())
-    assert ledger["upgradeNames"] == ["a", "b", "c"]  # recorded before anything was made
+    assert ledger["upgradeNames"] == ["c"]  # recorded before anything was made; a and b have their entries
     assert ledger["rules"][made[0]]["deviceId"] and any(v["deviceId"] is None for v in ledger["rules"].values())
     assert len([d for d in indigo.devices.values() if getattr(d, "pluginId", None)]) == 1
     monkeypatch.undo()

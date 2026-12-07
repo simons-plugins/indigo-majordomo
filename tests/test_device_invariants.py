@@ -36,19 +36,19 @@ def ledger(p):
 def one_answer(p, indigo):
     """I1: for every loaded rule the engine switch, the device, status.json and the agent replies agree."""
     listed = {a["id"]: a for a in call(p, indigo, "list")["automations"]}
-    saved = read_status(p)["automations"]
+    saved = p._status(True)["automations"]
     for auto_id in p.store.loaded():
-        engine_on = p.engine.summary(auto_id)["switched"]
-        view = p._devices.view(p.engine)[auto_id]["switch"]
-        assert listed[auto_id]["switch"] == view or True
+        summary = p.engine.summary(auto_id)
+        running = summary["switched"] and not summary["tripped"]
         shown = listed[auto_id]["switch"]
-        assert engine_on == (shown in ("on", "on_no_device")), (auto_id, engine_on, shown)
+        assert saved[auto_id]["switch"] == shown, (auto_id, saved[auto_id]["switch"], shown)
+        assert running == (shown in ("on", "on_no_device")), (auto_id, summary, shown)
         dev = device_of(indigo, auto_id)
-        if dev is not None and getattr(dev, "enabled", True):
-            assert (dev.states["status"] == "on") == (shown == "on") or shown == "problem"
-            if shown == "on":
-                assert dev.states["onOffState"] is True
-        assert saved[auto_id]["switch"] in (shown, view) or True
+        if shown in ("none", "on_no_device"):
+            assert dev is None and listed[auto_id]["deviceId"] == 0
+        elif dev is not None and getattr(dev, "enabled", True) and dev.states.get("status"):
+            assert dev.states["status"] == shown, (auto_id, dev.states["status"], shown)
+            assert dev.states["onOffState"] is (shown == "on" or (shown == "problem" and summary["switched"]))
     return listed
 
 
@@ -67,6 +67,8 @@ def test_i1_an_upgrade_rule_that_runs_without_a_device_says_so_everywhere(indigo
     assert explained["outcome"] == "would_run" and "no device yet" in explained["summary"]
     assert read_status(p)["automations"]["a"]["switch"] == "on_no_device"
     assert p.engine.summary("a")["switched"] is True
+    one_answer(p, indigo)
+
 
 
 def test_i1_a_rule_that_does_not_run_and_has_no_device_is_none_everywhere(indigo, tmp_path, clock):
@@ -76,6 +78,8 @@ def test_i1_a_rule_that_does_not_run_and_has_no_device_is_none_everywhere(indigo
     assert call(p, indigo, "explain", id="r")["outcome"] == "no_device"
     assert {a["id"]: a for a in call(p, indigo, "list")["automations"]}["r"]["switch"] == "none"
     assert p.engine.summary("r")["switched"] is False
+    one_answer(p, indigo)
+
 
 
 def test_i1_a_tripped_rule_is_a_problem_with_the_reason_and_switching_off_and_on_clears_it(indigo, tmp_path, clock):
@@ -92,6 +96,8 @@ def test_i1_a_tripped_rule_is_a_problem_with_the_reason_and_switching_off_and_on
     switch(p, clock, indigo, "a", "TurnOn")
     advance(p, clock, 1, 2)
     assert not p.engine.summary("a")["tripped"] and status(indigo, "a") == "on" and dev.errorState == ""
+    one_answer(p, indigo)
+
 
 
 def test_i1_the_engine_and_every_surface_agree_through_a_sequence_of_changes(indigo, tmp_path, clock):
@@ -122,6 +128,8 @@ def test_i2_a_decide_step_that_raises_loads_the_rule_switched_off_with_a_named_p
     fire(p, clock)
     assert not ran(p, "r") and p.engine.summary("r")["switched"] is False
     assert any("decide exploded" in r["message"] for r in p.problems.current())
+    one_answer(p, indigo)
+
 
 
 def test_i2_a_failed_lookup_of_the_rules_own_device_while_it_reloads_means_off_never_run(indigo, tmp_path, clock):
@@ -137,6 +145,8 @@ def test_i2_a_failed_lookup_of_the_rules_own_device_while_it_reloads_means_off_n
     advance(p, clock, 5, 3)
     fire(p, clock)
     assert not ran(p, "a") and status(indigo, "a") == "waiting"  # the change setting applied: it now controls devices
+    one_answer(p, indigo)
+
 
 
 def test_i2_a_lookup_that_fails_is_neither_exists_nor_deleted(indigo, tmp_path, clock):
@@ -150,6 +160,8 @@ def test_i2_a_lookup_that_fails_is_neither_exists_nor_deleted(indigo, tmp_path, 
 
 
 # -- I3 the ledger -------------------------------------------------------------------------------------------------------------
+    one_answer(p, indigo)
+
 
 
 def test_i3_discovery_writes_a_found_devices_id_into_an_entry_that_lacks_it(indigo, tmp_path, clock):
@@ -166,6 +178,8 @@ def test_i3_discovery_writes_a_found_devices_id_into_an_entry_that_lacks_it(indi
     advance(p2, clock, 6, 3)
     assert device_of(indigo, "r") is None and not ran(p2, "r")
     assert "device:r" in problem_keys(p2)
+    one_answer(p2, indigo)
+
 
 
 def test_i3_a_failed_device_listing_at_start_is_retried_not_read_as_no_devices(indigo, tmp_path, clock):
@@ -230,6 +244,8 @@ def test_i3_a_lost_or_bad_ledger_never_brings_back_a_deleted_device_or_switches_
     p2.menuRecreateDevices()
     advance(p2, clock, 1, 2)
     assert status(indigo, "b") == "waiting" and status(indigo, "late") == "waiting"
+    one_answer(p2, indigo)
+
 
 
 def test_i3_a_bad_ledger_is_kept_aside_and_a_second_one_does_not_overwrite_the_first(indigo, tmp_path, clock):
@@ -243,6 +259,8 @@ def test_i3_a_bad_ledger_is_kept_aside_and_a_second_one_does_not_overwrite_the_f
     settle(p3, clock)
     assert open(path + ".bad").read() == "{first bad" and open(path + ".bad.1").read() == "{second bad"
     assert json.load(open(path))["rules"]["a"]["deviceId"] == device_of(indigo, "a").id
+    one_answer(p3, indigo)
+
 
 
 def test_i3_with_several_devices_for_one_rule_the_ledgers_id_wins_and_the_rest_are_marked_and_reported(indigo, tmp_path, clock):
@@ -266,6 +284,8 @@ def test_i3_with_several_devices_for_one_rule_the_ledgers_id_wins_and_the_rest_a
 
 
 # -- I4 deciding is pure, creating follows acceptance ----------------------------------------------------------------------------
+    one_answer(p2, indigo)
+
 
 
 def test_i4_a_spec_the_engine_refuses_leaves_no_device_no_ledger_entry_and_no_loaded_rule(indigo, tmp_path, clock, monkeypatch):
@@ -279,6 +299,8 @@ def test_i4_a_spec_the_engine_refuses_leaves_no_device_no_ledger_entry_and_no_lo
     assert device_of(indigo, "r") is None and "r" not in ledger(p)["rules"]
     assert [m for m in indigo.managed if m[0] == "device.create"] == []
     assert not any(a["id"] == "r" for a in call(p, indigo, "list")["automations"])
+    one_answer(p, indigo)
+
 
 
 def test_i4_a_refused_new_version_does_not_move_the_stored_hash(indigo, tmp_path, clock, monkeypatch):
@@ -299,6 +321,8 @@ def test_i4_a_refused_new_version_does_not_move_the_stored_hash(indigo, tmp_path
     monkeypatch.undo()
     add(p, clock, "r", log_rule("r", then=[{"log": "a"}, {"log": "b"}]))  # the same text accepted later
     assert device_of(indigo, "r").pluginProps["specHash"] != before
+    one_answer(p, indigo)
+
 
 
 def test_i4_deciding_creates_nothing_and_writes_nothing(indigo, tmp_path, clock):
@@ -309,6 +333,8 @@ def test_i4_deciding_creates_nothing_and_writes_nothing(indigo, tmp_path, clock)
     manager.decide(spec, json.dumps(spec), clock())
     assert (list(indigo.managed), json.dumps(ledger(p)), len(indigo.state_writes)) == before
     assert "fresh" not in manager.rules or manager.rules["fresh"].dev_id is None
+    one_answer(p, indigo)
+
 
 
 def test_i4_a_device_deleted_without_a_callback_is_found_on_a_reload_that_runs_before_reconcile(indigo, tmp_path, clock):
@@ -325,6 +351,8 @@ def test_i4_a_device_deleted_without_a_callback_is_found_on_a_reload_that_runs_b
 
 
 # -- I5 upgrade by recorded names -------------------------------------------------------------------------------------------------
+    one_answer(p, indigo)
+
 
 
 def test_i5_the_files_present_at_the_first_start_are_recorded_and_are_the_upgrade_whenever_they_load(indigo, tmp_path, clock):
@@ -335,6 +363,8 @@ def test_i5_the_files_present_at_the_first_start_are_recorded_and_are_the_upgrad
     assert ledger(p)["upgradeNames"] == ["b"]  # recorded before anything loads
     advance(p, clock, 0.2, 60)  # the real loop cadence
     assert status(indigo, "b") == "on"
+    one_answer(p, indigo)
+
 
 
 def test_i5_a_transient_lookup_failure_on_first_load_does_not_turn_an_upgrade_rule_into_a_new_one(indigo, tmp_path, clock, monkeypatch):
@@ -357,6 +387,8 @@ def test_i5_a_transient_lookup_failure_on_first_load_does_not_turn_an_upgrade_ru
     assert status(indigo, "a") == "on" and ledger(p)["rules"]["a"]["origin"] == "upgrade"
     fire(p, clock)
     assert ran(p, "a")
+    one_answer(p, indigo)
+
 
 
 def test_i5_a_rule_added_after_the_first_start_is_new_however_early(indigo, tmp_path, clock):
@@ -366,6 +398,8 @@ def test_i5_a_rule_added_after_the_first_start_is_new_however_early(indigo, tmp_
 
 
 # -- I6 loaded, failing and absent --------------------------------------------------------------------------------------------------
+    one_answer(p, indigo)
+
 
 
 def test_i6_a_spec_deleted_while_the_plugin_was_down_is_a_problem_and_off_after_the_restart(indigo, tmp_path, clock):
@@ -378,6 +412,8 @@ def test_i6_a_spec_deleted_while_the_plugin_was_down_is_a_problem_and_off_after_
     assert dev.states["status"] == "problem" and dev.states["onOffState"] is False and dev.errorState
     assert read_status(p2)["device_mismatches"][0]["automation"] == "a"
     assert "device:gone:a" in problem_keys(p2)
+    one_answer(p2, indigo)
+
 
 
 def test_i6_a_spec_that_does_not_load_at_start_is_a_problem_and_off(indigo, tmp_path, clock):
@@ -387,6 +423,8 @@ def test_i6_a_spec_that_does_not_load_at_start_is_a_problem_and_off(indigo, tmp_
     settle(p2, clock)
     advance(p2, clock, 5, 2)
     assert status(indigo, "a") == "problem" and read_status(p2)["device_mismatches"]
+    one_answer(p2, indigo)
+
 
 
 def test_i6_remove_deleted_devices_never_touches_a_spec_that_is_present_but_failing(indigo, tmp_path, clock):
@@ -399,6 +437,8 @@ def test_i6_remove_deleted_devices_never_touches_a_spec_that_is_present_but_fail
     advance(p, clock, 1)
     assert device_of(indigo, "a") is not None and device_of(indigo, "gone") is None
     assert (folder_of(tmp_path) / "a.json").exists()
+    one_answer(p, indigo)
+
 
 
 def test_i6_remove_deleted_devices_does_nothing_before_the_first_complete_scan(indigo, tmp_path, clock):
@@ -430,6 +470,8 @@ def test_i6_a_transient_could_not_be_checked_on_an_edit_costs_the_rule_neither_i
     indigo.devices.broken = set()
     advance(p, clock, 5, 3)
     assert status(indigo, "a") == expected
+    one_answer(p, indigo)
+
 
 
 def test_i6_a_person_cannot_switch_on_a_device_whose_spec_is_failing_or_absent(indigo, tmp_path, clock):
@@ -460,6 +502,8 @@ def test_i7_a_rule_cannot_switch_a_majordomo_device_its_own_or_another(indigo, t
     assert reply["valid"] is False and any("Majordomo automation device" in x["message"] for x in reply["problems"])
     add(p, clock, "attacker", attack)
     assert "attacker" not in p.store.loaded() and device_of(indigo, "attacker") is None
+    one_answer(p, indigo)
+
 
 
 def test_i7_watching_another_rules_device_is_allowed_and_watching_your_own_is_refused(indigo, tmp_path, clock):
@@ -479,6 +523,8 @@ def test_i7_watching_another_rules_device_is_allowed_and_watching_your_own_is_re
 
 
 # -- the other fixes -----------------------------------------------------------------------------------------------------------------
+    one_answer(p, indigo)
+
 
 
 def test_summary_keeps_the_steps_when_cut_and_says_it_was_cut():
@@ -494,7 +540,7 @@ def test_summary_keeps_the_steps_when_cut_and_says_it_was_cut():
 def test_summary_that_is_all_steps_is_cut_with_a_visible_marker_and_never_drops_the_head():
     steps = [{"device": {"id": i + 1, "name": f"Light number {i}"}, "brightness": 10} for i in range(40)]
     line = summarise(variable_spec("r", then=steps))
-    assert len(line) <= MAX_SUMMARY and line.endswith("....") or line.endswith("...")
+    assert len(line) <= MAX_SUMMARY and "more steps" in line and line.endswith(".")
     assert line.startswith("When variable v changes: ")
 
 
@@ -524,6 +570,8 @@ def test_a_restart_does_not_blank_the_run_states_and_the_last_run_is_the_one_sho
     fire(p2, clock, "3", "2")
     advance(p2, clock, 11, 3)
     assert dev.states["runCount"] == 3
+    one_answer(p2, indigo)
+
 
 
 def test_a_failed_run_state_write_is_retried(indigo, tmp_path, clock, monkeypatch):
@@ -542,6 +590,8 @@ def test_a_failed_run_state_write_is_retried(indigo, tmp_path, clock, monkeypatc
     fire(p, clock)
     advance(p, clock, 11, 5)
     assert dev.states["runCount"] == 1 and dev.states["lastResult"] == "ran"
+    one_answer(p, indigo)
+
 
 
 def test_a_problem_stays_visible_after_any_state_write(indigo, tmp_path, clock):
@@ -555,6 +605,8 @@ def test_a_problem_stays_visible_after_any_state_write(indigo, tmp_path, clock):
     p._devices.dirty = True
     advance(p, clock, 1, 2)
     assert dev.states["summary"] == "something else" and dev.errorState
+    one_answer(p, indigo)
+
 
 
 def test_a_discovered_error_state_is_known_so_a_cleared_problem_is_cleared(indigo, tmp_path, clock):
@@ -565,6 +617,8 @@ def test_a_discovered_error_state_is_known_so_a_cleared_problem_is_cleared(indig
     settle(p2, clock)
     advance(p2, clock, 5, 2)
     assert dev.errorState == ""
+    one_answer(p2, indigo)
+
 
 
 def test_control_events_survive_a_flood_of_value_updates_and_the_overflow_message_stays_accurate(indigo, tmp_path, clock):
@@ -584,6 +638,8 @@ def test_control_events_survive_a_flood_of_value_updates_and_the_overflow_messag
 def plugin_max():
     import plugin as plugin_module
     return plugin_module.MAX_QUEUE
+    one_answer(p, indigo)
+
 
 
 def test_a_disabled_device_means_the_rule_does_not_run_with_its_own_reason_and_no_state_writes(indigo, tmp_path, clock):
@@ -604,6 +660,8 @@ def test_a_disabled_device_means_the_rule_does_not_run_with_its_own_reason_and_n
     advance(p, clock, 1, 3)
     fire(p, clock, "d", "c")
     assert ran(p, "r") and status(indigo, "r") == "on"
+    one_answer(p, indigo)
+
 
 
 def test_two_toggles_in_one_pass_cancel(indigo, tmp_path, clock):
@@ -618,6 +676,8 @@ def test_two_toggles_in_one_pass_cancel(indigo, tmp_path, clock):
     p.actionControlDevice(action, dev)
     advance(p, clock, 0.2)
     assert status(indigo, "r") == "off"
+    one_answer(p, indigo)
+
 
 
 def test_the_config_dialog_explains_each_menu_with_a_label_field_not_a_description():
@@ -640,6 +700,8 @@ def test_the_folder_is_found_by_the_documented_lookup(indigo, tmp_path, clock):
     add(p, clock, "r", log_rule("r"))
     assert ("folders.getId", "Majordomo") in indigo.managed
     assert device_of(indigo, "r").folderId == indigo.device.folders.getId("Majordomo")
+    one_answer(p, indigo)
+
 
 
 def test_changing_the_spec_hash_does_not_restart_the_device(indigo, tmp_path, clock):
@@ -652,6 +714,8 @@ def test_changing_the_spec_hash_does_not_restart_the_device(indigo, tmp_path, cl
     other_old = types.SimpleNamespace(deviceTypeId="other", pluginProps={"x": 1})
     other_new = types.SimpleNamespace(deviceTypeId="other", pluginProps={"x": 2})
     assert p.didDeviceCommPropertyChange(other_old, other_new) is True and dev
+    one_answer(p, indigo)
+
 
 
 def test_a_new_waiting_rule_whose_device_was_never_written_starts_waiting_after_a_restart(indigo, tmp_path, clock, monkeypatch):
@@ -665,6 +729,8 @@ def test_a_new_waiting_rule_whose_device_was_never_written_starts_waiting_after_
     assert status(indigo, "w") == "waiting"
     fire(p2, clock)
     assert not ran(p2, "w")
+    one_answer(p2, indigo)
+
 
 
 def test_recreate_missing_during_a_failing_upgrade_creation_does_not_stop_a_rule_meant_to_keep_running(indigo, tmp_path, clock):
@@ -677,6 +743,8 @@ def test_recreate_missing_during_a_failing_upgrade_creation_does_not_stop_a_rule
 
 
 # == mutants the first version of these tests let through =======================================================
+    one_answer(p, indigo)
+
 
 
 def test_i2_a_rule_that_loads_while_the_device_listing_fails_is_off_then_decided_as_the_upgrade_when_it_works(
@@ -705,6 +773,8 @@ def test_i2_a_rule_that_loads_while_the_device_listing_fails_is_off_then_decided
         type(indigo.devices).iter = real_iter
     assert status(indigo, "a") == "on" and p.engine.summary("a")["switched"] is True
     assert ledger(p)["rules"]["a"]["origin"] == "upgrade" and "devices list" not in problem_keys(p)
+    one_answer(p, indigo)
+
 
 
 def test_a_switch_event_for_a_device_the_plugin_does_not_know_is_a_warning_not_an_error(indigo, tmp_path, clock, caplog):
@@ -712,6 +782,8 @@ def test_a_switch_event_for_a_device_the_plugin_does_not_know_is_a_warning_not_a
     p._control_event(("switch", 424242, True))
     advance(p, clock, 0.2, 2)
     assert "does not know which automation" in caplog.text and p.problems.current() == []
+    one_answer(p, indigo)
+
 
 
 def test_i6_a_refused_switch_on_leaves_no_intent_behind_so_the_spec_coming_back_is_waiting(indigo, tmp_path, clock):
@@ -727,6 +799,8 @@ def test_i6_a_refused_switch_on_leaves_no_intent_behind_so_the_spec_coming_back_
     assert status(indigo, "a") == "waiting"
     fire(p, clock)
     assert not ran(p, "a")
+    one_answer(p, indigo)
+
 
 
 def test_i1_switching_on_a_device_that_is_already_on_restarts_a_tripped_rule(indigo, tmp_path, clock):
@@ -738,6 +812,8 @@ def test_i1_switching_on_a_device_that_is_already_on_restarts_a_tripped_rule(ind
     assert not p.engine.summary("a")["tripped"]
     advance(p, clock, 1, 2)
     assert status(indigo, "a") == "on"
+    one_answer(p, indigo)
+
 
 
 def test_i6_the_removal_menu_waits_for_the_first_complete_scan_even_if_the_store_knows_no_files(indigo, tmp_path, clock):
@@ -748,6 +824,8 @@ def test_i6_the_removal_menu_waits_for_the_first_complete_scan_even_if_the_store
     p2.menuRemoveGoneDevices()
     advance(p2, clock, 0.2, 2)
     assert device_of(indigo, "a") is not None
+    one_answer(p2, indigo)
+
 
 
 def test_recreate_missing_leaves_a_rule_whose_device_is_only_waiting_to_be_made_alone(indigo, tmp_path, clock):
@@ -761,6 +839,8 @@ def test_recreate_missing_leaves_a_rule_whose_device_is_only_waiting_to_be_made_
     assert status(indigo, "a") == "on"  # made by the retry, as an upgrade: on
     fire(p, clock)
     assert ran(p, "a")
+    one_answer(p, indigo)
+
 
 
 def test_a_disabled_device_is_not_written_to_at_all_from_the_moment_it_is_disabled(indigo, tmp_path, clock):
@@ -774,3 +854,4 @@ def test_a_disabled_device_is_not_written_to_at_all_from_the_moment_it_is_disabl
     advance(p, clock, 1, 15)
     assert (len(indigo.state_writes), len(indigo.error_writes), len(indigo.prop_writes)) == writes
     assert p.engine.summary("r")["switched"] is False
+    one_answer(p, indigo)

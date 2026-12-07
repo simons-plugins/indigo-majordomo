@@ -42,7 +42,8 @@ def describe_step(step: dict, brief: bool = False) -> tuple:
     if "plugin_action" in step:
         a = step["plugin_action"]
         if brief:
-            return "plugin_action", f"run action {a['action_id']} of plugin {a['plugin_id']}"
+            on = f" on {a['device']['name']}" if "device" in a else ""
+            return "plugin_action", f"run action {a['action_id']} of plugin {a['plugin_id']}{on}"
         on = f" on device {_name(a['device'], False)}" if "device" in a else ""
         props = f", with {len(a['props'])} prop{'s' if len(a['props']) != 1 else ''}" if a.get("props") else ""
         return "plugin_action", (f"ask plugin {a['plugin_id']!r} to run its action {a['action_id']!r}{on}{props} "
@@ -108,8 +109,11 @@ def _calendar(cal: dict) -> str:
         parts.append("on " + (days[0] if len(days) == 1 and days[0] in ("weekdays", "weekends")
                               else ", ".join(_DAYS.get(d, d) for d in days)))
     if "monthday" in cal:
-        days = [("the last day" if d == "last" else str(d)) for d in cal["monthday"]]
-        parts.append("on day " + ", ".join(days) + " of the month")
+        numbers = [str(d) for d in cal["monthday"] if d != "last"]
+        text = ("on day " + ", ".join(numbers)) if numbers else "on"
+        if "last" in cal["monthday"]:
+            text += (" or the last day" if numbers else " the last day")
+        parts.append(text + " of the month")
     if "month" in cal:
         parts.append("in " + ", ".join(_MONTHS[m] for m in cal["month"]))
     if "between" in cal:
@@ -129,7 +133,7 @@ def _condition(item: dict) -> str:
     if "all" in item:
         return "(" + " and ".join(_condition(i) for i in item["all"]) + ")"
     if "not" in item:
-        return "not " + _condition(item["not"])
+        return "not (" + _condition(item["not"]) + ")"
     if "sun" in item:
         return f"the sun is {item['sun']}"
     if "after" in item or "before" in item:
@@ -146,22 +150,70 @@ def _join(parts: list, last: str) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + f" {last} " + parts[-1]
 
 
+def _join_steps(parts: list) -> str:
+    """Steps in order. When a phrase already holds an `and` (a run such as `turn off A and B`) they are joined with
+    `, then ` so the grouping cannot be misread."""
+    if any(" and " in p for p in parts):
+        return ", then ".join(parts)
+    return _join(parts, "and")
+
+
 def _step_phrases(steps: list) -> list:
-    """The brief step texts, with a run of the same turn on, off or toggle written once: `turn off A and B`."""
+    """[(text, controls, how many steps it stands for)]: the brief step texts, with a run of the same turn on, off or
+    toggle written once (`turn off A and B`) and repeated log, notify and delay steps written once (`... (14 times)`).
+    A step controls something unless it is a log, a notify or a delay."""
     out: list = []
     previous = None  # (how, [names]) of the turn run being built
     for step in steps:
+        controls = not any(k in step for k in ("log", "notify", "delay"))
         if "turn" in step:
             if previous and previous[0] == step["turn"]:
                 previous[1].append(step["device"]["name"])
-                out[-1] = f"{'toggle' if step['turn'] == 'toggle' else 'turn ' + step['turn']} " \
-                          + _join(previous[1], "and")
+                text = f"{'toggle' if step['turn'] == 'toggle' else 'turn ' + step['turn']} " + _join(previous[1], "and")
+                out[-1] = (text, True, out[-1][2] + 1)
                 continue
             previous = (step["turn"], [step["device"]["name"]])
         else:
             previous = None
-        out.append(describe_step(step, brief=True)[1])
-    return out
+        out.append((describe_step(step, brief=True)[1], controls, 1))
+    merged: list = []
+    for text, controls, n in out:  # repeated harmless steps become one phrase
+        same = next((i for i, m in enumerate(merged) if not controls and not m[1] and m[3] == text), None)
+        if same is None:
+            merged.append([text, controls, n, text])
+        else:
+            merged[same][2] += n
+    return [((f"{m[3]} ({m[2]} times)" if m[2] > 1 and not m[1] else m[0]), m[1], m[2]) for m in merged]
+
+
+def _with_more(parts: list, left_out: int) -> str:
+    """The kept steps, and when some were left out, `and N more steps` (the kept ones are then joined with commas)."""
+    if not left_out:
+        return _join_steps(parts)
+    sep = ", then " if any(" and " in p for p in parts) else ", "
+    return sep.join(parts) + f" and {left_out} more step{'s' if left_out != 1 else ''}"
+
+
+def _fit_steps(phrases: list, budget: int) -> str:
+    """The steps as text within `budget` characters. Steps that control something are kept before any other; what is
+    left out is counted (`and 3 more steps`), and a single phrase too long for the budget is cut with `...`."""
+    total = sum(p[2] for p in phrases)
+    full = _join_steps([p[0] for p in phrases])
+    if len(full) <= budget:
+        return full
+    order = sorted(range(len(phrases)), key=lambda i: (not phrases[i][1], i))  # controlling first, then by position
+    kept: list = []
+    for i in order:
+        trial = sorted(kept + [i])
+        shown = sum(phrases[j][2] for j in trial)
+        text = _with_more([phrases[j][0] for j in trial], total - shown)
+        if len(text) <= budget:
+            kept.append(i)
+    if not kept:  # not even one phrase fits: cut the first controlling one
+        return phrases[order[0]][0][:max(0, budget - 3)].rstrip() + "..."
+    kept.sort()
+    shown = sum(phrases[j][2] for j in kept)
+    return _with_more([phrases[j][0] for j in kept], total - shown)
 
 
 def summarise(spec: dict) -> str:
@@ -179,14 +231,13 @@ def summarise(spec: dict) -> str:
         head += (", only " if len(spec["when"]) > 1 else " ") + " and ".join(calendars)
     if plain:
         head += ", if " + " and ".join(plain)
-    steps = _join(_step_phrases(spec["then"]), "and")
+    phrases = _step_phrases(spec["then"])
+    steps = _join_steps([p[0] for p in phrases])
     line = f"{head}: {steps}."
     if len(line) <= MAX_SUMMARY:
         return line
-    room = max(MIN_HEAD, MAX_SUMMARY - len(steps) - 3)  # ": " and "."
+    steps = _fit_steps(phrases, MAX_SUMMARY - min(len(head), MIN_HEAD) - 3)
+    room = MAX_SUMMARY - len(steps) - 3  # the part that says when gets what the steps leave, at least MIN_HEAD
     if len(head) > room:
-        head = head[:room - 3].rstrip() + "..."
-    line = f"{head}: {steps}."
-    if len(line) > MAX_SUMMARY:
-        line = f"{head}: {steps[:MAX_SUMMARY - len(head) - 6].rstrip()}...."
-    return line
+        head = head[:max(room, 4) - 3].rstrip() + "..."
+    return f"{head}: {steps}."

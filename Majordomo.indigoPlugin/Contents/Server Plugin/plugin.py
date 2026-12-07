@@ -9,6 +9,7 @@ The agent actions (`agent_actions.py`) run on another thread. They never call th
 publishes an immutable `Snapshot` by replacing `_snapshot` whole (like `_watch`), and the actions read that.
 """
 
+import itertools
 import json
 import os
 import queue
@@ -63,6 +64,7 @@ class Plugin(indigo.PluginBase):
         self.reporter = None
         self._prefs_folder = None
         self._queue = queue.SimpleQueue()  # device and variable updates: bounded, the oldest are dropped when full
+        self._seq = itertools.count()  # the order events arrived in, across both queues (a clock can go back)
         self._control = queue.SimpleQueue()  # switch, delete, start, stop and menu events: never dropped
         self._dropped = 0
         self._dropped_seen = 0
@@ -265,12 +267,12 @@ class Plugin(indigo.PluginBase):
 
     def _control_event(self, item):
         """Control events (a switch, a deleted device, a menu item) have a queue of their own that is never trimmed."""
-        self._control.put(item + (self._clock(),))
+        self._control.put(item + (self._clock(), next(self._seq)))
 
     def _enqueue(self, item):
         """Queue a change with the time it arrived. If the queue is over its limit, the oldest are dropped."""
         arrival = self._clock()
-        self._queue.put(item + (arrival,))
+        self._queue.put(item + (arrival, next(self._seq)))
         while self._queue.qsize() > MAX_QUEUE:
             try:
                 self._queue.get_nowait()
@@ -356,13 +358,17 @@ class Plugin(indigo.PluginBase):
             self.problems.ok("event queue overflow", now)
         failed = False
         events = []
-        for q in (self._control, self._queue):  # a person's switch is handled before the updates of the same pass
+        # Updates are taken first and control events (a person's switch) second: an event that is in the second
+        # snapshot may be older than one in the first, never newer, so a switch-off is never handled after an update
+        # that arrived after it. They are then handled in the order they arrived (ties: the control event first).
+        for order, q in ((1, self._queue), (0, self._control)):
             for _ in range(q.qsize()):
                 try:
-                    events.append(q.get_nowait())
+                    events.append((order,) + q.get_nowait())
                 except queue.Empty:
                     break
-        for kind, key, value, arrival in events:
+        events.sort(key=lambda e: e[5])
+        for _order, kind, key, value, arrival, _seq in events:
             # Events keep their order and never go back in time; none is later than this pass.
             stamp = min(max(arrival, self._last_now or arrival), now)
             try:

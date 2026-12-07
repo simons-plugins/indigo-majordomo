@@ -40,6 +40,7 @@ LEDGER_FILE = "automation-devices.json"
 LEDGER_VERSION = 1
 LOST_DEVICE = -1  # a ledger entry for a rule whose device the plugin cannot tell was ever made
 RETRY_EVERY = 5.0  # seconds between checks of devices and attempts to create one that could not be made
+PROBE_GRACE = 30.0  # seconds a running rule keeps its last known answer through failed lookups of its own device
 RUN_STATE_EVERY = 10.0  # seconds: run-related states are written at most this often per rule
 RUN_OUTCOMES = ("ran", "failed", "abandoned", "tripped", "engine_error")  # a firing that started a run
 
@@ -89,7 +90,8 @@ class Ledger:
         self.upgrade_names: list = []  # the spec files present the first time this version started (ids)
         self.rules: dict = {}  # id -> {"deviceId": int or None, "origin": "upgrade"|"new"|"lost", "start": "on"|"off"}
         self.status = "missing"  # missing (no file), ok, or bad (unreadable, corrupt, wrong shape, or newer)
-        self.error: Optional[str] = None
+        self.error: Optional[str] = None  # why the file could not be read
+        self.write_error: Optional[str] = None  # why the last write failed (cleared by the next one that works)
         self.degraded = False  # the ledger could not be trusted: a rule with no device and no entry is not given one
         self.aside: Optional[str] = None
 
@@ -105,7 +107,8 @@ class Ledger:
             rules = {}
             for key, value in data["rules"].items():
                 if not isinstance(value, dict) or not isinstance(value.get("deviceId"), (int, type(None))) or \
-                        value.get("start") not in ("on", "off"):
+                        value.get("start") not in ("on", "off") or any(
+                            k in value and not isinstance(value[k], bool) for k in ("on", "waiting")):
                     raise ValueError(f"the entry for {key!r} is not valid")
                 rules[str(key)] = dict(value)
             self.upgrade_names = [str(n) for n in data["upgradeNames"]]
@@ -139,8 +142,9 @@ class Ledger:
             with open(temp, "w", encoding="utf-8") as handle:
                 handle.write(text)
             os.replace(temp, self.path)
+            self.write_error = None
         except OSError as exc:
-            self.error = f"could not write {self.path}: {type(exc).__name__}: {exc}"
+            self.write_error = f"could not write {self.path}: {type(exc).__name__}: {exc}"
 
 
 class Rule:
@@ -158,7 +162,8 @@ class Rule:
         self.spec = S_UNKNOWN
         self.on = False  # intent: what the device's on/off says
         self.waiting = False  # off because the plugin switched it off (or created it off) and nobody switched it on
-        self.engine_on = False  # the switch last told to the engine: the one answer
+        self.engine_on = False  # the switch last told to the engine (the engine's own report is what is read)
+        self.unknown_since: Optional[float] = None  # when the lookups of its device began to fail
         self.create_error = ""
         self.decision_error = ""
         self.undecided = False  # loaded while the device listing failed, so not decided yet
@@ -168,6 +173,8 @@ class Rule:
         self.run_written_at: Optional[float] = None
         self.base_count = 0  # the device's run count from before this session
         self.base_last = ("", "")
+
+
 
 
 class DeviceManager:
@@ -191,8 +198,14 @@ class DeviceManager:
         self._marked: dict = {}  # duplicate device id -> the message set as its error state
         self._next_retry = 0.0
         self.discovery_ok = False
-        self.judged = False  # the ledger has been judged (first run, lost, bad) once the device listing worked
+        self.judged = False  # the ledger has been judged (first run, lost, bad) once the listings worked
+        self._seen_devices: list = []
         self.dirty = True
+
+    @property
+    def ready(self) -> bool:
+        """The devices are known and the ledger has been judged: only then is a rule's switch decided."""
+        return self.discovery_ok and self.judged
 
     def bind(self, engine, refresh_watched: Callable, store) -> None:
         self._engine, self._refresh, self._store = engine, refresh_watched, store
@@ -204,7 +217,7 @@ class DeviceManager:
         self.ledger.load()
         if self.ledger.status == "bad":
             kept = self.ledger.keep_aside()
-            self._problems.failed("devices ledger", f"{self.ledger.error}; " + (
+            self._problems.failed("devices ledger bad", f"{self.ledger.error}; " + (
                 f"it was kept as {kept}; " if kept else "") + "devices that exist are used as they are, and a "
                 "rule without a device is not given one by itself: use the menu item to make it", now)
         self._list_and_ingest(now)
@@ -224,10 +237,18 @@ class DeviceManager:
             return
         self._problems.resolved("devices list", now)
         self.discovery_ok = True
+        self._seen_devices = devices
         self._ingest(devices, now)
-        self._judge_ledger(devices, now)
+        self._judge_and_start(now)
+
+    def _judge_and_start(self, now) -> None:
+        """Judge the ledger (once it can be) and then decide the rules that loaded before everything was known."""
+        if not self.judged and self.discovery_ok:
+            self._judge_ledger(self._seen_devices, now)
+        if not self.ready:
+            return
         for rule in [r for r in self.rules.values() if r.undecided]:
-            self._redecide(rule, now)  # loaded while the listing failed: decided now that the devices are known
+            self._redecide(rule, now)  # loaded while the listings failed: decided now that the devices are known
         for rule in self.rules.values():
             self._sync_engine(rule, now)
         self.dirty = True
@@ -242,29 +263,39 @@ class DeviceManager:
         self.accept(spec, text, now)
 
     def _judge_ledger(self, devices: list, now) -> None:
-        """Once the listing worked: is this the first run, a lost or bad ledger, or an ordinary start?"""
-        if self.judged:
+        """Once the listings worked: is this the first run, a lost or bad ledger, or an ordinary start? A folder that
+        cannot be listed is not an empty folder: nothing is recorded, and it is tried again."""
+        if self.ledger.status == "ok":
+            self.judged = True
             return
-        self.judged = True
+        files = self._present_files()
+        if files is None:
+            self._problems.failed("devices folder", f"could not list the automations folder {self._folder_path}; "
+                                  "every rule stays switched off until it can, and it is tried again", now)
+            return
+        self._problems.resolved("devices folder", now)
         if self.ledger.status == "missing" and not devices:
-            self.ledger.upgrade_names = self._present_files()  # the upgrade: these are rules the user already relies on
-            self.ledger.save()
-            self._problems.resolved("devices ledger", now)
-            return
-        if self.ledger.status in ("missing", "bad"):
+            self.ledger.upgrade_names = files  # the upgrade: these are rules the user already relies on
+        else:
             self.ledger.degraded = True
             if self.ledger.status == "missing":
                 self._log.warning("the devices ledger is missing although devices exist: devices are used as they "
                                   "are, and a rule without a device is not given one by itself (use the menu item)")
-            self.ledger.save()
+            have = {d.pluginProps.get("automationId", "") for d in devices}
+            for name in files:  # a rule that might have had a device deleted on purpose: never given one by itself
+                if name not in have and name not in self.ledger.rules:
+                    self.ledger.rules[name] = {"deviceId": LOST_DEVICE, "origin": "lost", "start": "off",
+                                               "on": False, "waiting": True}
+        self.ledger.save()
+        self.judged = True
 
-    def _present_files(self) -> list:
+    def _present_files(self) -> Optional[list]:
         try:
             return sorted(n[:-5] for n in os.listdir(self._folder_path)
                           if n.endswith(".json") and not n.startswith(".") and os.path.isfile(
                               os.path.join(self._folder_path, n)))
         except OSError:
-            return []
+            return None
 
     def _ingest(self, devices: list, now) -> None:
         by_rule: dict = {}
@@ -274,14 +305,25 @@ class DeviceManager:
                 by_rule.setdefault(auto_id, []).append(dev)
         for auto_id, found in by_rule.items():
             entry = self.ledger.rules.get(auto_id)
-            winner = next((d for d in found if entry and entry.get("deviceId") == d.id), found[0])
-            self._mark_duplicates(auto_id, winner, [d for d in found if d.id != winner.id], now)
+            pinned = entry.get("deviceId") if entry else None
+            # The ledger's id wins. A device with another id is never adopted when the ledger names one (even if
+            # that one is gone): a stray copy must not bring a rule back that a person stopped.
+            winner = found[0] if pinned is None else next((d for d in found if d.id == pinned), None)
+            self._mark_duplicates(auto_id, winner, [d for d in found if d is not winner], pinned, now)
+            if winner is None:
+                continue
             rule = self.rules.setdefault(auto_id, Rule(auto_id))
             if rule.dev_id == winner.id:
                 continue  # already known: what the plugin decided since is newer than what the device still says
             self._adopt(rule, winner, entry)
-        for auto_id in [a for a in self.rules if a not in by_rule]:
+        for auto_id in [a for a in set(self.rules) | set(self._dup_ids()) if a not in by_rule]:
             self._clear_duplicates(auto_id, now)
+
+    def _dup_ids(self) -> list:
+        return [k.rsplit(":", 1)[-1] for k in self._problems_keys()]
+
+    def _problems_keys(self) -> list:
+        return [r["key"] for r in self._problems.current() if r["key"].startswith("device:duplicate:")]
 
     def _adopt(self, rule: Rule, dev, entry: Optional[dict]) -> None:
         rule.dev_id, rule.name, rule.device = dev.id, dev.name, D_PRESENT
@@ -289,7 +331,9 @@ class DeviceManager:
         rule.on = bool(dev.onState)
         rule.waiting = dev.states.get("status") == WAITING
         rule.hash = dev.pluginProps.get("specHash", "")
-        if not dev.states.get("status") and entry is not None:
+        if entry is not None and "on" in entry:
+            rule.on, rule.waiting = entry["on"], bool(entry.get("waiting"))  # the ledger knows what was meant
+        elif not dev.states.get("status") and entry is not None:
             # Made but never written (the plugin stopped before its first state write): it starts as decided.
             rule.on, rule.waiting = entry.get("start") == "on", entry.get("start") == "off"
         rule.base_count = int(dev.states.get("runCount") or 0)
@@ -299,20 +343,22 @@ class DeviceManager:
                         "runs": (rule.base_last[0], rule.base_last[1], rule.base_count)}
         self._by_device[dev.id] = rule.auto_id
         if entry is None:
-            self.ledger.rules[rule.auto_id] = {"deviceId": dev.id, "origin": "new", "start": "on" if rule.on else "off"}
+            self.ledger.rules[rule.auto_id] = {"deviceId": dev.id, "origin": "new", "start": "on" if rule.on else "off",
+                                               "on": rule.on, "waiting": rule.waiting}
             self.ledger.save()
         elif entry.get("deviceId") != dev.id:  # a crash between creating the device and writing its id
             entry["deviceId"] = dev.id
             self.ledger.save()
 
-    def _mark_duplicates(self, auto_id: str, winner, losers: list, now) -> None:
+    def _mark_duplicates(self, auto_id: str, winner, losers: list, pinned, now) -> None:
         key = f"device:duplicate:{auto_id}"
         if not losers:
             self._clear_duplicates(auto_id, now)
             return
         ids = ", ".join(str(d.id) for d in losers)
-        self._problems.failed(key, f"more than one device belongs to automation {auto_id!r}: device {winner.id} is "
-                                   f"used, and device(s) {ids} are not (delete them)", now)
+        used = (f"device {winner.id} is used, and device(s) {ids} are not" if winner is not None else
+                f"the rule's own device ({pinned}) is gone, and device(s) {ids} are not used in its place")
+        self._problems.failed(key, f"more than one device belongs to automation {auto_id!r}: {used} (delete them)", now)
         message = f"a duplicate of the device for automation {auto_id!r}; this one is not used"
         for dev in losers:
             if self._marked.get(dev.id) != message:
@@ -324,6 +370,15 @@ class DeviceManager:
 
     def _clear_duplicates(self, auto_id: str, now) -> None:
         self._problems.resolved(f"device:duplicate:{auto_id}", now)
+
+    # -- intent: kept in the ledger, so it survives a restart whatever state the device was left in -------------------
+
+    def _set_intent(self, rule: Rule, on: bool, waiting: bool) -> None:
+        rule.on, rule.waiting = on, waiting
+        entry = self.ledger.rules.get(rule.auto_id)
+        if entry is not None and (entry.get("on") != on or entry.get("waiting") != waiting):
+            entry["on"], entry["waiting"] = on, waiting
+            self.ledger.save()
 
     # -- deciding a rule's switch when its spec loads (before the engine sees it) ---------------------------
 
@@ -337,17 +392,23 @@ class DeviceManager:
 
     def decide(self, spec: dict, text: str, now) -> None:
         """Work out a rule's switch from what is already known. Pure: creates nothing, writes nothing. Any failure
-        is a decision of its own: switched off, with a problem naming the cause."""
+        is a decision of its own: switched off (the rule's intent and its stored hash are left as they were), with a
+        problem naming the cause, and it is tried again."""
         auto_id = spec["id"]
         try:
             decision = self._decision(spec, text, now)
         except Exception as exc:
-            decision = {"id": auto_id, "on": False, "waiting": True, "device": D_UNKNOWN, "enabled": True,
-                        "effective": False, "hash": spec_hash(text), "undecided": False, "entry": None, "create": False,
-                        "logs": [], "error": f"could not work out its switch ({type(exc).__name__}: {exc})"}
+            rule = self.rules.get(auto_id)
+            decision = {"id": auto_id, "on": rule.on if rule else False, "waiting": rule.waiting if rule else True,
+                        "device": rule.device if rule else D_UNKNOWN, "enabled": True, "effective": False,
+                        "hash": None, "undecided": False, "entry": None, "create": False, "logs": [],
+                        "error": f"could not work out its switch ({type(exc).__name__}: {exc})"}
             self._problems.failed(f"device:decide:{auto_id}", f"automation {spec.get('name')!r} ({auto_id}): "
                                   f"{decision['error']}; the rule is switched off", now, exc)
         self._pending[auto_id] = decision
+
+    def _change_off(self, settings: Settings, controls: bool) -> bool:
+        return settings.change == "off" or (settings.change == "auto" and controls)
 
     def _decision(self, spec: dict, text: str, now) -> dict:
         auto_id, new_hash = spec["id"], spec_hash(text)
@@ -357,25 +418,33 @@ class DeviceManager:
         decision = {"id": auto_id, "hash": new_hash, "entry": None, "create": False, "logs": [], "error": "",
                     "device": D_NEVER, "enabled": True, "on": False, "waiting": False, "undecided": False}
         name = spec["name"]
-        if not self.discovery_ok:  # the devices are not known: switched off, and decided when they are
+        changed = bool(rule is not None and rule.hash and rule.hash != new_hash)
+        changed_log = (f"automation {name!r} ({auto_id}) was changed and is switched off: " + (
+            "it now controls devices" if settings.change == "auto" else "setting: when an automation is changed")
+            + "; switch its device on to let it run")
+        if not self.ready:  # the devices or the ledger are not known: switched off, and decided when they are
             decision.update(device=D_UNKNOWN, undecided=True, effective=False)
             return decision
+        view = entry
         if rule is not None and rule.dev_id is not None:
             decision["device"], decision["enabled"] = self._probe(rule.dev_id)
             decision["on"], decision["waiting"] = rule.on, rule.waiting
-            if rule.hash and rule.hash != new_hash:  # a different text: the setting for changed automations
-                off = settings.change == "off" or (settings.change == "auto" and controls)
-                if off and rule.on:
-                    decision["on"], decision["waiting"] = False, True
-                    decision["logs"].append(f"automation {name!r} ({auto_id}) was changed and is switched off: " + (
-                        "it now controls devices" if settings.change == "auto" else
-                        "setting: when an automation is changed") + "; switch its device on to let it run")
+            if changed and self._change_off(settings, controls) and rule.on:
+                decision["on"], decision["waiting"] = False, True
+                decision["logs"].append(changed_log)
         elif entry is not None and entry.get("deviceId") is not None:
             decision["device"] = D_MISSING  # it had a device and that device is not there
             if entry["deviceId"] == LOST_DEVICE:
                 decision["lost"] = True
         elif entry is not None:  # a device still to be made: a crash, or a failed creation
             decision["on"], decision["waiting"] = entry["start"] == "on", entry["start"] == "off"
+            if rule is not None and "on" in entry:
+                decision["on"], decision["waiting"] = entry["on"], bool(entry.get("waiting"))
+            if changed and self._change_off(settings, controls) and decision["on"]:
+                decision["on"], decision["waiting"] = False, True
+                decision["entry_start"] = "off"  # an edited upgrade rule obeys the setting too: no running without a device
+                view = dict(entry, start="off")
+                decision["logs"].append(changed_log)
         else:
             if auto_id in self.ledger.upgrade_names:
                 new = {"deviceId": None, "origin": "upgrade", "start": "on"}  # nothing a user relies on stops
@@ -386,26 +455,20 @@ class DeviceManager:
             else:
                 off = settings.start == "off" or (settings.start == "auto" and controls)
                 new = {"deviceId": None, "origin": "new", "start": "off" if off else "on"}
-            decision["entry"] = new
+            decision["entry"] = view = new
             decision["create"] = new["deviceId"] is None
-            if new["deviceId"] is None:
-                decision["on"], decision["waiting"] = new["start"] == "on", new["start"] == "off"
-                if new["start"] == "off":
-                    decision["logs"].append(f"automation {name!r} ({auto_id}) starts switched off" + (
-                        ": it controls devices (setting: new automations start)" if settings.start == "auto" else
-                        " (setting: new automations start)") + "; switch its device on to let it run")
-        decision["effective"] = self._allowed(decision["on"], decision["device"], decision["enabled"],
-                                              self._entry_of(decision, entry))
+            decision["on"], decision["waiting"] = new["start"] == "on", new["start"] == "off"
+            if new["deviceId"] is None and new["start"] == "off":
+                decision["logs"].append(f"automation {name!r} ({auto_id}) starts switched off" + (
+                    ": it controls devices (setting: new automations start)" if settings.start == "auto" else
+                    " (setting: new automations start)") + "; switch its device on to let it run")
+        decision["effective"] = self._allowed(decision["on"], decision["device"], decision["enabled"], view)
         return decision
-
-    @staticmethod
-    def _entry_of(decision: dict, entry: Optional[dict]) -> Optional[dict]:
-        return decision["entry"] or entry
 
     def _allowed(self, on: bool, device: str, enabled: bool, entry: Optional[dict], loaded: bool = True) -> bool:
         """The one rule for whether a rule runs: intent, a spec that loaded, a device that is there and enabled, or
         (only for a rule that was running when this version arrived) no device yet."""
-        if not (on and loaded and self.discovery_ok):
+        if not (on and loaded and self.ready):
             return False
         if device == D_PRESENT:
             return enabled
@@ -428,7 +491,8 @@ class DeviceManager:
     # -- after the engine accepted a spec -----------------------------------------------------------------------
 
     def accept(self, spec: dict, text: str, now) -> None:
-        """Apply the decision made for this load: record the rule, write its ledger entry, make its device."""
+        """Apply the decision made for this load: record the rule, write its ledger entry, make its device. Whatever
+        goes wrong here, the engine is made to agree with the rule's state before this returns."""
         auto_id = spec["id"]
         decision = self._pending.pop(auto_id, None)
         rule = self.rules.setdefault(auto_id, Rule(auto_id))
@@ -437,17 +501,26 @@ class DeviceManager:
             rule.summary, rule.spec = summarise(spec), S_LOADED
             if decision is None:
                 raise RuntimeError("no decision was made for this load")
-            rule.hash, rule.on, rule.waiting = decision["hash"], decision["on"], decision["waiting"]
-            rule.device, rule.dev_enabled = decision["device"], decision["enabled"]
             rule.decision_error = decision["error"]
             rule.undecided = bool(decision["undecided"])
-            rule.lost = bool(decision.get("lost"))
+            if decision["hash"] is not None:
+                rule.hash = decision["hash"]
+            if not decision["error"]:
+                rule.device, rule.dev_enabled = decision["device"], decision["enabled"]
+                rule.lost = bool(decision.get("lost"))
             if decision["entry"] is not None:
                 self.ledger.rules[auto_id] = decision["entry"]
+                if auto_id in self.ledger.upgrade_names:
+                    self.ledger.upgrade_names.remove(auto_id)  # an upgrade is used up once the rule has its entry
                 self.ledger.save()  # before the device is made: a crash then leaves the rule known
+            entry = self.ledger.rules.get(auto_id)
+            if decision.get("entry_start") and entry is not None:
+                entry["start"] = decision["entry_start"]
+                self.ledger.save()
+            if not decision["error"] and not decision["undecided"]:
+                self._set_intent(rule, decision["on"], decision["waiting"])
             for line in decision["logs"]:
                 self._log.info(line)
-            entry = self.ledger.rules.get(auto_id)
             if decision["create"] and entry is not None:
                 self._create(rule, entry, now)
             if not decision["error"]:
@@ -456,7 +529,6 @@ class DeviceManager:
             rule.decision_error = f"could not apply the decision ({type(exc).__name__}: {exc})"
             self._problems.failed(f"device:decide:{auto_id}", f"automation {rule.name!r} ({auto_id}): "
                                   f"{rule.decision_error}; the rule is switched off", now, exc)
-            rule.on = False
         self._sync_engine(rule, now)
         self.dirty = True
 
@@ -494,11 +566,11 @@ class DeviceManager:
         rule.dev_id, rule.device, rule.dev_enabled, rule.create_error = dev.id, D_PRESENT, True, ""
         self._by_device[dev.id] = rule.auto_id
         entry["deviceId"] = dev.id
-        self.ledger.save()
         if force_off:
-            rule.on, rule.waiting = False, True
+            self._set_intent(rule, False, True)
         else:  # a retry after a failure starts the rule as it was decided it should
-            rule.on, rule.waiting = entry["start"] == "on", entry["start"] == "off"
+            self._set_intent(rule, entry["start"] == "on", entry["start"] == "off")
+        self.ledger.save()
         self._clear_cause(rule, "create", now)
         return True
 
@@ -549,8 +621,11 @@ class DeviceManager:
             self.dirty = True
             return
         if desired == rule.on:
+            if not desired and rule.waiting:  # a person's off, now: no longer "waiting"
+                self._set_intent(rule, False, False)
+                self.dirty = True
             return
-        rule.on, rule.waiting = desired, False
+        self._set_intent(rule, desired, False)
         self._sync_engine(rule, now)
         self._log.info(f"automation {rule.name!r} ({rule.auto_id}) switched {'on' if desired else 'off'}")
         if desired and not rule.spec_enabled:
@@ -583,7 +658,8 @@ class DeviceManager:
 
     def _device_gone(self, rule: Rule, now) -> None:
         self._by_device.pop(rule.dev_id, None)
-        rule.dev_id, rule.device, rule.on, rule.waiting, rule.written = None, D_MISSING, False, False, {}
+        rule.dev_id, rule.device, rule.written = None, D_MISSING, {}
+        self._set_intent(rule, False, False)
         self._sync_engine(rule, now)
         self.dirty = True
 
@@ -652,6 +728,8 @@ class DeviceManager:
             self._drop_problems(rule, now)
             self.rules.pop(rule.auto_id, None)
             self.ledger.rules.pop(rule.auto_id, None)
+            if rule.auto_id in self.ledger.upgrade_names:
+                self.ledger.upgrade_names.remove(rule.auto_id)  # its upgrade is over: a new spec of that name is new
             removed += 1
         self.ledger.save()
         self._log.info(f"removed {removed} device{'s' if removed != 1 else ''} of automations whose spec is gone"
@@ -663,7 +741,6 @@ class DeviceManager:
     def reconcile(self, now, engine, store) -> None:
         """Bring the rules, the engine and the devices into line. Unchanged values are not written."""
         mono = self._mono()
-        self._now = now
         retry = mono >= self._next_retry
         if retry:
             self._next_retry = mono + RETRY_EVERY
@@ -672,30 +749,56 @@ class DeviceManager:
         elif retry:
             devices = self._own_devices(now)
             if devices is not None:
+                self._seen_devices = devices
                 self._ingest(devices, now)
+        if self.discovery_ok and not self.judged:
+            self._judge_and_start(now)  # a folder listing that failed is tried again
         self._pending.clear()  # decisions for loads the engine refused
-        if store.first_scan_complete:
-            self.ledger.degraded = False  # rules met since the ledger was judged have been dealt with
+        self._drop_dead_upgrades(store)
         for rule in list(self.rules.values()):
             self._classify_spec(rule, store, now)
             if rule.dev_id is not None:  # every pass: a deleted or unreadable device is found at once
-                state, enabled = self._probe(rule.dev_id)
-                if state == D_MISSING:
-                    self._device_gone(rule, now)
-                else:
-                    rule.device = state if state == D_UNKNOWN else D_PRESENT
-                    rule.dev_enabled = enabled
+                self._check_device(rule, mono, now)
             entry = self.ledger.rules.get(rule.auto_id)
-            if (retry and rule.spec == S_LOADED and rule.dev_id is None and entry and entry.get("deviceId") is None
-                    and self.discovery_ok):
-                self._create(rule, entry, now)
+            if retry and rule.spec == S_LOADED and self.ready:
+                if rule.dev_id is None and entry and entry.get("deviceId") is None:
+                    self._create(rule, entry, now)
+                elif rule.decision_error:
+                    self._redecide(rule, now)  # a decision that failed is tried again, so a transient error heals
             self._sync_engine(rule, now)
             self._update_problems(rule, engine, now)
             if rule.dev_id is not None:
                 self._write(rule, engine, mono, now)
-        if self.ledger.error:
-            self._problems.failed("devices ledger", self.ledger.error, now)
+        if self.ledger.write_error:
+            self._problems.failed("devices ledger", self.ledger.write_error, now)
+        else:
+            self._problems.resolved("devices ledger", now)
         self.dirty = False
+
+    def _check_device(self, rule: Rule, mono: float, now) -> None:
+        state, enabled = self._probe(rule.dev_id)
+        if state == D_MISSING:
+            self._device_gone(rule, now)
+        elif state == D_UNKNOWN:
+            if rule.unknown_since is None:
+                rule.unknown_since = mono
+            if not (self._running(rule) and mono - rule.unknown_since < PROBE_GRACE):
+                rule.device = D_UNKNOWN  # a rule that is not running is not started on a guess; a running one is
+                #                          given PROBE_GRACE seconds of failed lookups before it is stopped
+        else:
+            rule.unknown_since, rule.device, rule.dev_enabled = None, D_PRESENT, enabled
+
+    def _drop_dead_upgrades(self, store) -> None:
+        """A file that was present at the first start but does not load (structurally, not just a failed lookup) could
+        never have been running under the old version: it is not an upgrade."""
+        if not store.first_scan_complete or not self.ledger.upgrade_names:
+            return
+        loaded = store.loaded()
+        dead = [n for n in self.ledger.upgrade_names if n not in loaded and store.file_state(f"{n}.json") == "failing"]
+        if dead:
+            self.ledger.upgrade_names = [n for n in self.ledger.upgrade_names if n not in dead]
+            self.ledger.save()
+            self._log.info("not an upgrade (the file did not load when this version started): " + ", ".join(dead))
 
     def _classify_spec(self, rule: Rule, store, now) -> None:
         if rule.auto_id in store.loaded():
@@ -703,22 +806,38 @@ class DeviceManager:
             return
         if not store.first_scan_complete:
             return
-        state = {"checking": S_CHECKING, "failing": S_FAILING, "absent": S_ABSENT, "loaded": S_LOADED}[
-            store.file_state(f"{rule.auto_id}.json")]
+        state = store.file_state(f"{rule.auto_id}.json")
+        if state == "pending":
+            return  # not processed yet: nothing is known
+        state = {"checking": S_CHECKING, "failing": S_FAILING, "absent": S_ABSENT, "loaded": S_LOADED}[state]
         if state in (S_FAILING, S_ABSENT) and rule.spec not in (S_FAILING, S_ABSENT):
-            rule.on, rule.waiting = False, rule.dev_id is not None  # it comes back waiting, never on by itself
+            self._set_intent(rule, False, rule.dev_id is not None)  # it comes back waiting, never on by itself
         rule.spec = state
 
+    def _engine_switched(self, rule: Rule) -> Optional[bool]:
+        """What the engine itself says (None when it has not loaded the rule). Never a cache of what it was told."""
+        try:
+            return bool(self._engine.summary(rule.auto_id)["switched"])
+        except KeyError:
+            return None
+        except Exception:
+            return rule.engine_on
+
+    def _running(self, rule: Rule) -> bool:
+        return bool(self._engine_switched(rule))
+
     def _sync_engine(self, rule: Rule, now) -> None:
-        """Tell the engine the one answer. The only place that decides whether a rule runs."""
-        want = self._allowed(rule.on, rule.device, rule.dev_enabled, self.ledger.rules.get(rule.auto_id),
-                             loaded=rule.spec == S_LOADED) and not rule.decision_error
-        if want != rule.engine_on:
-            rule.engine_on = want
+        """Tell the engine the one answer, read from the engine each time. The only place that decides whether a rule
+        runs."""
+        want = (self._allowed(rule.on, rule.device, rule.dev_enabled, self.ledger.rules.get(rule.auto_id),
+                              loaded=rule.spec == S_LOADED) and not rule.decision_error)
+        have = self._engine_switched(rule)
+        rule.engine_on = want if have is not None else False
+        if have is not None and have != want:
             try:
                 self._engine.set_switch(rule.auto_id, want, now)
             except KeyError:
-                pass  # not loaded in the engine
+                rule.engine_on = False
             self._refresh()
 
     # -- problems ------------------------------------------------------------------------------------------------------
@@ -733,7 +852,7 @@ class DeviceManager:
                 "not make one by itself" if rule.lost else
                 "its Indigo device was deleted, so the rule does not run; the spec file is untouched") +
                 ". Use the plugin's menu item to recreate missing devices")
-        elif rule.device == D_UNKNOWN or not self.discovery_ok:
+        elif rule.device == D_UNKNOWN or not self.ready:
             out[f"device:{rule.auto_id}"] = ("could not check its Indigo device (the lookup failed), so the rule is "
                                              "switched off until it can be checked")
         elif not rule.dev_enabled and rule.dev_id is not None:
@@ -743,13 +862,14 @@ class DeviceManager:
                                                    rule.spec == S_ABSENT else "its spec file does not load, so the "
                                                    "rule does not run")
         elif rule.spec == S_CHECKING:
-            out[f"device:checking:{rule.auto_id}"] = ("its spec could not be checked just now (a lookup failed), so the "
-                                                   "rule is not running; it loads again when the check can be made")
+            out[f"device:checking:{rule.auto_id}"] = ("its spec could not be checked just now (a lookup failed), so "
+                                                       "the rule is not running; it loads again when the check can be "
+                                                       "made")
         if rule.create_error:
             out[f"device:create:{rule.auto_id}"] = (f"its device could not be created ({rule.create_error}); " + (
-                "it keeps running" if rule.engine_on else "the rule does not run until it has a device"))
+                "it keeps running" if self._running(rule) else "the rule does not run until it has a device"))
         if rule.decision_error:
-            out[f"device:decide:{rule.auto_id}"] = f"{rule.decision_error}; the rule is switched off"
+            out[f"device:decide:{rule.auto_id}"] = f"{rule.decision_error}; the rule is switched off; it is tried again"
         return {k: f"{label}: {v}" for k, v in out.items()}
 
     def _update_problems(self, rule: Rule, engine, now) -> None:
@@ -773,7 +893,8 @@ class DeviceManager:
 
     def problem_text(self, rule: Rule, engine) -> str:
         """The one reason shown on the device and in status.json, empty when there is none."""
-        if rule.spec in (S_FAILING, S_ABSENT, S_CHECKING) or rule.device in (D_MISSING, D_UNKNOWN):
+        if (rule.decision_error or rule.spec in (S_FAILING, S_ABSENT, S_CHECKING)
+                or rule.device in (D_MISSING, D_UNKNOWN)):
             return next(iter(self._causes(rule, engine).values()), "").split(": ", 1)[-1]
         if not rule.dev_enabled:
             return "its Indigo device is disabled, so the rule does not run"
@@ -788,15 +909,14 @@ class DeviceManager:
         """(status, on/off value, display text) of a rule that has a device."""
         problem = self.problem_text(rule, engine)
         if problem:
-            show_on = rule.on and rule.spec == S_LOADED and rule.device == D_PRESENT
-            return PROBLEM, show_on, STATUS_TEXT[PROBLEM]
+            return PROBLEM, bool(rule.on and self._running(rule)), STATUS_TEXT[PROBLEM]
         status = ON if rule.on else (WAITING if rule.waiting else OFF)
         shown = STATUS_TEXT[status] + (" (disabled in its spec)" if status == ON and not rule.spec_enabled else "")
         return status, rule.on, shown
 
     def _write(self, rule: Rule, engine, mono: float, now) -> None:
-        if not rule.dev_enabled:
-            return  # states are not written to a device Indigo has disabled
+        if not rule.dev_enabled or rule.spec == S_UNKNOWN:
+            return  # not written to a device Indigo has disabled, nor before the rule's spec is known
         try:
             dev = self._ind.devices[rule.dev_id]
         except KeyError:
@@ -860,7 +980,7 @@ class DeviceManager:
     def switch_value(self, rule: Rule, engine) -> str:
         """The one answer, as agents and status.json see it."""
         if rule.dev_id is None:
-            return ON_NO_DEVICE if rule.engine_on else NONE
+            return ON_NO_DEVICE if self._running(rule) else NONE
         if self.problem_text(rule, engine):
             return PROBLEM
         return ON if rule.on else (WAITING if rule.waiting else OFF)
@@ -871,7 +991,9 @@ class DeviceManager:
                     "problem": self.problem_text(r, engine)} for a, r in self.rules.items()}
 
     def mismatches(self, engine) -> list:
-        """Rules whose device is missing or whose spec is not loaded, as plain data for status.json."""
+        """Rules whose device is missing, whose spec is not loaded or whose switch could not be decided, as plain data
+        for status.json."""
         return [{"automation": a, "name": r.name, "problem": self.problem_text(r, engine), "device_id": r.dev_id}
                 for a, r in sorted(self.rules.items())
-                if r.spec in (S_FAILING, S_ABSENT, S_CHECKING) or r.device in (D_MISSING, D_UNKNOWN)]
+                if r.decision_error or r.spec in (S_FAILING, S_ABSENT, S_CHECKING)
+                or r.device in (D_MISSING, D_UNKNOWN)]
