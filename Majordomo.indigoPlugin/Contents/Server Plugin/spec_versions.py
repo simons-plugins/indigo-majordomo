@@ -28,13 +28,22 @@ from spec_validation import ID_RE
 
 FORMAT = 1
 KEEP = 20  # versions kept per automation
-MAX_FILE_BYTES = 2 * 1024 * 1024  # a spec is limited to 256 KB of text; this leaves room for escaping
+# Nothing limits the size of a spec file, so `save` refuses a text over MAX_TEXT_CHARS. The envelope is written with
+# ASCII escapes, so one character takes at most 12 bytes (a character outside the BMP is two \\uXXXX escapes of 6), and
+# 256 K characters take at most 3 MiB plus a few hundred bytes of envelope: always under MAX_FILE_BYTES, so a version
+# that was saved can always be read back (and compared, and pruned).
+MAX_TEXT_CHARS = 256 * 1024
+MAX_FILE_BYTES = 4 * 1024 * 1024
 _NAME = re.compile(r"([0-9]{6,})\.json")
 _FIELDS = (("saved_at", str), ("source", str), ("reason", str), ("text", str))
 
 
 class VersionError(Exception):
     """A version could not be listed or read; the message says why and names the file or folder."""
+
+
+class TextTooLarge(VersionError):
+    """A text over MAX_TEXT_CHARS: a save of it can never succeed, so it is not worth retrying."""
 
 
 @dataclass(frozen=True)
@@ -161,11 +170,13 @@ class SpecVersions:
         try:
             return self._read_file(os.path.join(folder, name), number)
         except FileNotFoundError:
-            have = []
             try:
                 have = [n for n, _ in self._names(folder)]
-            except OSError:
-                pass
+            except FileNotFoundError:
+                have = []
+            except OSError as exc:
+                raise VersionError(f"automation {auto_id!r} has no version {number}, and the numbers kept could not "
+                                   f"be listed ({type(exc).__name__}: {exc})") from None
             raise VersionError(f"automation {auto_id!r} has no version {number}"
                                + (f"; the numbers kept are {', '.join(str(n) for n in reversed(have))}" if have
                                   else "")) from None
@@ -182,6 +193,9 @@ class SpecVersions:
         ValueError for an id that is not valid (before any disk access) and OSError when it cannot save; a save
         that raises has changed nothing."""
         folder = self._folder(auto_id)
+        if len(text) > MAX_TEXT_CHARS:
+            raise TextTooLarge(f"the text is {len(text)} characters, over the limit of {MAX_TEXT_CHARS} for a kept "
+                               "version")
         os.makedirs(folder, exist_ok=True)
         names = self._names(folder)  # OSError here: the next number is unknown, so there is no save
         if names:
@@ -202,7 +216,7 @@ class SpecVersions:
             with open(temp, "w", encoding="utf-8") as handle:
                 json.dump(envelope, handle, indent=1, sort_keys=True)
             os.replace(temp, path)
-        except OSError:
+        except BaseException:  # whatever went wrong, no temporary file is left behind
             try:
                 os.remove(temp)
             except OSError:
@@ -218,8 +232,11 @@ class SpecVersions:
                 self._read_file(path, old)
             except FileNotFoundError:
                 continue
-            except (VersionError, OSError):
+            except VersionError:
                 continue  # unreadable is never deleted for being unreadable
+            except OSError as exc:  # could not be examined: left alone, and said
+                errors.append(f"could not examine old version {name}: {type(exc).__name__}: {exc}")
+                continue
             try:
                 os.remove(path)
             except OSError as exc:

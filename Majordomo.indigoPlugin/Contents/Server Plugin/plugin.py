@@ -33,7 +33,7 @@ from indigo_world import IndigoReader, IndigoResolver, IndigoWorld
 from problems import Problems
 from run_history import HISTORY_FILE, RunHistory
 from spec_store import SpecStore
-from spec_versions import SpecVersions
+from spec_versions import MAX_TEXT_CHARS, SpecVersions, TextTooLarge
 from trace_report import TraceReporter
 
 PASS_SLEEP = 0.2
@@ -170,6 +170,12 @@ class Plugin(indigo.PluginBase):
         except Exception:
             self.logger.exception("could not write the final status.json")
         self._finish_dashboard(self._clock())
+        if self._versions_pending:
+            try:
+                self.logger.error("no version was kept of the latest text of these automations, because saving "
+                                  f"failed and the plugin is stopping: {', '.join(sorted(self._versions_pending))}")
+            except Exception:
+                self.logger.exception("could not report the unsaved versions")
 
     def closedPrefsConfigUi(self, values_dict, user_cancelled):
         """The settings dialog closed: look at the dashboard page setting on the next pass (the loop does the work)."""
@@ -211,6 +217,12 @@ class Plugin(indigo.PluginBase):
         key = f"spec versions:{auto_id}"
         try:
             result = self._versions.save(auto_id, text, now, source, reason)
+        except TextTooLarge:  # this can never succeed, so it is reported and dropped, not retried
+            del self._versions_pending[auto_id]
+            self.problems.failed(key, f"automation {auto_id!r} loaded and runs, but no version of it is kept: its text "
+                                      f"is {len(text)} characters, over the limit of {MAX_TEXT_CHARS} for a kept "
+                                      "version. This clears when a smaller text of it is saved", now)
+            return
         except Exception as exc:  # the rule is loaded either way; what could not be kept is reported and retried
             self._next_versions = self._mono() + VERSIONS_RETRY_EVERY
             self.problems.failed(key, f"could not keep a version of automation {auto_id!r} "
@@ -221,6 +233,8 @@ class Plugin(indigo.PluginBase):
             return
         del self._versions_pending[auto_id]
         self.problems.resolved(key, now)
+        if result.number is None:
+            return  # the text was already the newest kept version: nothing was saved, so nothing was pruned
         if result.prune_errors:
             self.problems.failed(f"spec versions prune:{auto_id}", f"kept a version of automation {auto_id!r}, but "
                                  + "; ".join(result.prune_errors) + " (old versions stay until this works)", now)

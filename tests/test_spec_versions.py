@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 
 import spec_versions
-from spec_versions import KEEP, SpecVersions, VersionError
+from spec_versions import KEEP, MAX_FILE_BYTES, MAX_TEXT_CHARS, SpecVersions, TextTooLarge, VersionError
 
 WHEN = datetime(2026, 12, 8, 12, 0, 0)
 
@@ -270,3 +270,128 @@ def test_a_huge_file_is_unreadable_not_read(store, monkeypatch):
     save(store, "one")
     monkeypatch.setattr(spec_versions, "MAX_FILE_BYTES", 10)
     assert "too large" in store.list("a").unreadable[0].why
+
+
+# -- the fix round -----------------------------------------------------------------------------------------------
+
+
+def only_for(name_part, real, error):
+    """A replacement for an os or builtin function that raises `error` for paths naming `name_part`."""
+    def replacement(path, *args, **kwargs):
+        if name_part in str(path):
+            raise error
+        return real(path, *args, **kwargs)
+    return replacement
+
+
+def test_the_number_of_versions_kept_is_twenty():
+    assert KEEP == 20  # the ADR, the docs and the action's help promise 20
+
+
+def test_a_text_over_the_limit_saves_nothing_and_leaves_no_file_or_folder(store):
+    with pytest.raises(TextTooLarge):
+        save(store, "x" * (MAX_TEXT_CHARS + 1))
+    assert not os.path.exists(store.root)
+    save(store, "one")
+    with pytest.raises(TextTooLarge):
+        save(store, "x" * (MAX_TEXT_CHARS + 1))
+    assert files_of(store) == ["000001.json"]
+
+
+def test_the_largest_allowed_text_is_saved_and_read_back_even_at_the_worst_escaping(store):
+    text = "\U0001F600" * MAX_TEXT_CHARS  # every character becomes 12 bytes of escapes
+    assert save(store, text).number == 1
+    assert os.path.getsize(os.path.join(folder_of(store), "000001.json")) < MAX_FILE_BYTES
+    assert store.read("a", 1).text == text
+    assert save(store, text).number is None  # and so the identical-text check still works
+
+
+def test_read_of_a_missing_number_says_when_the_kept_numbers_could_not_be_listed(store, monkeypatch):
+    save(store, "one")
+    monkeypatch.setattr(spec_versions.os, "listdir", only_for("versions", os.listdir, PermissionError(13, "denied")))
+    with pytest.raises(VersionError, match="could not be listed"):
+        store.read("a", 5)
+
+
+def test_a_temporary_file_is_removed_whatever_the_failure(store, monkeypatch):
+    save(store, "one")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("not an OSError")
+
+    monkeypatch.setattr(spec_versions.json, "dump", boom)
+    with pytest.raises(RuntimeError):
+        save(store, "two")
+    monkeypatch.undo()
+    assert files_of(store) == ["000001.json"]
+
+
+def test_an_old_version_that_cannot_be_examined_is_left_and_reported(store, monkeypatch):
+    for i in range(KEEP):
+        save(store, f"v{i}")
+    monkeypatch.setattr(spec_versions.os, "stat", only_for("000001.json", os.stat, PermissionError(13, "denied")))
+    result = save(store, "one more")
+    monkeypatch.undo()
+    assert result.number == KEEP + 1 and result.pruned == 0
+    assert len(result.prune_errors) == 1 and "could not examine old version 000001.json" in result.prune_errors[0]
+    assert "000001.json" in files_of(store)
+
+
+def test_a_normal_prune_counts_what_it_removed_and_a_file_that_vanishes_is_not_an_error(store, monkeypatch):
+    for i in range(KEEP):
+        save(store, f"v{i}")
+    assert save(store, "next").pruned == 1
+    real = store._read_file
+
+    def vanish(path, number):
+        if number == 2:
+            raise FileNotFoundError(path)
+        return real(path, number)
+
+    monkeypatch.setattr(store, "_read_file", vanish)
+    result = save(store, "after")
+    assert result.pruned == 0 and result.prune_errors == ()  # 2 was the one to go, and had already gone
+
+
+def test_a_file_that_cannot_be_opened_is_unreadable_and_still_listed(store, monkeypatch):
+    save(store, "one")
+    save(store, "two")
+    import builtins
+    monkeypatch.setattr(builtins, "open", only_for("000001.json", builtins.open, PermissionError(13, "denied")))
+    listing = store.list("a")
+    assert [v.number for v in listing.versions] == [2]
+    assert [u.file for u in listing.unreadable] == ["000001.json"] and "could not be read" in listing.unreadable[0].why
+    with pytest.raises(VersionError, match="could not be read"):
+        store.read("a", 1)
+
+
+def test_a_file_that_cannot_be_examined_is_unreadable_and_still_listed(store, monkeypatch):
+    save(store, "one")
+    save(store, "two")
+    monkeypatch.setattr(spec_versions.os, "stat", only_for("000001.json", os.stat, PermissionError(13, "denied")))
+    listing = store.list("a")
+    assert [v.number for v in listing.versions] == [2]
+    assert "could not be examined" in listing.unreadable[0].why
+    with pytest.raises(VersionError, match="could not read version 1"):
+        store.read("a", 1)
+
+
+def test_files_that_are_not_exactly_a_version_name_are_ignored_and_do_not_set_the_next_number(store):
+    save(store, "one")
+    for stray in ("000002.json.tmp", "000009.json.bak", "x000003.json", "notes.txt"):
+        with open(os.path.join(folder_of(store), stray), "w") as handle:
+            handle.write("stray")
+    listing = store.list("a")
+    assert [v.number for v in listing.versions] == [1] and listing.unreadable == []
+    assert save(store, "two").number == 2
+
+
+def test_a_json_true_is_not_accepted_as_version_number_one(store):
+    save(store, "one")
+    path = os.path.join(folder_of(store), "000001.json")
+    envelope = json.load(open(path, encoding="utf-8"))
+    envelope["number"] = True
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(envelope, handle)
+    listing = store.list("a")
+    assert listing.versions == [] and "number" in listing.unreadable[0].why

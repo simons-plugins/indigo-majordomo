@@ -12,7 +12,8 @@ import pytest
 import agent_actions
 import plugin as plugin_module
 from bridge_check import assert_bridge_safe, assert_envelope
-from test_plugin import PLUGIN_ID, T0, advance, clock, plugin, settle, variable_spec, write_spec  # noqa: F401
+from test_plugin import (PLUGIN_ID, T0, advance, block_replace, clock, error_records, in_versions, plugin,  # noqa: F401
+                         settle, variable_spec, write_spec)
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 BUNDLE = os.path.join(ROOT, "Majordomo.indigoPlugin", "Contents", "Server Plugin")
@@ -905,12 +906,7 @@ def test_a_missing_id_says_what_to_pass(loaded, indigo):
 
 def test_a_loaded_rule_whose_version_could_not_be_saved_says_why_not_a_bare_empty_list(plugin, indigo, clock,
                                                                                        monkeypatch):
-    import spec_versions
-
-    def cannot(src, dst):
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(spec_versions.os, "replace", cannot)
+    block_replace(monkeypatch)
     indigo.add_variable(9, "v", "x")
     write_spec(plugin, "a", variable_spec("a"))
     settle(plugin, clock)
@@ -944,8 +940,10 @@ def test_a_version_that_does_not_exist_names_the_numbers_that_do(loaded, indigo)
 
 
 @pytest.mark.parametrize("bad", ["0", "abc", "-1", "1.5", "1234567890", " ", True])
-def test_a_bad_number_is_refused(loaded, indigo, bad):
-    assert "number" in assert_envelope(call(loaded, indigo, "versions", id="a", number=bad), False)["error"]
+def test_a_bad_number_is_refused_before_any_disk_access(loaded, indigo, bad):
+    loaded._agent._kept = Explodes()  # any touch of the version store fails the test
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a", number=bad), False)
+    assert "prop 'number' must be a whole number of 1 or more" in reply["error"]
 
 
 def test_an_empty_number_means_not_given(loaded, indigo):
@@ -959,7 +957,7 @@ def test_a_version_folder_that_cannot_be_listed_is_a_failure_not_an_empty_list(l
     real = os.listdir
 
     def cannot(path):
-        if "versions" in str(path):
+        if in_versions(path):
             raise PermissionError(13, "Permission denied", path)
         return real(path)
 
@@ -976,3 +974,85 @@ def test_versions_is_declared_hidden_and_read_only_in_actions_xml():
     action = next(a for a in root.findall("Action") if a.get("id") == "versions")
     assert action.get("uiPath") == "hidden" and action.findtext("CallbackMethod") == "action_versions"
     assert {f.get("id") for f in action.iter("Field")} >= {"id", "number"}
+
+
+# -- the fix round: replies that must not look complete when they are not -------------------------------------
+
+
+def unkept_edit(plugin, indigo, clock, monkeypatch, stem="a", log="unkept"):
+    block_replace(monkeypatch)
+    edit_rule(plugin, clock, stem, log)
+
+
+def test_a_loaded_text_newer_than_the_newest_kept_version_has_no_current_and_says_so(loaded, indigo, clock,
+                                                                                     monkeypatch):
+    unkept_edit(loaded, indigo, clock, monkeypatch)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["currentNumber"] == 0 and [v["number"] for v in reply["versions"]] == [1]
+    assert not any(v["current"] for v in reply["versions"])
+    assert "newer than the newest kept version" in reply["note"] and "No space left" in reply["note"]
+
+
+def test_an_entry_that_could_not_be_read_is_a_failed_call_not_a_loaded_rule_with_no_current(loaded, indigo):
+    snap = loaded._snapshot
+    entries = tuple(dataclasses.replace(e, error="could not be read just now", spec_text="") for e in snap.entries)
+    loaded._snapshot = dataclasses.replace(snap, entries=entries)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), False)
+    assert "could not be read just now" in reply["error"] and "try again" in reply["error"]
+
+
+def test_a_save_problem_reaches_the_reply_when_the_rule_is_deleted_after(loaded, indigo, clock, monkeypatch):
+    unkept_edit(loaded, indigo, clock, monkeypatch)
+    os.remove(os.path.join(loaded.store.folder, "a.json"))
+    advance(loaded, clock, 5, 2)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["loaded"] is False and reply["count"] == 1
+    assert "A newer text of it was not kept" in reply["note"] and "No space left" in reply["note"]
+
+
+def test_a_rule_never_kept_and_not_loaded_is_told_its_versions_could_not_be_saved_not_to_check_the_id(
+        loaded, indigo, clock, monkeypatch):
+    block_replace(monkeypatch)
+    edit_rule(loaded, clock, "fresh", "x")
+    os.remove(os.path.join(loaded.store.folder, "fresh.json"))
+    advance(loaded, clock, 5, 2)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="fresh"), False)
+    assert "could not be saved" in reply["error"] and "No space left" in reply["error"]
+    assert "Check the id" not in reply["error"]
+
+
+def corrupt_first(plugin, auto_id="a"):
+    with open(os.path.join(plugin._prefs_folder, "versions", auto_id, "000001.json"), "w") as handle:
+        handle.write("{ not json")
+
+
+def test_a_loaded_text_that_may_be_an_unreadable_version_is_not_called_unsaved(loaded, indigo):
+    corrupt_first(loaded)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["count"] == 0 and reply["unreadableCount"] == 1 and reply["currentNumber"] == 0
+    assert "may be one of the unreadable" in reply["note"] and "No version of this automation has been saved" \
+        not in reply["note"]
+
+
+def test_a_deleted_rule_whose_only_version_is_unreadable_succeeds_and_does_not_promise_restoring(loaded, indigo,
+                                                                                                 clock):
+    corrupt_first(loaded)
+    os.remove(os.path.join(loaded.store.folder, "a.json"))
+    advance(loaded, clock, 5, 2)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["loaded"] is False and reply["unreadableCount"] == 1 and reply["count"] == 0
+    assert "none of its kept version files can be read" in reply["note"]
+    assert "so that one can be restored" not in reply["note"]
+
+
+def test_a_prune_problem_is_in_the_note(loaded, indigo, clock):
+    loaded.problems.failed("spec versions prune:a", "could not remove old version 000001.json", clock())
+    advance(loaded, clock, 1)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert "Old versions could not be removed: could not remove old version 000001.json" in reply["note"]
+
+
+def test_a_plugin_without_a_version_store_says_the_versions_are_not_available(loaded, indigo):
+    loaded._agent._kept = None
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), False)
+    assert "not available" in reply["error"]

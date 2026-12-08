@@ -431,22 +431,46 @@ class AgentActions:
         except VersionError as exc:
             raise CallError(f"{exc}. This is not an empty list of versions") from None
         entry = next((e for e in snap.entries if e.id == auto_id), None)
+        problem = next((m for k, m, _s, _n in snap.problems if k == f"spec versions:{auto_id}"), "")
+        prune_problem = next((m for k, m, _s, _n in snap.problems if k == f"spec versions prune:{auto_id}"), "")
         if entry is None and not listing.versions and not listing.unreadable:
+            if problem:
+                raise CallError(f"automation {auto_id!r} is not loaded and has no kept versions, because they could "
+                                f"not be saved: {problem}")
             raise CallError(f"automation {auto_id!r} is not loaded and has no kept versions, so there is nothing to "
                             "show. Check the id (the list action gives the loaded ids)")
+        if entry is not None and entry.error:  # its text is not known, so which version is loaded is not either
+            raise CallError(f"automation {auto_id!r} {entry.error}; try again in a few seconds")
         current = 0
         if entry is not None:
             current = next((v.number for v in listing.versions if v.text == entry.spec_text), 0)
-        problem = next((m for k, m, _s, _n in snap.problems if k == f"spec versions:{auto_id}"), "")
         notes = []
         if entry is None:
-            notes.append("This automation is not loaded (its file was deleted, or does not load now); its kept "
-                         "versions are listed so that one can be restored.")
+            if listing.versions:
+                notes.append("This automation is not loaded (its file was deleted, or does not load now); its kept "
+                             "versions are listed so that one can be restored.")
+            else:
+                notes.append("This automation is not loaded, and none of its kept version files can be read (see "
+                             "unreadable), so none can be restored from here.")
+            if problem:
+                notes.append(f"A newer text of it was not kept: {problem}")
         elif not listing.versions:
-            notes.append("No version of this automation has been saved yet" + (f": {problem}" if problem else
-                         ", although it is loaded; this is not a sign that it never changed"))
+            if listing.unreadable:
+                notes.append("No readable version of this automation exists (see unreadable); the loaded text may "
+                             "be one of the unreadable versions." + (f" {problem}" if problem else ""))
+            else:
+                notes.append("No version of this automation has been saved yet" + (f": {problem}" if problem else
+                             ", although it is loaded; this is not a sign that it never changed"))
         elif problem:
             notes.append(f"The loaded text is newer than the newest kept version: {problem}")
+        elif not current:
+            if listing.unreadable:
+                notes.append("The loaded text is not among the readable versions; it may be one of the unreadable "
+                             "ones (it is not known to be unsaved).")
+            else:
+                notes.append("The loaded text is not among the kept versions.")
+        if prune_problem:
+            notes.append(f"Old versions could not be removed: {prune_problem}")
         payload = dict(meta, id=auto_id, loaded=entry is not None, currentNumber=current, count=len(listing.versions),
                        versions=[{"number": v.number, "savedAt": v.saved_at, "source": v.source, "reason": v.reason,
                                   "size": v.size, "current": v.number == current} for v in listing.versions],
