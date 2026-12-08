@@ -293,7 +293,8 @@ class RunHistory:
         wrote also matches, for due times before this build first loaded it, a firing in its `fired` list or in a
         single record from the due time to the engine's grace after it (that build kept nothing better)."""
         fact = self.facts.get(auto_id) or {}
-        if any(abs(_aware_time(t) - due) <= SAME_INSTANT for t in _good_times(fact.get("occurrences"), MAX_OCCURRENCES)):
+        noted = _good_times(fact.get("occurrences"), MAX_OCCURRENCES)
+        if any(abs(_aware_time(t) - due) <= SAME_INSTANT for t in noted):
             return True
         legacy = _good_times([fact.get("legacy_before")], 1)
         if not legacy or due >= _aware_time(legacy[0]):
