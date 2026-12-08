@@ -12,6 +12,10 @@ from spec_validation import validate_spec
 from test_explain import (  # noqa: F401
     fails, full_spec, load_full, ok, tree, whens, world, loaded, clock, plugin, settle, write_spec, advance)
 
+from bridge_check import assert_envelope  # noqa: E402
+from test_agent_actions import call  # noqa: E402
+from test_automation_devices import add, device_rule, start, switch  # noqa: E402
+
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
@@ -395,6 +399,23 @@ def calendar_spec(**changes):
             "if": [{"calendar": {"weekday": ["weekdays"]}}], "then": [{"log": "x"}]}
     data.update(changes)
     return data
+
+
+@pytest.mark.parametrize("how", ["switched off", "waiting"])
+def test_a_rule_whose_device_is_not_on_has_no_next_calendar_fire_and_says_why(indigo, tmp_path, clock, how):
+    indigo.add_variable(9, "v", "x")
+    indigo.add_device(5, "Lamp")
+    p = start(indigo, tmp_path, clock, {"startMode": "on" if how == "switched off" else "off"})
+    data = device_rule("cal", when=[{"time": "09:00"}], **{"if": [{"calendar": {"weekday": ["weekdays"]}}]})
+    add(p, clock, "cal", data)
+    if how == "switched off":
+        first = json.loads(assert_envelope(call(p, indigo, "explain", id="cal"), True)["whenJson"])[0]
+        assert first["nextCalendarFire"] != ""  # on, it has one: the empty answer below is the switch's doing
+        switch(p, clock, indigo, "cal", "TurnOff")
+    advance(p, clock, 1, 2)
+    item = json.loads(assert_envelope(call(p, indigo, "explain", id="cal"), True)["whenJson"])[0]
+    assert item["nextCalendarFire"] == "" and how in item["nextCalendarFireReason"]
+    assert "so nothing fires it" in item["nextCalendarFireReason"]
 
 
 def test_explain_follows_the_hypothetical_day(world, indigo):

@@ -461,6 +461,31 @@ def test_a_running_rule_edited_to_add_an_enabled_line_stops_and_is_reported_neve
     assert not ran(p, "r")  # waiting does not run (and the engine began a fresh history)
 
 
+def test_upgrade_a_restart_with_an_existing_on_device_and_a_file_still_carrying_enabled_true_fails_it_honestly(
+        indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    dev = device_of(indigo, "r")
+    assert dev.states["onOffState"] is True and status(indigo, "r") == "on"
+    text = json.dumps(log_rule("r", enabled=True))  # the file as the previous version left it
+    (folder_of(tmp_path) / "r.json").write_text(text)
+    p2 = new_plugin(indigo, tmp_path, clock, {})  # the restart after installing the new version
+    settle(p2, clock)
+    assert status(indigo, "r") == "problem"
+    assert dev.states["onOffState"] is False and dev.errorState  # not showing on, and the reason is set
+    failed = call(p2, indigo, "list")["failedFiles"]
+    assert [f["file"] for f in failed] == ["r.json"] and failed[0]["problems"][0]["path"] == "enabled"
+    assert not call(p2, indigo, "list")["automations"] and "r" not in p2.store.loaded()
+    fire(p2, clock)
+    with pytest.raises(KeyError):
+        p2.engine.traces("r")  # nothing is loaded, so nothing ran
+    (folder_of(tmp_path) / "r.json").write_text(json.dumps(log_rule("r")))  # the line is taken out
+    settle(p2, clock)
+    assert status(indigo, "r") == "waiting" and dev.errorState == ""
+    fire(p2, clock, "d", "c")
+    assert not ran(p2, "r")
+
+
 def test_a_device_that_still_carries_the_retired_specenabled_state_starts_cleanly(indigo, tmp_path, clock, caplog):
     p = start(indigo, tmp_path, clock, {"startMode": "on"})
     add(p, clock, "r", log_rule("r"))
@@ -477,8 +502,8 @@ def test_a_device_that_still_carries_the_retired_specenabled_state_starts_cleanl
     written = {k for w in indigo.state_writes[before:] for k in w[1]}
     assert "specEnabled" not in written and "onOffState" in written
     assert status(indigo, "r") == "on" and dev.errorState == ""
-    assert "specEnabled" not in caplog.text and not [r for r in caplog.records if r.levelname in ("ERROR", "WARNING")
-                                                    and "r.json" not in r.getMessage()]
+    assert "specEnabled" not in caplog.text
+    assert [r.getMessage() for r in caplog.records if r.levelname in ("ERROR", "WARNING")] == []
     fire(p2, clock)
     assert len(ran(p2, "r")) == 1
 

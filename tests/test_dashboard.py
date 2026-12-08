@@ -108,6 +108,12 @@ def test_off_counts_as_off_in_the_headline_and_there_is_no_disabled_status():
     assert "disabled" not in doc["counts"] and "disabled" not in dashboard.STATUSES
 
 
+def test_a_rule_running_without_a_device_is_on_and_counts_as_on():
+    doc = build([entry("a", switch="on_no_device"), entry("b", switch="off")])
+    assert [r["status"] for r in doc["rules"]] == ["off", "on"] and doc["counts"]["on"] == 1
+    assert doc["headline"] == "2 rules · 1 on · 1 off"
+
+
 def test_the_stopped_flag_and_version_fields():
     doc = build([entry("a")], running=False)
     assert doc["running"] is False and doc["version"] == dashboard.DASHBOARD_VERSION and doc["plugin_version"] == "9.9"

@@ -183,9 +183,22 @@ The decision is [ADR-0005](adr/0005-automation-devices-carry-a-name-prefix.md).
 
 ### Upgrading to 2026.9.0
 
-Before installing 2026.9.0, delete the `"enabled"` line from every spec file in the automations folder. The spec format no
-longer has that key (a rule's Indigo device is its only on/off, ADR-0008), and a file that still has it is refused as an
-unknown key, so its rule will not load. If a rule was stopped with `"enabled": false`, switch its device off instead.
+The spec format no longer has an `enabled` key (a rule's Indigo device is its only on/off, ADR-0008), and a file that still
+has it, with any value, is refused as an unknown key, so its rule does not load. Do this in order, on the old version,
+before installing 2026.9.0:
+
+1. For every rule whose file says `"enabled": false`, switch its Indigo device **off** first. (If you delete the line
+   first, the old version loads the rule as enabled while its device is still on, and a rule whose steps only log, notify
+   or delay keeps its state under the default "Changed automations" setting, so it would run.)
+2. Delete the `"enabled"` line from every spec file in the automations folder.
+3. Install 2026.9.0.
+
+What to expect: removing the line is a change of text, so under the "Changed automations" setting a rule that controls
+devices is switched off and waits to be switched on again; switch it on from its device when you are ready.
+
+Kept versions ([ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md)) saved before 2026.9.0 hold the
+text as it was loaded, so they contain the `enabled` line. A version restored as it stands will not load until the line is
+removed from it.
 
 ### The ledger, the first run and a lost ledger
 

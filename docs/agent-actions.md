@@ -330,7 +330,8 @@ A worked example: a spec that is not loaded, asked about 17:00 with the house mo
 The plugin keeps the last 20 versions of each automation's spec, saved whenever a new text loads (so a file edited by
 hand is versioned too), and keeps them after the automation is deleted ([ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md),
 [running.md](running.md#kept-versions)). This action shows them. It works for an automation that is not loaded, which is
-how a deleted one is found again.
+how a deleted one is found again. Versions saved before 2026.9.0 hold the text as it was loaded, so they may contain an
+`enabled` line (the spec format no longer has that key): one put back as it stands will not load until the line is removed.
 
 Props: `id` (required: a loaded automation, or the id of a deleted one) and `number` (optional whole number of 1 or
 more: also return that version's text). An `id` that is not a valid automation id is refused before anything is read.

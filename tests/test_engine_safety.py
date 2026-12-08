@@ -50,10 +50,25 @@ def test_a_version_loaded_switched_off_keeps_no_state_so_a_repeat_event_after_sw
     assert outcomes(engine) == []
 
 
+def test_a_version_switched_off_with_set_switch_carries_its_stale_baseline_into_no_reload():
+    item = {"device": DEV, "state": "onOffState", "becomes": "on"}
+    world = FakeWorld()
+    world.devices[(1, "onOffState")] = "off"
+    state, switch_of = switches()
+    engine, _ = engine_with(spec([item]), world=world, now=at(12), switch_of=switch_of)
+    engine.set_switch("t", False, at(12, 1))  # it was running with baseline "off"; now switched off, baseline stale
+    world.devices[(1, "onOffState")] = "on"  # turned on while it was off
+    state["t"] = True  # its device is on again when the file reloads
+    engine.load_automation(spec([item]), at(12, 2))
+    engine.on_device_state(1, "onOffState", "on", at(12, 3))
+    assert outcomes(engine) == []  # the stale "off" was not carried: "on" is the baseline now, not a change
+
+
 def test_loading_a_switched_off_automation_on_seeds_baselines_so_the_next_change_fires():
     world = FakeWorld(temp=1)
     state, switch_of = switches(t=False)
     engine, _ = engine_with(spec([temp(above=5)]), world=world, switch_of=switch_of)
+    assert engine.summary("t")["switched"] is False  # the first load really was switched off
     state["t"] = True
     engine.load_automation(spec([temp(above=5)]), at(12, 1))
     engine.on_device_state(1, "temp", 9, at(12, 2))  # a change from the seed, not a first value

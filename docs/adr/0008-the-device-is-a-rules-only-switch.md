@@ -73,6 +73,8 @@ practice, and leaves one answer to "is this rule on?", the one Indigo already sh
   on the device. Restoring an old version of a rule does not restore whether it was paused.
 * Bad, because a file that still has an `enabled` line, of any value, used to load and now fails, and its rule stops until
   the line is removed. This is deliberate (see above); the known files are rewritten in the same change.
+* Bad, because kept versions (ADR-0007) saved before 2026.9.0 hold the text as it was loaded, so they contain the `enabled`
+  line, and one restored as it stands will not load until the line is removed.
 * Neutral, because the gate remains soft (ADR-0004, PRD section 8): anyone who can switch an Indigo device can switch a
   rule on. This change neither adds to that nor removes any of it.
 
