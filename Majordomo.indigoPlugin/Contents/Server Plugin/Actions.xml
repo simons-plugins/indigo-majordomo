@@ -101,7 +101,7 @@
                 <Label>Version number:</Label>
             </Field>
             <Field id="versions_help" type="label">
-                <Label>The plugin keeps the last 20 versions of each automation's spec, saved whenever a new text loads (also when a file is edited by hand), including after the automation is deleted. Props: id (required: a loaded automation, or the id of a deleted one); number (optional whole number: also return that version's spec text in specJson). Returns the kept versions newest first (number, savedAt, source, reason, size, and current for the one that is loaded), unreadable version files with why, and a note when there is something to know (not loaded, or a version that could not be saved yet). An id with no kept versions that is not loaded is a failed call. Read-only.</Label>
+                <Label>The plugin keeps the last 20 versions of each automation's spec, saved whenever a new text loads (also when a file is edited by hand), including after the automation is deleted. Props: id (required: a loaded automation, or the id of a deleted one); number (optional whole number: also return that version's spec text in specJson). Returns the kept versions newest first (number, savedAt, source, reason, size, and current for the one that is loaded; currentNumber 0 means the loaded text is not among the readable versions), unreadable version files with why, and a note when there is something to know (not loaded, or a version that could not be saved yet). An id with no kept versions that is not loaded is a failed call. Read-only.</Label>
             </Field>
         </ConfigUI>
     </Action>
