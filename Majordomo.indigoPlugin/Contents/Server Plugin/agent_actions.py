@@ -27,6 +27,7 @@ from engine import TRACE_LIMIT
 from explain import ExplainWorld, NOTHING_ASSUMED, explain, live_values_used, parse_assume, parse_at
 from reference_validation import LOOKUP_FAILED, check_references
 from spec_validation import ROOT, Problem, validate_spec_text
+from spec_versions import VersionError
 
 SPEC_REFERENCE_FILE = "spec-reference.md"
 DEFAULT_TRACES = 10
@@ -34,6 +35,7 @@ MAX_SPEC_CHARS = 256 * 1024
 MAX_LIMIT_CHARS = 3
 STALE_AFTER_SECONDS = 30.0  # the loop publishes at least once a second; much older means the loop is stuck
 MAX_IDS_LISTED = 20
+MAX_VERSION_NUMBER_CHARS = 9
 
 _KEY = re.compile(r"[A-Za-z]+")
 _XML_BAD = re.compile("[^\t\n\r\x20-퟿-�\U00010000-\U0010ffff]")
@@ -56,6 +58,9 @@ _EMPTY = {
                 "enabled": False, "tripped": False, "at": "", "atAssumed": False, "verdict": "", "wouldAct": False,
                 "outcome": "", "switch": "", "summaryLine": "", "summary": "", "whenJson": "[]", "conditionsJson": "{}", "stepsJson": "[]",
                 "inputs": [], "unusedAssumptions": [], "problemCount": 0, "problems": [], "notChecked": []},
+    "versions": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "loaded": False, "currentNumber": 0,
+                 "count": 0, "versions": [], "unreadableCount": 0, "unreadable": [], "note": "", "number": 0,
+                 "specJson": ""},
 }
 
 
@@ -150,13 +155,15 @@ def _summary(entry) -> dict:
 
 class AgentActions:
     def __init__(self, get_snapshot: Callable, resolver, spec_reference: tuple, mono: Callable, logger,
-                 plugin_version: str, clock: Optional[Callable] = None, reader_factory: Optional[Callable] = None):
+                 plugin_version: str, clock: Optional[Callable] = None, reader_factory: Optional[Callable] = None,
+                 versions=None):
         self._clock = clock or datetime.now  # naive local wall time
         self._reader_factory = reader_factory  # a new read-only world per explain call; None: explain is refused
         self._version = plugin_version
         self._get_snapshot = get_snapshot
         self._resolver = resolver
         self._reference = spec_reference  # (text, error)
+        self._kept = versions  # spec_versions.SpecVersions, used for reading only; None: `versions` is refused
         self._mono = mono
         self._log = logger
 
@@ -389,6 +396,69 @@ class AgentActions:
         line = entry.summary_line if auto_id is not None and entry.summary_line else summarise(data)
         return dict(meta, source=source, id=data["id"], name=data["name"], enabled=enabled, tripped=tripped,
                     switch=switch or "", summaryLine=line, at=at.isoformat(), atAssumed=at_text is not None, notChecked=skipped, **payload)
+
+
+    def _version_number(self, props) -> int:
+        """The optional prop `number`: 0 when not given, else a whole number of 1 or more."""
+        raw = props.get("number") if props is not None else None
+        if raw is None or raw == "":
+            return 0
+        number = None
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            number = raw
+        elif isinstance(raw, str) and len(raw) <= MAX_VERSION_NUMBER_CHARS and re.fullmatch(r"[0-9]+", raw):
+            number = int(raw)
+        if number is None or number < 1:
+            raise CallError(f"prop 'number' must be a whole number of 1 or more (a version number from the list the "
+                            f"versions action gives without it), got {raw!r}; leave it out for the list")
+        return number
+
+    def _versions(self, props) -> dict:
+        """The kept versions of an automation, loaded or not. The one action that reads the disk, and it does so
+        directly (no engine, no store, no Indigo call): the version files are written whole and moved into place
+        atomically by the loop, so a read sees a complete file or none, and it is a handful of small files."""
+        snap, meta = self._snapshot()
+        auto_id = self._text(props, "id", "the automation id, as listed by the list action, or of a deleted automation")
+        number = self._version_number(props)
+        if self._kept is None:
+            raise CallError("the kept versions are not available: the plugin did not set them up (see the Indigo "
+                            "event log)")
+        try:
+            listing = self._kept.list(auto_id)
+        except ValueError as exc:  # not a valid id: refused before the disk is touched
+            raise CallError(f"{exc}. Pass an automation id from the list action, or the id of a deleted automation") \
+                from None
+        except VersionError as exc:
+            raise CallError(f"{exc}. This is not an empty list of versions") from None
+        entry = next((e for e in snap.entries if e.id == auto_id), None)
+        if entry is None and not listing.versions and not listing.unreadable:
+            raise CallError(f"automation {auto_id!r} is not loaded and has no kept versions, so there is nothing to "
+                            "show. Check the id (the list action gives the loaded ids)")
+        current = 0
+        if entry is not None:
+            current = next((v.number for v in listing.versions if v.text == entry.spec_text), 0)
+        problem = next((m for k, m, _s, _n in snap.problems if k == f"spec versions:{auto_id}"), "")
+        notes = []
+        if entry is None:
+            notes.append("This automation is not loaded (its file was deleted, or does not load now); its kept "
+                         "versions are listed so that one can be restored.")
+        elif not listing.versions:
+            notes.append("No version of this automation has been saved yet" + (f": {problem}" if problem else
+                         ", although it is loaded; this is not a sign that it never changed"))
+        elif problem:
+            notes.append(f"The loaded text is newer than the newest kept version: {problem}")
+        payload = dict(meta, id=auto_id, loaded=entry is not None, currentNumber=current, count=len(listing.versions),
+                       versions=[{"number": v.number, "savedAt": v.saved_at, "source": v.source, "reason": v.reason,
+                                  "size": v.size, "current": v.number == current} for v in listing.versions],
+                       unreadableCount=len(listing.unreadable),
+                       unreadable=[{"file": u.file, "reason": u.why} for u in listing.unreadable],
+                       note=" ".join(notes))
+        if number:
+            try:
+                payload.update(number=number, specJson=self._kept.read(auto_id, number).text)
+            except VersionError as exc:
+                raise CallError(str(exc)) from None
+        return payload
 
 
 class _Once:

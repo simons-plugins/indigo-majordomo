@@ -6,7 +6,8 @@ against the watched set and put what changed on a queue; the loop drains the que
 rescans the spec folder every 5 seconds, writes trace lines and keeps `status.json`. There is no lock.
 
 The agent actions (`agent_actions.py`) run on another thread. They never call the engine or the store: the loop
-publishes an immutable `Snapshot` by replacing `_snapshot` whole (like `_watch`), and the actions read that.
+publishes an immutable `Snapshot` by replacing `_snapshot` whole (like `_watch`), and the actions read that. The one
+exception is `versions`, which reads the kept-version files (`spec_versions.py`, written only by the loop, atomically).
 """
 
 import itertools
@@ -32,6 +33,7 @@ from indigo_world import IndigoReader, IndigoResolver, IndigoWorld
 from problems import Problems
 from run_history import HISTORY_FILE, RunHistory
 from spec_store import SpecStore
+from spec_versions import SpecVersions
 from trace_report import TraceReporter
 
 PASS_SLEEP = 0.2
@@ -48,6 +50,7 @@ MAX_QUEUE = 5000
 DASHBOARD_EVERY = 2.0  # the dashboard data is built this often (it is written only when it changed, or as a heartbeat)
 PAGE_CHECK_EVERY = 60.0  # the installed dashboard page is compared with the bundled one this often
 PAGE_RETRY_EVERY = 30.0  # ... and this often while installing it fails
+VERSIONS_RETRY_EVERY = 5.0  # a kept version that could not be saved is tried again this often
 HISTORY_SAVE_EVERY = 5.0  # a new record is saved within about this long
 HISTORY_COUNT_SAVE_EVERY = 30.0  # a change that only moves counts and times of records that exist is saved this seldom
 
@@ -112,6 +115,9 @@ class Plugin(indigo.PluginBase):
         self._dash = None  # dashboard_files.DashboardFiles, set in startup
         self._next_dashboard = self._next_page = self._next_history_save = None  # monotonic deadlines
         self._last_history_save = None  # monotonic time of the last save of the run history
+        self._versions = None  # spec_versions.SpecVersions, set in startup: kept copies of each spec (ADR-0007)
+        self._versions_pending: dict = {}  # automation id -> (text, source, reason) not yet saved: the latest only
+        self._next_versions = None  # monotonic deadline for the next retry of a pending save
         self._utc = None  # the aware clock the dashboard stamps with (a test sets it); None means the real one
 
     # -- lifecycle -----------------------------------------------------------
@@ -130,11 +136,12 @@ class Plugin(indigo.PluginBase):
                                           lambda: Settings(self.pluginPrefs), lambda: self._mono())
             self.engine = Engine(IndigoWorld(indigo), switch_of=self._devices.switch_wanted)
             self.reporter = TraceReporter(self.logger, self.engine)
+            self._versions = SpecVersions(os.path.join(self._prefs_folder, "versions"))
             self.store = SpecStore(os.path.join(self._prefs_folder, "automations"), self.engine,
                                    resolver, self.logger, self.problems,
                                    on_change=self._refresh_watched, on_removed=self._spec_removed,
                                    before_load=self._include_spec, decide=self._devices.decide,
-                                   on_loaded=self._devices.accept)
+                                   on_loaded=self._spec_loaded)
             self._devices.bind(self.engine, self._refresh_watched, self.store)
         except OSError as exc:
             return f"could not create the automations folder: {exc}"
@@ -143,7 +150,7 @@ class Plugin(indigo.PluginBase):
             self.problems.failed("spec reference", reference[1], now)
         self._agent = AgentActions(lambda: self._snapshot, resolver, reference, lambda: self._mono(), self.logger,
                                    self.pluginVersion, clock=lambda: self._clock(),
-                                   reader_factory=lambda: IndigoReader(indigo))
+                                   reader_factory=lambda: IndigoReader(indigo), versions=self._versions)
         self._start_dashboard(now)
         indigo.devices.subscribeToChanges()
         indigo.variables.subscribeToChanges()
@@ -186,6 +193,43 @@ class Plugin(indigo.PluginBase):
         finally:
             self._devices.spec_removed(auto_id, now)
             self._snapshot_dirty = True
+
+    def _spec_loaded(self, spec, text, now):
+        """The store loaded a rule: keep a version of its text, and record the rule and make its device. Each is
+        independent: a failure in one never stops the other (the version side never raises; a failure of the device
+        side is raised afterwards, for the store to report as before)."""
+        self._keep_version(spec["id"], text, now, "file", "")
+        self._devices.accept(spec, text, now)
+
+    def _keep_version(self, auto_id, text, now, source, reason=""):
+        """Hold `text` as the latest unsaved text of `auto_id` and try to save it. Loop only; never raises."""
+        self._versions_pending[auto_id] = (text, source, reason)
+        self._save_pending(auto_id, now)
+
+    def _save_pending(self, auto_id, now):
+        text, source, reason = self._versions_pending[auto_id]
+        key = f"spec versions:{auto_id}"
+        try:
+            result = self._versions.save(auto_id, text, now, source, reason)
+        except Exception as exc:  # the rule is loaded either way; what could not be kept is reported and retried
+            self._next_versions = self._mono() + VERSIONS_RETRY_EVERY
+            self.problems.failed(key, f"could not keep a version of automation {auto_id!r} "
+                                      f"({type(exc).__name__}: {exc}); the rule loaded and runs as normal, and the save "
+                                      f"is tried again every {VERSIONS_RETRY_EVERY:.0f} seconds. Only the latest unsaved "
+                                      "text of a rule is held: if it changes again before this succeeds, the text in "
+                                      "between is not kept, and if the plugin stops first, this one is lost", now, exc)
+            return
+        del self._versions_pending[auto_id]
+        self.problems.resolved(key, now)
+        if result.prune_errors:
+            self.problems.failed(f"spec versions prune:{auto_id}", f"kept a version of automation {auto_id!r}, but "
+                                 + "; ".join(result.prune_errors) + " (old versions stay until this works)", now)
+        else:
+            self.problems.resolved(f"spec versions prune:{auto_id}", now)
+
+    def _retry_versions(self, now):
+        for auto_id in sorted(self._versions_pending):
+            self._save_pending(auto_id, now)
 
     def _include_spec(self, spec):
         """Start watching a spec's items before the engine reads its baseline, so nothing in between is filtered."""
@@ -367,6 +411,9 @@ class Plugin(indigo.PluginBase):
         if self._next_scan is None or mono >= self._next_scan:
             self._next_scan = mono + SCAN_EVERY
             self._guard("scanning the automations folder", self._scan, now)
+        if self._versions_pending and (self._next_versions is None or mono >= self._next_versions):
+            self._next_versions = mono + VERSIONS_RETRY_EVERY
+            self._guard("retrying kept versions", self._retry_versions, now)
         if self._devices is not None and (self._devices.dirty or self._next_devices is None
                                           or mono >= self._next_devices):
             self._next_devices = mono + DEVICES_EVERY
@@ -482,6 +529,9 @@ class Plugin(indigo.PluginBase):
 
     def action_explain(self, action, dev=None, callerWaitingForResult=None):
         return self._agent_run("explain", action)
+
+    def action_versions(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("versions", action)
 
     # -- status file -------------------------------------------------------------
 

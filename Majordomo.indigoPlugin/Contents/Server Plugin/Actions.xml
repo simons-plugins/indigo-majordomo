@@ -3,7 +3,8 @@
      do not appear in the Mac client's action menus; they are called with
      indigo.server.getPlugin(plugin_id).executeAction(action_id, props=..., waitUntilDone=True). The label field
      in each ConfigUI is the text an agent reads through a tool such as list_plugin_actions. None of these actions
-     writes a file, changes an automation or commands a device. Every reply is a dict with `ok` and `error`. -->
+     writes a file, changes an automation or commands a device (`versions` reads the kept copies of the specs the
+     plugin itself writes). Every reply is a dict with `ok` and `error`. -->
 <Actions>
     <Action id="spec_reference" uiPath="hidden">
         <Name>Spec Reference (for agents)</Name>
@@ -85,6 +86,22 @@
             </Field>
             <Field id="explain_help" type="label">
                 <Label>Dry run: what would this automation do, at a given time and with given values, without acting. Props: exactly one of id (a loaded automation) or spec (JSON text of a spec that is not loaded; an invalid one is refused with its problems); at (optional, local 'YYYY-MM-DDTHH:MM' or 'HH:MM' today, default now); assume (optional JSON text {"devices":[{"device":{"id":5},"state":"onState","value":true}],"variables":[{"variable":{"id":9},"value":"text"}]} replacing live reads, marked assumed in the reply). Returns each when clause (what it reads, what change would fire it, the next time for a time clause; triggers fire on a change, never on a level, so nothing here says a trigger fires now), the if tree with true/false/unknown per node (unknown never passes), the then steps described and NOT run, and inputs (live, assumed or unreadable). Sends nothing to Indigo and changes no automation, trace or engine state.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="versions" uiPath="hidden">
+        <Name>Kept Versions of an Automation (for agents)</Name>
+        <CallbackMethod>action_versions</CallbackMethod>
+        <ConfigUI>
+            <Field id="id" type="textfield">
+                <Label>Automation id:</Label>
+            </Field>
+            <Field id="number" type="textfield">
+                <Label>Version number:</Label>
+            </Field>
+            <Field id="versions_help" type="label">
+                <Label>The plugin keeps the last 20 versions of each automation's spec, saved whenever a new text loads (also when a file is edited by hand), including after the automation is deleted. Props: id (required: a loaded automation, or the id of a deleted one); number (optional whole number: also return that version's spec text in specJson). Returns the kept versions newest first (number, savedAt, source, reason, size, and current for the one that is loaded), unreadable version files with why, and a note when there is something to know (not loaded, or a version that could not be saved yet). An id with no kept versions that is not loaded is a failed call. Read-only.</Label>
             </Field>
         </ConfigUI>
     </Action>
