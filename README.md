@@ -14,8 +14,8 @@ assistant. The assistant writes it down as a standing order. Majordomo checks th
 order makes sense, carries it out, and keeps a record of every time it acted.
 
 **Status: early preview, for test users.** It runs real automations today. An
-assistant can read, check, dry-run and explain them, but cannot yet save one by
-itself. See [what works today](#what-works-today) and [what is coming](#what-is-coming).
+assistant can read, check, dry-run and explain them, and see their earlier versions,
+but cannot yet save one by itself. See [what works today](#what-works-today) and [what is coming](#what-is-coming).
 
 ## Why it exists
 
@@ -79,7 +79,7 @@ readable so that you can check what it wrote.
 - run an action group, or any other plugin's action
 - wait, write to the Indigo event log, and notify (to the event log for now)
 
-**An assistant can ask it** (six read-only requests)
+**An assistant can ask it** (seven read-only requests)
 
 | Request | What it gets back |
 |---|---|
@@ -89,6 +89,7 @@ readable so that you can check what it wrote.
 | Its traces | Each time it fired: what set it off, each condition's verdict, what each step did |
 | Validate a file | Every problem at once, each with its location and how to fix it |
 | Explain (dry run) | "What would this do now, at 23:00, or if this sensor read 5?", with nothing executed |
+| Versions | The last 20 saved versions of an automation, even a deleted one, and the text of any of them |
 
 **A read-only page shows it all**
 
@@ -152,7 +153,7 @@ You need Indigo with plugin API 3.6 or later. It is developed and tested on Indi
 5. Open the dashboard at `http(s)://<your Indigo server>/static/pages/majordomo.html`
    (Indigo's web server asks you to sign in). The plugin installs the page itself.
 
-**With an assistant.** The six requests above are ordinary Indigo plugin actions, so
+**With an assistant.** The seven requests above are ordinary Indigo plugin actions, so
 any MCP server that can run a plugin's actions can reach them.
 [Indigo MCP Lite](https://github.com/simons-plugins/indigo-mcp-lite) does. A good
 first prompt is: *"Read Majordomo's spec reference, then write an automation that

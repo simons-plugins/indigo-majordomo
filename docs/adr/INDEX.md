@@ -12,5 +12,6 @@ An Accepted ADR is never edited; a new ADR supersedes it.
 * [ADR-0004](0004-each-automation-is-an-indigo-device-with-a-soft-gate.md) - Each automation is an Indigo device, and its switch is a soft gate (accepted)
 * [ADR-0005](0005-automation-devices-carry-a-name-prefix.md) - Automation devices carry a name prefix (accepted; amends the naming in ADR-0004)
 * [ADR-0006](0006-dashboard-is-a-static-page-fed-by-a-data-file.md) - The dashboard is a static page fed by a data file the plugin writes (accepted)
+* [ADR-0007](0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md) - The plugin keeps previous versions of each spec itself, as plain files (accepted)
 
 <!-- adrlogstop -->

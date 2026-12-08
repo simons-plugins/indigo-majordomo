@@ -44,6 +44,7 @@ _ECHO_LIMIT = 80
 
 # Always used with fullmatch: `$` would also accept a trailing newline.
 _ID_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+ID_RE = _ID_RE  # for modules that use an id as a path component (spec_versions)
 _DURATION_RE = re.compile(r"([1-9][0-9]*)([smh])")
 _CLOCK_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 _MMDD_RE = re.compile(r"([0-9]{2})-([0-9]{2})")

@@ -1130,3 +1130,326 @@ def test_shutdown_after_a_startup_that_returned_its_error_does_not_raise_or_log_
     caplog.clear()
     p.shutdown()
     assert error_records(caplog) == []
+
+
+# -- kept versions of each spec (ADR-0007) -----------------------------------------------------------------------
+
+
+def versions_dir(plugin, auto_id="ghost"):
+    return os.path.join(plugin._prefs_folder, "versions", auto_id)
+
+
+def kept_texts(plugin, auto_id="ghost"):
+    listing = plugin._versions.list(auto_id)
+    assert listing.unreadable == []
+    return [(v.number, v.source, json.loads(v.text)["then"][0]["log"]) for v in reversed(listing.versions)]
+
+
+def edit(plugin, stem, log):
+    write_spec(plugin, stem, variable_spec(stem, then=[{"log": log}]))
+
+
+def test_every_successful_load_of_a_new_text_is_a_version_with_source_file(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "0")
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    assert kept_texts(plugin) == [(1, "file", "one")]
+    edit(plugin, "ghost", "two")
+    settle(plugin, clock)
+    assert kept_texts(plugin) == [(1, "file", "one"), (2, "file", "two")]
+    assert datetime.fromisoformat(plugin._versions.list("ghost").versions[0].saved_at).utcoffset() is not None
+
+
+def test_a_touch_and_a_plugin_restart_create_no_version(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "0")
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    path = os.path.join(plugin.store.folder, "ghost.json")
+    os.utime(path, (1, 1))  # touched, same text
+    settle(plugin, clock)
+    again = plugin_module.Plugin(PLUGIN_ID, "Majordomo", "2026.1.0", dict(OLD_BEHAVIOUR))
+    again._clock, again._mono = clock, clock.monotonic
+    assert again.startup() is None  # the upgrade case: the rule is already there, and loads with its text unchanged
+    settle(again, clock)
+    assert kept_texts(again) == [(1, "file", "one")]
+
+
+def test_a_rule_present_before_this_version_first_loads_as_version_one(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "0")
+    shutil.rmtree(os.path.join(plugin._prefs_folder, "versions"), ignore_errors=True)
+    edit(plugin, "ghost", "old rule")
+    settle(plugin, clock)
+    assert kept_texts(plugin) == [(1, "file", "old rule")]
+
+
+def test_a_file_that_does_not_load_makes_no_version(plugin, indigo, clock):
+    write_spec(plugin, "bad", {"id": "bad"})
+    settle(plugin, clock)
+    assert not os.path.exists(versions_dir(plugin, "bad"))
+
+
+def test_a_deleted_rules_versions_are_kept(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "0")
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    os.remove(os.path.join(plugin.store.folder, "ghost.json"))
+    advance(plugin, clock, 5, 2)
+    assert plugin.store.loaded() == {}
+    assert kept_texts(plugin) == [(1, "file", "one")]
+
+
+def in_versions(path) -> bool:
+    """Whether a path is inside a `versions` folder (a whole path component, not part of a test's temporary name)."""
+    return "versions" in str(path).split(os.sep)
+
+
+def block_replace(monkeypatch):
+    """Writing a version fails the way a full disk does, for the versions folder only; `monkeypatch.undo()` mends it."""
+    import spec_versions
+    real = os.replace
+
+    def cannot(src, dst):
+        if in_versions(dst):
+            raise OSError(28, "No space left on device")
+        return real(src, dst)
+
+    monkeypatch.setattr(spec_versions.os, "replace", cannot)
+
+
+def test_a_version_that_cannot_be_saved_does_not_stop_the_load_and_is_retried_until_it_works(plugin, indigo, clock,
+                                                                                            monkeypatch):
+    indigo.add_variable(9, "v", "0")
+    block_replace(monkeypatch)
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    assert list(plugin.store.loaded()) == ["ghost"] and "ghost" in plugin._devices.rules  # loaded, and the device made
+    problem = [p for p in plugin.problems.current() if p["key"] == "spec versions:ghost"]
+    assert len(problem) == 1
+    assert "ghost" in problem[0]["message"] and "No space left" in problem[0]["message"]
+    assert "latest" in problem[0]["message"]  # says that only the latest unsaved text is held
+    monkeypatch.undo()
+    advance(plugin, clock, 5)
+    assert kept_texts(plugin) == [(1, "file", "one")]
+    assert not any(p["key"] == "spec versions:ghost" for p in plugin.problems.current())
+
+
+def test_only_the_latest_unsaved_text_is_held_and_it_is_what_gets_saved(plugin, indigo, clock, monkeypatch):
+    indigo.add_variable(9, "v", "0")
+    block_replace(monkeypatch)
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    edit(plugin, "ghost", "two")
+    settle(plugin, clock)
+    monkeypatch.undo()
+    advance(plugin, clock, 5)
+    assert kept_texts(plugin) == [(1, "file", "two")]  # the text in between was not kept, and the problem said so
+
+
+def test_a_pending_save_is_retried_by_the_loop_not_on_every_pass(plugin, indigo, clock, monkeypatch):
+    indigo.add_variable(9, "v", "0")
+    block_replace(monkeypatch)
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    calls = []
+    real = plugin._versions.save
+    plugin._versions.save = lambda *a, **k: calls.append(a) or real(*a, **k)
+    advance(plugin, clock, 0.2, 10)  # two seconds of passes
+    assert calls == []
+    advance(plugin, clock, 5)
+    assert len(calls) == 1
+
+
+def test_a_pending_save_of_a_deleted_rule_is_still_retried(plugin, indigo, clock, monkeypatch):
+    indigo.add_variable(9, "v", "0")
+    block_replace(monkeypatch)
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    os.remove(os.path.join(plugin.store.folder, "ghost.json"))
+    advance(plugin, clock, 5, 2)
+    monkeypatch.undo()
+    advance(plugin, clock, 5)
+    assert kept_texts(plugin) == [(1, "file", "one")]
+
+
+def test_a_failure_in_the_version_save_cannot_stop_the_device_and_the_reverse(plugin, indigo, clock, monkeypatch):
+    indigo.add_variable(9, "v", "0")
+    accepted = []
+    real_accept = plugin._devices.accept
+    monkeypatch.setattr(plugin._devices, "accept", lambda spec, text, now: accepted.append(spec["id"]) or
+                        real_accept(spec, text, now))
+
+    def bug(*args, **kwargs):
+        raise RuntimeError("a bug in the version store")
+
+    monkeypatch.setattr(plugin._versions, "save", bug)
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    assert accepted == ["ghost"]  # the device side ran although the version side raised something unexpected
+    assert any(p["key"] == "spec versions:ghost" for p in plugin.problems.current())
+    monkeypatch.undo()
+    # and the other way round: the device side raising must not stop the version being saved
+    monkeypatch.setattr(plugin._devices, "accept", bug)
+    edit(plugin, "other", "x")
+    settle(plugin, clock)
+    assert kept_texts(plugin, "other") == [(1, "file", "x")]
+    assert any(p["key"].startswith("store callback loaded") for p in plugin.problems.current())  # still reported
+
+
+def test_the_version_folder_being_unlistable_does_not_overwrite_and_is_a_problem(plugin, indigo, clock, monkeypatch):
+    indigo.add_variable(9, "v", "0")
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    import spec_versions
+
+    real = os.listdir
+
+    def cannot(path):
+        if in_versions(path):
+            raise PermissionError(13, "Permission denied", path)
+        return real(path)
+
+    monkeypatch.setattr(spec_versions.os, "listdir", cannot)
+    edit(plugin, "ghost", "two")
+    settle(plugin, clock)
+    assert any(p["key"] == "spec versions:ghost" for p in plugin.problems.current())
+    monkeypatch.undo()
+    assert kept_texts(plugin)[0] == (1, "file", "one")
+
+
+# -- the fix round: pending saves, too-large texts, prune problems, shutdown ------------------------------------------
+
+
+def problem_keys(plugin):
+    return {p["key"] for p in plugin.problems.current()}
+
+
+def test_a_failed_first_save_is_not_retried_before_five_seconds(plugin, indigo, clock, monkeypatch):
+    indigo.add_variable(9, "v", "0")
+    block_replace(monkeypatch)
+    calls = []
+    real = plugin._versions.save
+    plugin._versions.save = lambda *a, **k: calls.append(a) or real(*a, **k)
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)  # the load makes one attempt, and the loop must not repeat it at once
+    assert len(calls) == 1
+    advance(plugin, clock, 0.2, 20)  # four seconds
+    assert len(calls) == 1
+    advance(plugin, clock, 1.5)
+    assert len(calls) == 2
+
+
+def test_two_pending_saves_are_both_retried_and_cleared_without_error(plugin, indigo, clock, monkeypatch, caplog):
+    indigo.add_variable(9, "v", "0")
+    block_replace(monkeypatch)
+    edit(plugin, "ghost", "one")
+    edit(plugin, "other", "two")
+    settle(plugin, clock)
+    assert set(plugin._versions_pending) == {"ghost", "other"}
+    monkeypatch.undo()
+    caplog.clear()
+    advance(plugin, clock, 5)
+    assert kept_texts(plugin, "ghost") == [(1, "file", "one")] and kept_texts(plugin, "other") == [(1, "file", "two")]
+    assert plugin._versions_pending == {}
+    assert "retrying kept versions" not in problem_keys(plugin) and error_records(caplog) == []
+
+
+def test_a_saved_pending_entry_is_gone_and_not_saved_again(plugin, indigo, clock, monkeypatch):
+    indigo.add_variable(9, "v", "0")
+    block_replace(monkeypatch)
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    monkeypatch.undo()
+    advance(plugin, clock, 5)
+    assert plugin._versions_pending == {}
+
+    def fatal(*args, **kwargs):
+        raise AssertionError("a save was attempted again")
+
+    plugin._versions.save = fatal
+    advance(plugin, clock, 1, 10)
+    assert "retrying kept versions" not in problem_keys(plugin)
+
+
+def test_a_text_too_large_to_keep_is_reported_once_never_retried_and_cleared_by_a_normal_save(plugin, indigo, clock):
+    import spec_versions
+    indigo.add_variable(9, "v", "0")
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    plugin._keep_version("ghost", "x" * (spec_versions.MAX_TEXT_CHARS + 1), clock(), "file")
+    assert "spec versions:ghost" in problem_keys(plugin) and plugin._versions_pending == {}
+    message = next(p["message"] for p in plugin.problems.current() if p["key"] == "spec versions:ghost")
+    assert "no version of it is kept" in message and "runs" in message
+    assert kept_texts(plugin) == [(1, "file", "one")] and os.listdir(versions_dir(plugin)) == ["000001.json"]
+
+    def fatal(*args, **kwargs):
+        raise AssertionError("a save was retried")
+
+    real = plugin._versions.save
+    plugin._versions.save = fatal
+    advance(plugin, clock, 1, 15)  # well over the retry time
+    plugin._versions.save = real
+    edit(plugin, "ghost", "two")
+    settle(plugin, clock)
+    assert kept_texts(plugin) == [(1, "file", "one"), (2, "file", "two")]
+    assert "spec versions:ghost" not in problem_keys(plugin)
+
+
+def block_remove(monkeypatch):
+    """Removing a file from the versions folder fails; `monkeypatch.undo()` mends it."""
+    import spec_versions
+    real = os.remove
+
+    def cannot(path):
+        if in_versions(path):
+            raise PermissionError(13, "Permission denied", path)
+        return real(path)
+
+    monkeypatch.setattr(spec_versions.os, "remove", cannot)
+
+
+def test_a_prune_that_fails_is_a_problem_and_clears_when_it_works_but_not_for_an_unchanged_text(plugin, indigo, clock,
+                                                                                               monkeypatch):
+    indigo.add_variable(9, "v", "0")
+    block_remove(monkeypatch)
+    for i in range(21):
+        edit(plugin, "ghost", f"edit number {i}")
+        settle(plugin, clock)
+    assert "spec versions prune:ghost" in problem_keys(plugin) and "spec versions:ghost" not in problem_keys(plugin)
+    plugin._keep_version("ghost", plugin.store.loaded_texts()["ghost"], clock(), "file")  # nothing new to save
+    assert "spec versions prune:ghost" in problem_keys(plugin)  # an unchanged text proves nothing about pruning
+    monkeypatch.undo()
+    edit(plugin, "ghost", "after the fix")
+    settle(plugin, clock)
+    assert "spec versions prune:ghost" not in problem_keys(plugin)
+    assert len(os.listdir(versions_dir(plugin))) == 20
+
+
+def test_a_versions_folder_that_cannot_be_made_does_not_stop_the_load_and_is_a_problem(plugin, indigo, clock,
+                                                                                       tmp_path):
+    import spec_versions
+    indigo.add_variable(9, "v", "0")
+    (tmp_path / "blocker").write_text("a file, not a folder")
+    plugin._versions = spec_versions.SpecVersions(str(tmp_path / "blocker" / "versions"))
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    assert list(plugin.store.loaded()) == ["ghost"] and "spec versions:ghost" in problem_keys(plugin)
+
+
+def test_shutdown_names_the_rules_whose_latest_text_was_not_kept(plugin, indigo, clock, monkeypatch, caplog):
+    indigo.add_variable(9, "v", "0")
+    block_replace(monkeypatch)
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    caplog.clear()
+    plugin.shutdown()
+    messages = [r.getMessage() for r in error_records(caplog)]
+    assert any("ghost" in m and "no version was kept" in m for m in messages)
+
+
+def test_shutdown_with_nothing_pending_logs_no_error(plugin, indigo, clock, caplog):
+    indigo.add_variable(9, "v", "0")
+    edit(plugin, "ghost", "one")
+    settle(plugin, clock)
+    caplog.clear()
+    plugin.shutdown()
+    assert error_records(caplog) == []

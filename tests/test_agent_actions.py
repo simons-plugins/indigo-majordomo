@@ -5,13 +5,15 @@ import json
 import os
 import types
 import xml.etree.ElementTree as ET
+from datetime import datetime
 
 import pytest
 
 import agent_actions
 import plugin as plugin_module
 from bridge_check import assert_bridge_safe, assert_envelope
-from test_plugin import PLUGIN_ID, T0, advance, clock, plugin, settle, variable_spec, write_spec  # noqa: F401
+from test_plugin import (PLUGIN_ID, T0, advance, block_replace, clock, error_records, in_versions, plugin,  # noqa: F401
+                         settle, variable_spec, write_spec)
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 BUNDLE = os.path.join(ROOT, "Majordomo.indigoPlugin", "Contents", "Server Plugin")
@@ -367,12 +369,12 @@ def test_every_reply_is_one_object_with_the_same_keys_whether_it_succeeds_or_fai
 # -- the declaration ---------------------------------------------------------------------------------------------
 
 
-def test_actions_xml_declares_the_six_hidden_actions_with_their_callbacks_and_help():
+def test_actions_xml_declares_the_seven_hidden_actions_with_their_callbacks_and_help():
     tree = ET.parse(os.path.join(BUNDLE, "Actions.xml"))
     actions = {a.get("id"): a for a in tree.getroot().findall("Action")}
-    assert set(actions) == {"spec_reference", "list", "get", "traces", "validate", "explain"}
+    assert set(actions) == {"spec_reference", "list", "get", "traces", "validate", "explain", "versions"}
     declared = {"get": {"id"}, "traces": {"id", "limit"}, "validate": {"spec"},
-                "explain": {"id", "spec", "at", "assume"}}
+                "explain": {"id", "spec", "at", "assume"}, "versions": {"id", "number"}}
     for action_id, el in actions.items():
         assert el.get("uiPath") == "hidden"  # the documented reserved value
         assert el.findtext("Name").strip()
@@ -831,3 +833,226 @@ def test_contributing_describes_the_dict_reply_rule():
         text = " ".join(handle.read().split())
     assert "must return a string, number, bool or `None`" not in text
     assert "letters-only" in text
+
+
+# -- versions ------------------------------------------------------------------------------------------------
+
+
+def edit_rule(plugin, clock, stem, log):
+    write_spec(plugin, stem, variable_spec(stem, then=[{"log": log}]))
+    settle(plugin, clock)
+
+
+def test_versions_lists_the_kept_versions_newest_first_and_marks_the_one_loaded(loaded, indigo, clock):
+    edit_rule(loaded, clock, "a", "second")
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["id"] == "a" and reply["loaded"] is True and reply["count"] == 2 and reply["currentNumber"] == 2
+    assert [v["number"] for v in reply["versions"]] == [2, 1]
+    newest = reply["versions"][0]
+    assert set(newest) == {"number", "savedAt", "source", "reason", "size", "current"}
+    assert newest["source"] == "file" and newest["reason"] == "" and newest["current"] is True
+    assert reply["versions"][1]["current"] is False and newest["size"] > 0
+    assert reply["number"] == 0 and reply["specJson"] == "" and reply["unreadable"] == [] and reply["note"] == ""
+    assert datetime.fromisoformat(newest["savedAt"]).utcoffset() is not None
+
+
+def test_versions_works_for_a_numeric_id_which_is_only_ever_a_value(loaded, indigo):
+    reply = assert_envelope(call(loaded, indigo, "versions", id="123"), True)
+    assert reply["id"] == "123" and reply["versions"][0]["number"] == 1
+
+
+def test_versions_with_a_number_returns_that_versions_spec_text(loaded, indigo, clock):
+    edit_rule(loaded, clock, "a", "second")
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a", number="1"), True)
+    assert reply["number"] == 1 and json.loads(reply["specJson"])["then"] == [{"log": "a ran"}]
+    assert [v["number"] for v in reply["versions"]] == [2, 1]
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a", number=2), True)
+    assert json.loads(reply["specJson"])["then"] == [{"log": "second"}]
+
+
+def test_versions_never_calls_the_engine_or_the_store(loaded, indigo):
+    loaded.engine, loaded.store = Explodes(), Explodes()
+    assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert_envelope(call(loaded, indigo, "versions", id="a", number="1"), True)
+
+
+def test_versions_of_a_deleted_rule_are_still_listed(loaded, indigo, clock):
+    os.remove(os.path.join(loaded.store.folder, "a.json"))
+    advance(loaded, clock, 5, 2)
+    assert "no automation" in call(loaded, indigo, "get", id="a")["error"]
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["loaded"] is False and reply["currentNumber"] == 0 and reply["count"] == 1
+    assert "not loaded" in reply["note"] and "deleted" in reply["note"]
+    assert json.loads(call(loaded, indigo, "versions", id="a", number=1)["specJson"])["id"] == "a"
+
+
+def test_an_id_with_no_versions_that_is_not_loaded_is_a_failure_not_an_empty_list(loaded, indigo):
+    reply = assert_envelope(call(loaded, indigo, "versions", id="nope"), False)
+    assert "nope" in reply["error"] and "no kept versions" in reply["error"] and reply["versions"] == []
+
+
+@pytest.mark.parametrize("bad", ["../x", "a/b", "A", "/etc/passwd", "a b", "..", "-a"])
+def test_a_bad_id_is_refused_before_the_disk_is_touched(loaded, indigo, tmp_path, bad):
+    import spec_versions
+    (tmp_path / "blocker").write_text("not a folder")
+    loaded._agent._kept = spec_versions.SpecVersions(str(tmp_path / "blocker" / "versions"))
+    reply = assert_envelope(call(loaded, indigo, "versions", id=bad), False)
+    assert "not a valid automation id" in reply["error"]
+
+
+def test_a_missing_id_says_what_to_pass(loaded, indigo):
+    assert "missing prop 'id'" in assert_envelope(call(loaded, indigo, "versions"), False)["error"]
+
+
+def test_a_loaded_rule_whose_version_could_not_be_saved_says_why_not_a_bare_empty_list(plugin, indigo, clock,
+                                                                                       monkeypatch):
+    block_replace(monkeypatch)
+    indigo.add_variable(9, "v", "x")
+    write_spec(plugin, "a", variable_spec("a"))
+    settle(plugin, clock)
+    reply = assert_envelope(call(plugin, indigo, "versions", id="a"), True)
+    assert reply["loaded"] is True and reply["count"] == 0 and reply["versions"] == []
+    assert "No space left" in reply["note"] and "No version" in reply["note"]
+
+
+def test_a_loaded_rule_with_no_versions_and_no_known_reason_still_says_so(loaded, indigo):
+    import shutil
+    shutil.rmtree(os.path.join(loaded._prefs_folder, "versions"))
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["count"] == 0 and "No version" in reply["note"]
+
+
+def test_an_unreadable_version_is_reported_in_the_reply(loaded, indigo, clock):
+    edit_rule(loaded, clock, "a", "second")
+    path = os.path.join(loaded._prefs_folder, "versions", "a", "000001.json")
+    with open(path, "w") as handle:
+        handle.write("{ not json")
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["unreadableCount"] == 1 and reply["unreadable"][0]["file"] == "000001.json"
+    assert "not valid JSON" in reply["unreadable"][0]["reason"] and reply["count"] == 1
+    failed = assert_envelope(call(loaded, indigo, "versions", id="a", number=1), False)
+    assert "not valid JSON" in failed["error"]
+
+
+def test_a_version_that_does_not_exist_names_the_numbers_that_do(loaded, indigo):
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a", number="9"), False)
+    assert "no version 9" in reply["error"] and "1" in reply["error"]
+
+
+@pytest.mark.parametrize("bad", ["0", "abc", "-1", "1.5", "1234567890", " ", True])
+def test_a_bad_number_is_refused_before_any_disk_access(loaded, indigo, bad):
+    loaded._agent._kept = Explodes()  # any touch of the version store fails the test
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a", number=bad), False)
+    assert "prop 'number' must be a whole number of 1 or more" in reply["error"]
+
+
+def test_an_empty_number_means_not_given(loaded, indigo):
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a", number=""), True)
+    assert reply["number"] == 0 and reply["specJson"] == ""
+
+
+def test_a_version_folder_that_cannot_be_listed_is_a_failure_not_an_empty_list(loaded, indigo, monkeypatch):
+    import spec_versions
+
+    real = os.listdir
+
+    def cannot(path):
+        if in_versions(path):
+            raise PermissionError(13, "Permission denied", path)
+        return real(path)
+
+    monkeypatch.setattr(spec_versions.os, "listdir", cannot)
+    assert "could not list" in assert_envelope(call(loaded, indigo, "versions", id="a"), False)["error"]
+
+
+def test_versions_before_the_first_snapshot_is_a_failure(plugin, indigo):
+    assert "first snapshot" in assert_envelope(call(plugin, indigo, "versions", id="a"), False)["error"]
+
+
+def test_versions_is_declared_hidden_and_read_only_in_actions_xml():
+    root = ET.parse(os.path.join(BUNDLE, "Actions.xml")).getroot()
+    action = next(a for a in root.findall("Action") if a.get("id") == "versions")
+    assert action.get("uiPath") == "hidden" and action.findtext("CallbackMethod") == "action_versions"
+    assert {f.get("id") for f in action.iter("Field")} >= {"id", "number"}
+
+
+# -- the fix round: replies that must not look complete when they are not -------------------------------------
+
+
+def unkept_edit(plugin, indigo, clock, monkeypatch, stem="a", log="unkept"):
+    block_replace(monkeypatch)
+    edit_rule(plugin, clock, stem, log)
+
+
+def test_a_loaded_text_newer_than_the_newest_kept_version_has_no_current_and_says_so(loaded, indigo, clock,
+                                                                                     monkeypatch):
+    unkept_edit(loaded, indigo, clock, monkeypatch)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["currentNumber"] == 0 and [v["number"] for v in reply["versions"]] == [1]
+    assert not any(v["current"] for v in reply["versions"])
+    assert "newer than the newest kept version" in reply["note"] and "No space left" in reply["note"]
+
+
+def test_an_entry_that_could_not_be_read_is_a_failed_call_not_a_loaded_rule_with_no_current(loaded, indigo):
+    snap = loaded._snapshot
+    entries = tuple(dataclasses.replace(e, error="could not be read just now", spec_text="") for e in snap.entries)
+    loaded._snapshot = dataclasses.replace(snap, entries=entries)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), False)
+    assert "could not be read just now" in reply["error"] and "try again" in reply["error"]
+
+
+def test_a_save_problem_reaches_the_reply_when_the_rule_is_deleted_after(loaded, indigo, clock, monkeypatch):
+    unkept_edit(loaded, indigo, clock, monkeypatch)
+    os.remove(os.path.join(loaded.store.folder, "a.json"))
+    advance(loaded, clock, 5, 2)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["loaded"] is False and reply["count"] == 1
+    assert "A newer text of it was not kept" in reply["note"] and "No space left" in reply["note"]
+
+
+def test_a_rule_never_kept_and_not_loaded_is_told_its_versions_could_not_be_saved_not_to_check_the_id(
+        loaded, indigo, clock, monkeypatch):
+    block_replace(monkeypatch)
+    edit_rule(loaded, clock, "fresh", "x")
+    os.remove(os.path.join(loaded.store.folder, "fresh.json"))
+    advance(loaded, clock, 5, 2)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="fresh"), False)
+    assert "could not be saved" in reply["error"] and "No space left" in reply["error"]
+    assert "Check the id" not in reply["error"]
+
+
+def corrupt_first(plugin, auto_id="a"):
+    with open(os.path.join(plugin._prefs_folder, "versions", auto_id, "000001.json"), "w") as handle:
+        handle.write("{ not json")
+
+
+def test_a_loaded_text_that_may_be_an_unreadable_version_is_not_called_unsaved(loaded, indigo):
+    corrupt_first(loaded)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["count"] == 0 and reply["unreadableCount"] == 1 and reply["currentNumber"] == 0
+    assert "may be one of the unreadable" in reply["note"] and "No version of this automation has been saved" \
+        not in reply["note"]
+
+
+def test_a_deleted_rule_whose_only_version_is_unreadable_succeeds_and_does_not_promise_restoring(loaded, indigo,
+                                                                                                 clock):
+    corrupt_first(loaded)
+    os.remove(os.path.join(loaded.store.folder, "a.json"))
+    advance(loaded, clock, 5, 2)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert reply["loaded"] is False and reply["unreadableCount"] == 1 and reply["count"] == 0
+    assert "none of its kept version files can be read" in reply["note"]
+    assert "so that one can be restored" not in reply["note"]
+
+
+def test_a_prune_problem_is_in_the_note(loaded, indigo, clock):
+    loaded.problems.failed("spec versions prune:a", "could not remove old version 000001.json", clock())
+    advance(loaded, clock, 1)
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), True)
+    assert "Old versions could not be removed: could not remove old version 000001.json" in reply["note"]
+
+
+def test_a_plugin_without_a_version_store_says_the_versions_are_not_available(loaded, indigo):
+    loaded._agent._kept = None
+    reply = assert_envelope(call(loaded, indigo, "versions", id="a"), False)
+    assert "not available" in reply["error"]
