@@ -481,8 +481,9 @@ def test_a_rule_may_watch_another_rules_device_and_that_is_queued_like_any_watch
     add(p, clock, "watcher", watcher)
     switch(p, clock, indigo, "r", "TurnOff")  # the plugin writes the state; Indigo then calls deviceUpdated
     advance(p, clock, 1)
-    p.deviceUpdated(types.SimpleNamespace(id=dev.id, states={"onOffState": True}),
-                    types.SimpleNamespace(id=dev.id, states={"onOffState": False}))
+    flags = {"name": dev.name, "enabled": True, "errorState": ""}  # a real device always has these
+    p.deviceUpdated(types.SimpleNamespace(id=dev.id, states={"onOffState": True}, **flags),
+                    types.SimpleNamespace(id=dev.id, states={"onOffState": False}, **flags))
     advance(p, clock, 1)
     assert len(ran(p, "watcher")) == 1
 
