@@ -106,12 +106,24 @@ middle of a `for 30m` hold does not restart it. Each such trigger records a
 
 The same holds for any comparison, `becomes` and `changes` included, when the update comes from a device
 that is **disabled** or **in an error state**: its states may be stale, so the update is an unknown reading,
-the same way an `if` on that device reads unknown. The trace names the device and why. When the device
-becomes readable again, the plugin hands the engine the current value of every state it watches on that device,
-not only those that differ from before. A change that happened meanwhile is then acted on once, by the normal
-rules (a `becomes` fires only if the value now holds and the remembered value did not); an unchanged value
-fires nothing. If the plugin cannot read whether the device is disabled or in error, it fires nothing for that
-update and reports a problem.
+the same way an `if` on that device reads unknown. The trace names the device and why. A trace is also written
+when a watched device becomes unreadable, even if none of its states changed. The unreadable reason has its own
+once-a-day limit per trigger, apart from the other reasons.
+
+When the device is readable again, the plugin hands the engine the current value of every state it watches on
+that device, not only those that differ from before. A change that happened meanwhile is then judged against the
+value the trigger remembers, by the normal rules: a `becomes` fires only if the value now holds and the remembered
+value did not, and an unchanged value fires nothing. If the trigger remembers no value (the automation was
+loaded, edited or switched on while the device was unreadable, so it has no baseline), the recovery value becomes
+the baseline and nothing fires.
+
+A `for` hold that was running when the device became unreadable is not judged from the recovery update alone.
+A recovery value that no longer holds cancels the hold. One that still holds is confirmed by the next re-read,
+which fires with the hold's original start (the timer is not restarted). With `changes` and `for`, a recovery
+value that differs from the remembered one restarts the wait from then.
+
+If the plugin cannot read whether the device is disabled or in error, it fires nothing for that update and
+reports a problem that names the device.
 
 ### Baselines are seeded at load
 

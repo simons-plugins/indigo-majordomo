@@ -171,8 +171,13 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   names it (at most once a day).
   The same applies to every comparison, `becomes` and `changes` included, when a device update comes
   from a device that is disabled or in an error state: it is unknown, not a value. The `trigger_unknown` trace
-  names the device and why. When the device is readable again, the current value of each state the automation
-  watches is checked once against the value the trigger remembers, so a change made meanwhile is not lost.
+  names the device and why. A trace is also written when a watched device becomes unreadable, even with no state
+  change; this reason has its own once-a-day limit. When the device is readable again, the current value of each
+  state the automation watches is judged against the value the trigger remembers. If it remembers none (the
+  automation was loaded, edited or switched on while the device was unreadable), the recovery value becomes the
+  baseline and nothing fires. A `for` hold that was running is not judged from the recovery update alone: a value
+  that no longer holds cancels it, and one that still holds is confirmed by the next re-read and fires with its
+  original start.
 - **`for`.** The timer starts when the comparison starts to hold and is cancelled if
   it stops holding. If the value at load already holds, the timer starts then. Before
   firing, the engine reads the value again: still holding fires, no longer holding

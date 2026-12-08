@@ -678,7 +678,8 @@ def test_a_device_in_error_at_load_has_no_baseline_so_a_recovery_value_fires_not
 
 
 def test_an_unreadable_device_event_does_not_stop_a_variable_trigger_of_the_same_automation():
-    engine, _ = engine_with(spec([temp(becomes=9), {"variable": VAR, "becomes": "x"}]), world=FakeWorld(temp=1, var="a"))
+    engine, _ = engine_with(spec([temp(becomes=9), {"variable": VAR, "becomes": "x"}]),
+                            world=FakeWorld(temp=1, var="a"))
     engine.on_device_states(1, {"temp": unreadable()}, at(12, 0, 1))
     engine.on_variable(2, "x", at(12, 0, 2))
     assert outcomes(engine) == ["trigger_unknown", "ran"]
