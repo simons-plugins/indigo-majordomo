@@ -45,15 +45,26 @@ One column on a phone, the same page wider on a desktop.
   or unknown, with the reason), and each step with what it did or its error. Consecutive runs of the same rule with the
   same outcome are one row ("ran 12 times", with the first and last time). A row that only checked its conditions and
   found them false is greyed: "checked, did nothing". "Show earlier" lists more.
-  A time trigger that was due before the plugin loaded is reported by the engine as "missed" (it cannot know whether the
-  rule already ran). The dashboard judges it from the saved run history, once, when it is recorded, and keeps that wording:
-  - a firing of the rule is recorded from the due time to a minute after it: no row at all, the existing row tells the story;
-  - no such record, and the history (and the rule in it) began at or before the due time: **"due 12:00 while Majordomo was
-    stopped or stalled; no run is recorded"**, shown with a warning (the engine reports a late due time the same way
-    whether the plugin was stopped or was running and noticed it late, so the row does not claim which);
-  - the history began after the due time, or was lost: **"due 12:00, before run history began; it may have run"**, shown
-    muted like "checked, did nothing"; if the due time is not known, "due earlier, before run history began; it may have
-    run".
+  The engine reports a time trigger as "missed" when its due time had passed before the rule was loaded: at startup, and
+  also when the rule is added, edited, switched on again or reloaded while the plugin runs. It cannot know whether the
+  rule already ran. The dashboard judges it from the saved run history, once, when it is recorded, and keeps that
+  wording:
+  - the history shows that due time was handled: no row at all, the existing row tells the story. Each firing by a time
+    trigger (still running or finished) is noted by its due time the first time it is seen, kept for about 48 hours, and
+    a missed report is matched to it by that due time, so a run still going at shutdown, a firing that was late, or a
+    rule with a busy second trigger all still match, and another trigger of the rule does not stand in for it. A
+    history file from an earlier build has no such list; for due times before that build first loaded the rule, a firing
+    from the due time to 15 minutes after it (the engine's grace) is accepted instead;
+  - the history covers the due time (it began, and the rule was known, at or before it) and the plugin was not running
+    then: **"due 12:00 while Majordomo was stopped or stalled; no run is recorded"**, shown with a warning (a due time
+    the engine noticed more than 15 minutes late is worded the same way whether the plugin was stopped or stalled, so
+    the row does not claim which);
+  - the plugin was running at the due time, or the rule was first seen after it, so the rule was loaded after the due
+    time: **"due 12:00, before this rule was loaded; it may have run"**, shown muted like "checked, did nothing";
+  - the history began after the due time, or was lost: **"due 12:00, before run history began; it may have run"**, also
+    muted; if the due time is not known, "due earlier, before run history began; it may have run".
+  A judgement that cannot be made (a fact in the file is not what the plugin wrote) is never "no row": it is the muted
+  "may have run" row.
   The time is the Indigo server's clock. Each missed time is its own row (never merged), and a missed row does not count
   as a run or a check, so a rule's last line ignores it.
 - **Rules**: those that are not running first (problem, waiting, off, disabled), then those that are running, the one
@@ -142,8 +153,9 @@ the history is always saved at shutdown. The engine and its trace ring are not c
 
 Outside that bound the file also keeps a few facts for each rule, so a rule's last line never depends on the capped
 list: its last run that acted, its last check that did nothing, its last failure, how many firings it has had, since
-when it has been tracked, and the times of its last 50 firings (which is how a "missed" report is recognised as handled). The facts of a rule are dropped once the rule no longer exists (no file, no device, no problem
-entry still showing it), and never before the first scan of the automations folder has finished.
+when it has been tracked, and the due times of its time-trigger firings of the last 48 hours (which is how a "missed"
+report is recognised as handled). The facts of a rule are dropped once the rule no longer exists (no file, no device,
+no problem entry still showing it), and never before the first scan of the automations folder has finished.
 
 Times are stamped from an aware clock (with a UTC offset) at the moment they are written, so the repeated hour of an
 autumn clock change does not make the data look an hour old. The engine's own times are not changed.
