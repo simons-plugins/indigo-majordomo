@@ -306,6 +306,14 @@ the new value is passed to the engine as it is: the engine has no way to take "u
 placeholder would make those triggers fire on a change that did not happen. So an update from a disabled or
 erroring device is treated as an ordinary value. Gate such an automation on a condition that reads the device.
 
+## The dashboard
+
+The plugin installs a read-only page into Indigo's Web Assets and writes the data it shows, on this same loop
+(guarded steps at the end of each pass, so they cannot stop a rule). The page is at
+`http(s)://<your Indigo server>/static/pages/majordomo.html`. The settings dialog has "Install and update the dashboard
+page" (default on). It also keeps the run history in `run-history.json` next to `status.json`, so "Recently" survives a
+restart. See [dashboard.md](dashboard.md).
+
 ## Not built yet
 
 - Actions an AI agent can call to write, delete or enable an automation (the read-only ones, including the
@@ -313,6 +321,6 @@ erroring device is treated as an ordinary value. Gate such an automation on a co
 - A hard approval gate (a code the agent cannot read); the device switch is a soft gate.
 - The device safety policy (a deny list for locks, doors, alarms).
 - Notify routes other than `log`.
-- Persistence of engine state: a restart re-reads baselines, and `for` timers start again.
+- Persistence of engine state: a restart re-reads baselines, and `for` timers start again. (The dashboard's run history is kept across restarts; the engine's own traces are not.)
 - Checking that a plugin action id exists (only the plugin is checked).
 - A watched device or variable being deleted: nothing notices, and the automation simply stops seeing changes.

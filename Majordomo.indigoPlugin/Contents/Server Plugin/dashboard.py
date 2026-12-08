@@ -1,0 +1,450 @@
+"""The data behind the dashboard page: ordering, collapsing, counting and wording (pure Python, no `indigo`).
+
+`build_dashboard` turns what the plugin already knows (the agent snapshot, the automation devices' view, the recent
+run records) into one plain dict, `majordomo-dashboard.json`, that the page only renders. All the logic is here so it
+is tested; the page formats times in the browser's own zone and nothing else. The format is in docs/dashboard.md.
+
+A *record* is what is kept of a finished run (see `run_history.py`): a few facts in plain data, oldest first.
+Consecutive records of the same rule with the same outcome are one record with a `count`. A *row* is a record as the
+page shows it, with its wording added.
+
+Every text that came from a rule or a log (names, summaries, reasons) is passed through unchanged as a JSON string;
+the page puts it on screen as text, never as markup.
+"""
+
+import json
+from datetime import datetime
+from typing import Optional
+
+from automation_devices import RUN_OUTCOMES
+from describe import describe_condition, describe_step, describe_when, summarise
+
+DASHBOARD_VERSION = 1
+
+# Caps, so the file stays small however busy the house is.
+MAX_RECENT = 100  # rows in "recent", after collapsing
+MAX_RULE_RUNS = 5  # runs listed under one rule
+MAX_CONDITION_NODES = 20  # conditions listed in one run's detail
+MAX_STEPS = 20  # steps listed in one run's detail
+MAX_TEXT = 200  # characters of any one text that came from outside (a reason, an error, a step's wording)
+MAX_SPEC_CHARS = 20000  # characters of a rule's spec file shown
+MAX_DESCRIPTION_ITEMS = 30  # lines in each part of a rule's description
+MAX_PROBLEMS = 20  # plugin problems listed
+
+STATUSES = ("on", "off", "waiting", "problem", "disabled")
+NOT_RUNNING_ORDER = {"problem": 0, "waiting": 1, "off": 2, "disabled": 3}
+VERDICTS = ("true", "false", "unknown")
+
+FAILED_OUTCOMES = ("failed", "engine_error", "tripped")
+ACTED_OUTCOMES = RUN_OUTCOMES + ("interrupted",)  # a run that started: "interrupted" is treated like "abandoned"
+KIND_OF = {"ran": "ran", "conditions_false": "nothing", "failed": "failed", "engine_error": "failed",
+           "tripped": "failed"}  # every other outcome is "attention"
+OUTCOME_WORDS = {
+    "conditions_unknown": "checked, could not decide", "skipped_busy": "skipped, still busy with the last run",
+    "abandoned": "stopped part-way", "trigger_unknown": "could not tell whether to start",
+    "engine_error": "stopped by an internal error",
+    "tripped": "stopped: too many runs in a minute", "failed": "failed",
+}
+
+
+def _clip(text, limit: int = MAX_TEXT) -> str:
+    text = text if isinstance(text, str) else str(text)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _shown(value) -> str:
+    return repr(value) if isinstance(value, str) else str(value)
+
+
+def _timestamp(text) -> float:
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return 0.0
+
+
+def aware(moment: datetime) -> str:
+    """A time (naive means local) as text with its UTC offset."""
+    return moment.astimezone().isoformat(timespec="seconds")
+
+
+# -- turning one finished trace into a record ----------------------------------------------------------------------
+
+
+def _trigger_text(fired_by: dict, spec: Optional[dict]) -> str:
+    item = None
+    index = fired_by.get("when_index")
+    if spec and isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(spec.get("when", [])):
+        item = spec["when"][index]
+    base = ""
+    if item is not None:
+        try:
+            base = describe_when(item)
+        except Exception:  # an odd spec must not lose the run; the plain fallback below says what it can
+            base = ""
+    if not base:
+        kind = fired_by.get("kind")
+        base = {"time": f"at {fired_by.get('time', '?')}", "every": f"every {fired_by.get('every', '?')}"}.get(
+            kind, f"a {kind} changed" if kind in ("device", "variable") else "something happened")
+    text = base[:1].upper() + base[1:]
+    if "new" in fired_by:
+        text += f" (now {_shown(fired_by['new'])})"
+    return _clip(text)
+
+
+def flatten_conditions(tree) -> list:
+    """The engine's condition tree as a flat list of {depth, text, verdict, reason}. A verdict is true, false or
+    unknown, as the trace says (never turned into false); a node with none is unknown. Cut at MAX_CONDITION_NODES."""
+    out: list = []
+    cut = [0]
+
+    def walk(node, depth):
+        if not isinstance(node, dict):
+            return
+        if len(out) >= MAX_CONDITION_NODES:
+            cut[0] += 1
+            return
+        kind = node.get("kind", "?")
+        text = node.get("detail") or {"all": "all of these", "any": "any of these", "not": "not this"}.get(kind, kind)
+        verdict = node.get("verdict")
+        out.append({"depth": depth, "text": _clip(text), "verdict": verdict if verdict in VERDICTS else "unknown",
+                    "reason": _clip(node.get("reason") or "")})
+        for child in node.get("children") or []:
+            walk(child, depth + 1)
+
+    walk(tree, 0)
+    if cut[0]:
+        out.append({"depth": 0, "text": f"{cut[0]} more not shown", "verdict": "", "reason": ""})
+    return out
+
+
+def compact_steps(steps) -> list:
+    out = []
+    for position, rec in enumerate(list(steps or [])[:MAX_STEPS]):
+        try:
+            text = describe_step(rec["step"], brief=True)[1]
+        except Exception:  # a step this version cannot describe is still listed
+            text = "a step"
+        status = {"ok": "ok", "failed": "failed"}.get(rec.get("status"), "not_run")
+        out.append({"index": rec.get("index", position), "text": _clip(text), "status": status,
+                    "error": _clip(rec.get("error") or "")})
+    return out
+
+
+def compact_trace(trace: dict, name: str, spec: Optional[dict] = None, when: Optional[str] = None) -> dict:
+    """A record of one finished run, from `Trace.to_dict()`. `spec` (the parsed rule) is only used to word what set
+    it off. `when` is the run's time as text with a UTC offset, taken from an aware clock by the caller (a naive local
+    time is ambiguous in the hour a clock change repeats); without it the trace's own naive time is read as local."""
+    when = when or aware(datetime.fromisoformat(trace["when"]))
+    return {
+        "rule_id": str(trace["automation_id"]), "rule_name": _clip(name or trace["automation_id"]),
+        "outcome": str(trace["outcome"]), "count": 1, "first_when": when, "last_when": when,
+        "detail": _clip(trace.get("detail") or ""), "trigger": _trigger_text(trace.get("fired_by") or {}, spec),
+        "conditions": flatten_conditions(trace.get("conditions")), "steps": compact_steps(trace.get("steps")),
+        "step_count": len(trace.get("steps") or []),
+    }
+
+
+def same_group(older: dict, newer: dict) -> bool:
+    """Two records of one rule and outcome are one row, except "missed" (each has a due time of its own) and
+    "interrupted" (each is a run that was cut short)."""
+    return older["outcome"] not in ("missed", "interrupted") and older["rule_id"] == newer["rule_id"] \
+        and older["outcome"] == newer["outcome"]
+
+
+def merge_pair(older: dict, newer: dict) -> dict:
+    """One record for two of the same rule and outcome: the count adds up, the detail is the newer one's."""
+    return dict(newer, count=older["count"] + newer["count"], first_when=older["first_when"])
+
+
+def merge_adjacent(records: list) -> list:
+    """Consecutive records of the same rule and outcome as one (oldest first, in and out). A record of another rule
+    or another outcome between them keeps them apart."""
+    out: list = []
+    for record in records:
+        if out and same_group(out[-1], record):
+            out[-1] = merge_pair(out[-1], record)
+        else:
+            out.append(dict(record))
+    return out
+
+
+# -- wording a record as a row -------------------------------------------------------------------------------------
+
+
+def _clock_text(text) -> str:
+    """HH:MM of a stored time, as it was written (the server's own clock), or empty."""
+    try:
+        return datetime.fromisoformat(text).strftime("%H:%M")
+    except (TypeError, ValueError):
+        return ""
+
+
+def missed_text(record: dict) -> str:
+    """The wording of a missed firing, from the decision made when it was recorded (see run_history.py). Only a
+    history that covers the due time may say the plugin was stopped; a rule loaded after the due time says so; anything
+    else says it may have run. An old stored row without a "loaded" kind renders as before."""
+    info = record.get("missed") or {}
+    due = _clock_text(info.get("due"))
+    if info.get("kind") == "stopped" and due:
+        return f"due {due} while Majordomo was stopped or stalled; no run is recorded"
+    if info.get("kind") == "loaded" and due:
+        return f"due {due}, before this rule was loaded or changed; not run"
+    return f"due {due or 'earlier'}, before run history began; it may have run"
+
+
+def outcome_text(record: dict) -> str:
+    outcome, count = record["outcome"], record["count"]
+    if outcome == "missed":
+        return missed_text(record)
+    if outcome == "interrupted":
+        if record.get("was") == "queued":
+            return "never started: Majordomo stopped while it was queued"
+        return "cut short: Majordomo stopped during this run"
+    if outcome == "ran":
+        steps = record["step_count"]
+        return f"ran · {steps} step{'' if steps == 1 else 's'}" if count == 1 else f"ran {count} times"
+    if outcome == "conditions_false":
+        return "checked, did nothing" if count == 1 else f"checked {count} times, did nothing"
+    base = OUTCOME_WORDS.get(outcome, outcome.replace("_", " "))
+    if outcome == "failed":
+        bad = next((s["index"] for s in record["steps"] if s["status"] == "failed"), None)
+        if bad is not None:
+            base = f"failed at step {bad + 1}"
+    return base if count == 1 else f"{base} ({count} times)"
+
+
+def make_row(record: dict) -> dict:
+    kind = KIND_OF.get(record["outcome"], "attention")
+    row_id = f"{record['rule_id']}|{record['first_when']}|{record['outcome']}"
+    if record["outcome"] == "missed":  # a missed firing that may well have run is not a warning
+        kind = "attention" if (record.get("missed") or {}).get("kind") == "stopped" else "nothing"
+        row_id += "|" + str((record.get("missed") or {}).get("due", ""))
+    return {
+        "id": row_id,
+        "rule_id": record["rule_id"], "rule_name": record["rule_name"], "outcome": record["outcome"],
+        "kind": kind, "text": outcome_text(record),
+        "when": record["last_when"], "first_when": record["first_when"], "count": record["count"],
+        "trigger": record["trigger"], "conditions": record["conditions"], "steps": record["steps"],
+        "detail": record["detail"],
+    }
+
+
+# -- rules ---------------------------------------------------------------------------------------------------------
+
+
+def _status(switch: str, problem: str, spec_enabled: bool) -> str:
+    if problem or switch == "problem":
+        return "problem"
+    if switch in ("on", "on_no_device"):
+        return "on" if spec_enabled else "disabled"
+    if switch == "waiting":
+        return "waiting"
+    return "off"
+
+
+DESCRIPTION_NOTE = "This rule could not be described in plain English; its spec file is shown below."
+
+
+def _description(spec: Optional[dict]) -> tuple:
+    """(the description in parts, a note that is empty unless a spec was there and could not be described)."""
+    empty = {"when": [], "only_if": [], "steps": []}
+    if not spec:
+        return empty, ""
+    try:
+        return {
+            "when": [_clip(describe_when(i)) for i in spec["when"]][:MAX_DESCRIPTION_ITEMS],
+            "only_if": [_clip(describe_condition(i)) for i in spec.get("if", [])][:MAX_DESCRIPTION_ITEMS],
+            "steps": [_clip(describe_step(s, brief=True)[1]) for s in spec["then"]][:MAX_DESCRIPTION_ITEMS],
+        }, ""
+    except Exception:  # a spec the describer cannot read: say so, the rest of the rule is still shown
+        return empty, DESCRIPTION_NOTE
+
+
+HIDDEN = "…"
+
+
+def _hide(value):
+    """The same shape with every value replaced (the keys stay, so the settings can still be seen by name)."""
+    if isinstance(value, dict):
+        return {k: _hide(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_hide(v) for v in value]
+    return HIDDEN
+
+
+def redact_spec(spec: dict) -> tuple:
+    """(a copy of the spec with the values of every plugin action's settings hidden, whether any were)."""
+    out = json.loads(json.dumps(spec))
+    hidden = False
+    for step in out.get("then", []) if isinstance(out.get("then"), list) else []:
+        action = step.get("plugin_action") if isinstance(step, dict) else None
+        if isinstance(action, dict) and action.get("props"):
+            action["props"] = _hide(action["props"])
+            hidden = True
+    return out, hidden
+
+
+SPEC_HIDDEN_NOTE = ("The values of plugin action settings are hidden here. The full file is available through the "
+                    "`get` action.")
+
+
+def _spec_text(text: str) -> tuple:
+    """(the spec file as pretty-printed text, a note). A file that is not JSON is not shown at all, since it might hold
+    settings this page hides."""
+    if not text:
+        return "", ""
+    try:
+        spec = json.loads(text)
+    except ValueError:
+        return "", "The spec file could not be read as JSON, so it is not shown here."
+    if isinstance(spec, dict):
+        spec, hidden = redact_spec(spec)
+    else:
+        hidden = False
+    text = json.dumps(spec, indent=2, ensure_ascii=False)
+    if len(text) > MAX_SPEC_CHARS:
+        text = text[:MAX_SPEC_CHARS] + "\n… (cut: the file is longer)"
+    return text, SPEC_HIDDEN_NOTE if hidden else ""
+
+
+def _parse(text: str) -> Optional[dict]:
+    try:
+        data = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def facts_from_records(records: list) -> dict:
+    """Per-rule facts worked out from a list of records (used when the caller keeps none of its own)."""
+    facts: dict = {}
+    for record in records:
+        f = facts.setdefault(record["rule_id"], {"acted": None, "checked": None, "failed": None, "total": 0,
+                                                 "since": ""})
+        f["total"] += record["count"]
+        mark = {"when": record["last_when"], "outcome": record["outcome"]}
+        if record["outcome"] in ACTED_OUTCOMES:
+            f["acted"] = mark
+        if record["outcome"] == "conditions_false":
+            f["checked"] = {"when": record["last_when"]}
+        if record["outcome"] in FAILED_OUTCOMES:
+            f["failed"] = mark
+    return facts
+
+
+def _rule(rule_id: str, entry, device: dict, name: str, failed: dict, records: list, facts: dict, began: str) -> dict:
+    spec = _parse(entry.spec_text) if entry is not None else None
+    problem = device.get("problem") or (entry.error if entry is not None else "")
+    switch = device.get("switch") or (entry.switch if entry is not None else "none")
+    status = _status(switch, problem, entry.enabled if entry is not None else True)
+    summary = device.get("summary") or (entry.summary_line if entry is not None else "")
+    if not summary and spec:
+        try:
+            summary = summarise(spec)
+        except Exception:
+            summary = ""
+    mine = [r for r in records if r["rule_id"] == rule_id]
+    f = facts.get(rule_id) or {}
+    acted, checked, failure = f.get("acted"), f.get("checked"), f.get("failed")
+    runs = [make_row(r) for r in reversed(merge_adjacent(mine))][:MAX_RULE_RUNS]
+    kept, total = sum(r["count"] for r in mine), max(f.get("total", 0), sum(r["count"] for r in mine))
+    note = ""
+    if entry is None or entry.error:
+        note = failed.get(rule_id, "") or "Its spec file is not loaded, so there is nothing to show here."
+    spec_text, spec_note = _spec_text(entry.spec_text if entry is not None else "")
+    description, description_note = _description(spec)
+    return {
+        "id": rule_id, "name": _clip(name or rule_id), "status": status, "summary": _clip(summary, 400),
+        "description": description, "description_note": description_note, "problem": _clip(problem, 400),
+        "last_run": ({"when": acted["when"], "result": "ok" if acted["outcome"] == "ran" else "failed"}
+                     if acted else None),
+        "last_check": {"when": checked["when"]} if checked else None,
+        "last_failure": {"when": failure["when"], "outcome": failure["outcome"]} if failure else None,
+        "tracked_since": f.get("since") or (entry.loaded_at if entry is not None else "") or began,
+        "runs": runs, "runs_total": total, "runs_kept": kept,
+        "runs_note": "Earlier runs are no longer kept." if kept < total else "",
+        "spec": spec_text, "spec_note": " ".join(n for n in (spec_note, _clip(note, 400)) if n),
+    }
+
+
+def _rule_order(rule: dict) -> tuple:
+    if rule["status"] in NOT_RUNNING_ORDER:
+        return (NOT_RUNNING_ORDER[rule["status"]], 0.0, rule["name"].lower())
+    when = _timestamp(rule["last_run"]["when"]) if rule["last_run"] else 0.0
+    return (4, -when, rule["name"].lower())
+
+
+def _plural(count: int, singular: str, plural: str) -> str:
+    return f"{count} {singular if count == 1 else plural}"
+
+
+def _counts(rules: list) -> dict:
+    counts = {s: sum(1 for r in rules if r["status"] == s) for s in STATUSES}
+    counts["total"] = len(rules)
+    return counts
+
+
+def _headline(counts: dict) -> str:
+    if not counts["total"]:
+        return "No rules yet"
+    parts = [_plural(counts["total"], "rule", "rules"), f"{counts['on']} on"]
+    not_running = counts["off"] + counts["disabled"]
+    for number, word in ((not_running, "off"), (counts["waiting"], "waiting"), (counts["problem"], "problem")):
+        if number:
+            parts.append(f"{number} {word}")
+    return " · ".join(parts)
+
+
+def _attention(rules: list, plugin_problems: list) -> list:
+    rows = []
+    for status, text in (("waiting", ("waiting to be switched on", "waiting to be switched on")),
+                         ("problem", ("problem", "problems"))):
+        mine = [r for r in rules if r["status"] == status]
+        if mine:
+            rows.append({"kind": status, "count": len(mine), "rule_id": mine[0]["id"],
+                         "text": _plural(len(mine), *text)})
+    if plugin_problems:
+        rows.append({"kind": "plugin", "count": len(plugin_problems), "rule_id": "",
+                     "text": _plural(len(plugin_problems), "plugin problem", "plugin problems")})
+    return rows
+
+
+def build_dashboard(*, snapshot, view: dict, names: dict, records: list, now: datetime, running: bool,
+                    plugin_version: str, history_lost: Optional[dict] = None, plugin_problems: list = (),
+                    facts: Optional[dict] = None, history_began: str = "") -> dict:
+    """The whole data file as a dict. `snapshot` is an `agent_snapshot.Snapshot`; `view` is the device manager's
+    view (automation id -> switch, summary, problem); `names` gives the name of a rule that has no loaded file;
+    `records` are the run records, oldest first; `plugin_problems` are `Problems.current()` entries. `facts` are the
+    per-rule facts the history keeps outside its cap (`facts_from_records` when not given); `now` has a UTC offset."""
+    facts = facts_from_records(records) if facts is None else facts
+    entries = {e.id: e for e in snapshot.entries}
+    failed = {f.file[:-5] if f.file.endswith(".json") else f.file: (f.problems[0][2] if f.problems else "")
+              for f in snapshot.failed_files}
+    problems = [{"key": p["key"], "message": _clip(p["message"], 400), "since": p["since"]}
+                for p in list(plugin_problems)[:MAX_PROBLEMS]]
+    rules = [_rule(rid, entries.get(rid), view.get(rid, {}),
+                   entries[rid].name if rid in entries else names.get(rid, ""), failed, records, facts, history_began)
+             for rid in set(entries) | set(view)]
+    rules.sort(key=_rule_order)
+    counts = _counts(rules)
+    rows = [make_row(r) for r in reversed(merge_adjacent(records))]
+    return {
+        "version": DASHBOARD_VERSION, "written_at": aware(now), "running": bool(running),
+        "plugin_version": plugin_version, "starting": not snapshot.first_scan_done,
+        "headline": _headline(counts), "counts": counts, "attention": _attention(rules, problems),
+        "history_lost": history_lost, "plugin_problems": problems,
+        "recent": rows[:MAX_RECENT], "rules": rules,
+    }
+
+
+def skeleton(document: dict) -> dict:
+    """The document without what only moves when an existing row repeats: `written_at`, the counts, latest times and
+    detail of rows (a row is its id), and each rule's last-run facts. A change in this is a change the page should see
+    soon; a change only in what was left out can wait for the next heartbeat."""
+    out = {k: v for k, v in document.items() if k != "written_at"}
+    out["recent"] = [row["id"] for row in document["recent"]]
+    drop = ("last_run", "last_check", "last_failure", "runs", "runs_total", "runs_kept")
+    out["rules"] = [dict({k: v for k, v in rule.items() if k not in drop}, runs=[row["id"] for row in rule["runs"]])
+                    for rule in document["rules"]]
+    return out

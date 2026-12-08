@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+<meta name="color-scheme" content="light dark">
+<meta name="indigo-page-name" content="Majordomo">
+<meta name="indigo-page-icon" content="list.bullet.clipboard">
+<meta name="indigo-page-description" content="Read-only view of your Majordomo automation rules and what they did recently">
+<title>Majordomo</title>
+<style>
+:root {
+  --bg: #f6f5f2; --card: #ffffff; --text: #1d1b16; --muted: #6a665c; --line: #dedbd2;
+  --on: #1f7a3d; --off: #6a665c; --waiting: #9a5b00; --problem: #b3261e; --disabled: #6a665c;
+  --ok: #1f7a3d; --fail: #b3261e; --attn: #9a5b00; --accent: #2b5bb8; --pill-bg: #efede6;
+  --warn-bg: #fff3d6; --warn-line: #e3c36b; --bad-bg: #fde7e4; --bad-line: #e8a39d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15140f; --card: #1f1d17; --text: #ece9df; --muted: #a29d90; --line: #373429;
+    --on: #6fcf8d; --off: #a29d90; --waiting: #e8b04a; --problem: #ff8a80; --disabled: #a29d90;
+    --ok: #6fcf8d; --fail: #ff8a80; --attn: #e8b04a; --accent: #8ab4ff; --pill-bg: #2b2920;
+    --warn-bg: #3a2f12; --warn-line: #6b5520; --bad-bg: #3d1d1a; --bad-line: #7a3a35;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px;
+  padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(48px, env(safe-area-inset-bottom));
+  padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+h1 { font-size: 1.6rem; margin: 0; }
+h2 { font-size: .8rem; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+.panel-h { display: none; }
+.clock { color: var(--muted); font-size: .95rem; }
+.headline { color: var(--muted); margin: 2px 0 12px; }
+.notice { border: 1px solid var(--warn-line); background: var(--warn-bg); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.notice.bad { border-color: var(--bad-line); background: var(--bad-bg); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.banner { display: flex; width: 100%; align-items: center; justify-content: space-between; min-height: 48px;
+  border: 1px solid var(--warn-line); background: var(--warn-bg); border-radius: 10px; padding: 8px 12px; margin: 6px 0; }
+.banner.problem { border-color: var(--bad-line); background: var(--bad-bg); }
+.banner .go { font-size: 1.3rem; color: var(--muted); }
+.plugin-problems { margin: 0 0 8px; padding-left: 20px; }
+.tabbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; display: flex; gap: 4px; padding: 6px 0;
+  margin: 10px 0 12px; background: var(--bg); }
+.tab { flex: 1 1 0; min-height: 48px; text-align: center; border: 1px solid var(--line); background: var(--card);
+  border-radius: 10px; font-weight: 600; color: var(--muted); }
+.tab[aria-selected="true"] { color: var(--text); border-color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
+.tab .count { font-weight: 400; margin-left: 4px; }
+.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body:not(.t-rules) #panel-rules { display: none; }
+body.t-rules #panel-recently { display: none; }
+ul.list { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+ul.list > li { border-top: 1px solid var(--line); }
+ul.list > li:first-child { border-top: 0; }
+li.divider { height: 0; border-top: 2px solid var(--line) !important; }
+[data-rule] { scroll-margin-top: 80px; }
+.flash { outline: 3px solid var(--accent); outline-offset: -3px; }
+.rowbtn { display: flex; width: 100%; gap: 12px; align-items: flex-start; min-height: 56px; padding: 10px 12px; }
+.rowbtn:focus-visible, .banner:focus-visible, .more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.time { flex: 0 0 4.2em; color: var(--muted); font-variant-numeric: tabular-nums; font-size: .95rem; padding-top: 1px; }
+.main { flex: 1 1 auto; min-width: 0; }
+.title { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
+.sub { display: block; color: var(--muted); font-size: .95rem; overflow-wrap: anywhere; }
+.chev { flex: 0 0 auto; color: var(--muted); font-size: 1.2rem; transition: transform .15s; }
+[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.k-ran .sub .mark { color: var(--ok); } .k-failed .sub .mark { color: var(--fail); } .k-attention .sub .mark { color: var(--attn); }
+.k-nothing { opacity: .62; }
+.k-failed .sub { color: var(--fail); }
+.pill { flex: 0 0 auto; font-size: .8rem; font-weight: 700; border-radius: 999px; padding: 1px 9px; background: var(--pill-bg); border: 1px solid currentColor; align-self: flex-start; }
+.s-on { color: var(--on); } .s-off { color: var(--off); } .s-waiting { color: var(--waiting); }
+.s-problem { color: var(--problem); } .s-disabled { color: var(--disabled); }
+.detail { padding: 2px 12px 14px 12px; border-top: 1px dashed var(--line); font-size: .95rem; }
+.detail h3 { font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 12px 0 4px; }
+.detail ul, .detail ol { margin: 0; padding-left: 22px; }
+.detail li { margin: 2px 0; overflow-wrap: anywhere; }
+.cond { list-style: none; padding-left: 0 !important; }
+.v { font-weight: 700; } .v-true { color: var(--ok); } .v-false { color: var(--muted); } .v-unknown { color: var(--attn); }
+.st-failed { color: var(--fail); font-weight: 600; } .st-not_run { color: var(--muted); }
+pre.spec { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow: auto; max-height: 360px; font-size: .82rem; margin: 4px 0 0; white-space: pre; }
+.nested { margin-top: 6px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
+.more { display: block; width: 100%; min-height: 48px; margin-top: 8px; color: var(--accent); text-align: center; font-weight: 600; }
+.empty { color: var(--muted); padding: 20px 12px; text-align: center; }
+.small { color: var(--muted); font-size: .85rem; }
+@media (min-width: 900px) {
+  main { max-width: 1280px; }
+  .tabbar { display: none; }
+  .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+  body #panel-recently, body #panel-rules, body.t-rules #panel-recently, body:not(.t-rules) #panel-rules { display: block; }
+  .panel-h { display: block; margin-top: 4px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Majordomo</h1>
+    <span class="clock" id="clock"></span>
+  </header>
+  <div class="headline" id="headline"></div>
+  <div id="notices" aria-live="polite"></div>
+  <div id="banners"></div>
+  <div class="tabbar" role="tablist" aria-label="Majordomo views" id="tabs">
+    <button class="tab" role="tab" type="button" id="tab-recently" aria-selected="true" aria-controls="panel-recently" tabindex="0">Recently</button>
+    <button class="tab" role="tab" type="button" id="tab-rules" aria-selected="false" aria-controls="panel-rules" tabindex="-1">Rules<span class="count" id="rules-count"></span></button>
+  </div>
+  <div class="panels">
+    <section role="tabpanel" id="panel-recently" aria-labelledby="tab-recently">
+      <h2 class="panel-h">RECENTLY</h2>
+      <div id="recent"></div>
+    </section>
+    <section role="tabpanel" id="panel-rules" aria-labelledby="tab-rules">
+      <h2 class="panel-h">RULES</h2>
+      <div id="rules"></div>
+    </section>
+  </div>
+  <p class="small" id="foot"></p>
+</main>
+<script>
+"use strict";
+(function () {
+  // Read-only: the only request this page makes is a GET of its data file, which the plugin writes.
+  var DATA_URL = "/static/pages/majordomo-dashboard.json";
+  var POLL_MS = 5000, TIMEOUT_MS = 8000, STALE_SECONDS = 65, FIRST_ROWS = 8, MORE_ROWS = 10, FLASH_MS = 1800;
+  var SUPPORTED_VERSION = 1;
+  var TABS = ["recently", "rules"];
+  var STATUS_CLASS = { on: "s-on", off: "s-off", waiting: "s-waiting", problem: "s-problem", disabled: "s-disabled" };
+  var KIND_CLASS = { ran: "k-ran", nothing: "k-nothing", failed: "k-failed", attention: "k-attention" };
+  var KIND_MARK = { ran: "✓", nothing: "–", failed: "✗", attention: "!" };
+  var VERDICT_CLASS = { "true": "v-true", "false": "v-false", "unknown": "v-unknown" };
+
+  var data = null;          // the last good data
+  var loadedAt = null;      // when the page last loaded good data
+  var lastError = "";       // why the latest load failed, or ""
+  var serverNow = null;     // {server: ms, local: ms} from the response's Date header
+  var expanded = Object.create(null);
+  var shownRecent = FIRST_ROWS;
+  var signature = null;     // what the lists were last built from (the data without its time, and the day)
+  var noticeKey = null;
+  var tab = parseHash();
+  var scrollByTab = { recently: 0, rules: 0 };
+  var pollTimer = null, abortTimer = null, inflight = false, panelCount = 0;
+  var ruleRefs = {};
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function add(parent) {
+    for (var i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]);
+    return parent;
+  }
+  function text(value) { return document.createTextNode(value); }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function $(id) { return document.getElementById(id); }
+
+  // -- times, in the browser's own zone --------------------------------------
+  function parse(iso) {
+    var ms = Date.parse(iso);
+    return isNaN(ms) ? null : new Date(ms);
+  }
+  function hhmm(d) { return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+  function dayDiff(d) {
+    var a = new Date(); a.setHours(0, 0, 0, 0);
+    var b = new Date(d.getTime()); b.setHours(0, 0, 0, 0);
+    return Math.round((a - b) / 86400000);
+  }
+  function dateWord(d) {
+    var n = dayDiff(d);
+    if (n === 0) return "today";
+    if (n === 1) return "yesterday";
+    return d.toLocaleDateString([], { day: "numeric", month: "short" });
+  }
+  function whenShort(iso) {      // "16:00", "yesterday 16:00", "5 Dec 16:00"
+    var d = parse(iso);
+    if (!d) return "?";
+    return dayDiff(d) === 0 ? hhmm(d) : dateWord(d) + " " + hhmm(d);
+  }
+  function whenLong(iso) {       // "16:00 today", "16:00 yesterday", "16:00 on 5 Dec"
+    var d = parse(iso);
+    if (!d) return "at an unknown time";
+    var n = dayDiff(d);
+    return hhmm(d) + (n === 0 || n === 1 ? " " + dateWord(d) : " on " + dateWord(d));
+  }
+  function nowMs() {
+    return serverNow ? serverNow.server + (Date.now() - serverNow.local) : Date.now();
+  }
+
+  // -- the tabs ----------------------------------------------------------------
+  function parseHash() {
+    var name = (location.hash || "").replace(/^#/, "");
+    return TABS.indexOf(name) >= 0 ? name : "recently";
+  }
+  function applyTab() {
+    document.body.classList.toggle("t-rules", tab === "rules");
+    TABS.forEach(function (name) {
+      var button = $("tab-" + name), on = name === tab;
+      button.setAttribute("aria-selected", on ? "true" : "false");
+      button.setAttribute("tabindex", on ? "0" : "-1");
+    });
+  }
+  function setTab(name, remember) {
+    if (name === tab) return;
+    scrollByTab[tab] = window.pageYOffset;
+    tab = name;
+    applyTab();
+    if (remember && parseHash() !== name) location.hash = name;   // a history entry, so back and forward work
+    window.scrollTo(0, scrollByTab[name] || 0);
+  }
+  window.addEventListener("hashchange", function () { setTab(parseHash(), false); });
+  TABS.forEach(function (name, index) {
+    var button = $("tab-" + name);
+    button.addEventListener("click", function () { setTab(name, true); });
+    button.addEventListener("keydown", function (event) {
+      var to = null;
+      if (event.key === "ArrowRight") to = (index + 1) % TABS.length;
+      else if (event.key === "ArrowLeft") to = (index + TABS.length - 1) % TABS.length;
+      else if (event.key === "Home") to = 0;
+      else if (event.key === "End") to = TABS.length - 1;
+      if (to === null) return;
+      event.preventDefault();
+      setTab(TABS[to], true);
+      $("tab-" + TABS[to]).focus();
+    });
+  });
+
+  // -- rendering the lists -----------------------------------------------------
+  function makeToggle(button, key, panel) {
+    panel.id = "detail-" + (++panelCount);
+    button.setAttribute("aria-controls", panel.id);
+    button.setAttribute("data-key", key);
+    button.setAttribute("aria-expanded", expanded[key] ? "true" : "false");
+    panel.hidden = !expanded[key];
+    button.addEventListener("click", function () {
+      expanded[key] = !expanded[key];
+      if (!expanded[key]) delete expanded[key];
+      button.setAttribute("aria-expanded", expanded[key] ? "true" : "false");
+      panel.hidden = !expanded[key];
+    });
+  }
+
+  function conditionsList(items) {
+    var ul = el("ul", "cond");
+    items.forEach(function (c) {
+      var li = el("li");
+      li.style.marginLeft = (Math.min(c.depth || 0, 6) * 14) + "px";
+      if (c.verdict) li.appendChild(el("span", "v " + (VERDICT_CLASS[c.verdict] || ""), c.verdict));
+      li.appendChild(text(c.verdict ? " – " + c.text : c.text));
+      if (c.reason) li.appendChild(el("span", "sub", c.reason));
+      ul.appendChild(li);
+    });
+    return ul;
+  }
+
+  function stepsList(items) {
+    var ol = el("ol");
+    items.forEach(function (s) {
+      var li = el("li");
+      li.appendChild(text(s.text + " – "));
+      var word = s.status === "ok" ? "done" : s.status === "failed" ? "failed" + (s.error ? ": " + s.error : "") : "not run";
+      li.appendChild(el("span", s.status === "failed" ? "st-failed" : s.status === "not_run" ? "st-not_run" : "", word));
+      ol.appendChild(li);
+    });
+    return ol;
+  }
+
+  function runRow(row, key, showRule) {
+    var li = el("li", KIND_CLASS[row.kind] || "k-attention");
+    var button = el("button", "rowbtn");
+    button.type = "button";
+    var main = el("span", "main");
+    var title = el("span", "title");
+    var mark = el("span", "mark", (KIND_MARK[row.kind] || "!") + " ");
+    if (showRule) {   // "Recently": the rule's name, then what happened
+      title.textContent = row.rule_name;
+      add(main, title, add(el("span", "sub"), mark, text(row.text)));
+    } else {          // under a rule: just what happened
+      add(title, mark, text(row.text));
+      main.appendChild(title);
+    }
+    if (row.count > 1) main.appendChild(el("span", "sub", whenShort(row.first_when) + " to " + whenShort(row.when)));
+    add(button, el("span", "time", whenShort(row.when)), main, el("span", "chev", "›"));
+    var panel = el("div", "detail");
+    if (row.trigger) add(panel, el("h3", null, "Set off by"), el("div", null, row.trigger));
+    if (row.conditions && row.conditions.length) add(panel, el("h3", null, "Conditions"), conditionsList(row.conditions));
+    if (row.steps && row.steps.length) add(panel, el("h3", null, "Steps"), stepsList(row.steps));
+    if (row.detail) add(panel, el("h3", null, "Note"), el("div", null, row.detail));
+    if (row.count > 1) add(panel, el("div", "small", "Showing the latest of " + row.count + "."));
+    makeToggle(button, key, panel);
+    add(li, button, panel);
+    return li;
+  }
+
+  function lastLine(rule) {
+    if (rule.last_run) {
+      return "Last ran " + whenLong(rule.last_run.when) + " · " + (rule.last_run.result === "ok" ? "✓" : "✗");
+    }
+    if (rule.last_check) return "Checked " + whenLong(rule.last_check.when) + " · did nothing";
+    return "Has not run since " + (rule.tracked_since ? whenLong(rule.tracked_since) : "it was loaded");
+  }
+
+  function listOf(items, ordered) {
+    var list = el(ordered ? "ol" : "ul");
+    items.forEach(function (t) { list.appendChild(el("li", null, t)); });
+    return list;
+  }
+
+  function ruleRow(rule) {
+    var li = el("li");
+    li.setAttribute("data-rule", rule.id);
+    var button = el("button", "rowbtn");
+    button.type = "button";
+    var main = el("span", "main");
+    var title = el("span", "title");
+    add(title, el("span", null, rule.name), el("span", "pill " + (STATUS_CLASS[rule.status] || "s-off"), rule.status));
+    add(main, title);
+    if (rule.problem) main.appendChild(el("span", "sub", rule.problem));
+    if (rule.summary) main.appendChild(el("span", "sub", rule.summary));
+    main.appendChild(el("span", "sub", lastLine(rule)));
+    add(button, main, el("span", "chev", "›"));
+    var panel = el("div", "detail");
+    var d = rule.description || {};
+    if (d.when && d.when.length) add(panel, el("h3", null, "When"), listOf(d.when));
+    if (d.only_if && d.only_if.length) add(panel, el("h3", null, "Only if"), listOf(d.only_if));
+    if (d.steps && d.steps.length) add(panel, el("h3", null, "Then"), listOf(d.steps, true));
+    if (rule.description_note) panel.appendChild(el("div", "small", rule.description_note));
+    if (rule.last_failure) {
+      add(panel, el("h3", null, "Last failure"), el("div", null, whenLong(rule.last_failure.when)));
+    }
+    if (rule.runs && rule.runs.length) {
+      var nested = el("ul", "nested");
+      rule.runs.forEach(function (r) { nested.appendChild(runRow(r, "rule:" + rule.id + ":" + r.id, false)); });
+      add(panel, el("h3", null, "Last few runs"), nested);
+    }
+    if (rule.runs_note) panel.appendChild(el("div", "small", rule.runs_note));
+    add(panel, el("h3", null, "Spec file as loaded"));
+    if (rule.spec) {
+      var pre = el("pre", "spec", rule.spec);
+      pre.setAttribute("data-spec", rule.id);
+      panel.appendChild(pre);
+    } else {
+      panel.appendChild(el("div", null, rule.spec_note || "No spec file is loaded."));
+    }
+    if (rule.spec && rule.spec_note) panel.appendChild(el("div", "small", rule.spec_note));
+    makeToggle(button, "rule:" + rule.id, panel);
+    add(li, button, panel);
+    ruleRefs[rule.id] = li;
+    return li;
+  }
+
+  // The lists are rebuilt only when the data (apart from its time) or the day changed. Focus, the scroll position of
+  // the page and of each open spec block are put back.
+  function renderLists() {
+    var scroll = window.pageYOffset, focused = null, specs = {};
+    var active = document.activeElement;
+    if (active && active.getAttribute) focused = active.getAttribute("data-key");
+    Array.prototype.forEach.call(document.querySelectorAll("pre.spec"), function (pre) {
+      specs[pre.getAttribute("data-spec")] = [pre.scrollTop, pre.scrollLeft];
+    });
+    var banners = $("banners"), recent = $("recent"), rules = $("rules");
+    clear(banners); clear(recent); clear(rules);
+    ruleRefs = {};
+    if (!data) return;
+    var stopped = isStopped();
+    (data.attention || []).forEach(function (a) {
+      if (a.kind === "plugin") {
+        var box = el("div", "notice");
+        add(box, el("strong", null, a.text));
+        var ul = el("ul", "plugin-problems");
+        (data.plugin_problems || []).forEach(function (p) { ul.appendChild(el("li", null, p.message)); });
+        add(box, ul);
+        banners.appendChild(box);
+        return;
+      }
+      var b = el("button", "banner " + (a.kind === "problem" ? "problem" : ""));
+      b.type = "button";
+      add(b, el("span", null, "⚠ " + a.text), el("span", "go", "›"));
+      b.addEventListener("click", function () { goToRule(a.rule_id); });
+      banners.appendChild(b);
+    });
+    var rows = data.recent || [], ruleList = data.rules || [];
+    if (!rows.length && !ruleList.length && !stopped) {
+      add(recent, el("div", "empty", "No rules yet. Ask your AI assistant to write one, or put a rule file in the automations folder."));
+    } else {
+      var list = el("ul", "list");
+      if (!rows.length) list.appendChild(el("li", "empty", "Nothing has run since the history began."));
+      rows.slice(0, shownRecent).forEach(function (r) { list.appendChild(runRow(r, "recent:" + r.id, true)); });
+      recent.appendChild(list);
+      if (rows.length > shownRecent) {
+        var more = el("button", "more", "Show earlier");
+        more.type = "button";
+        more.setAttribute("data-key", "more");
+        more.addEventListener("click", function () { shownRecent += MORE_ROWS; signature = null; render(); });
+        recent.appendChild(more);
+      }
+      var rlist = el("ul", "list");
+      if (!ruleList.length) rlist.appendChild(el("li", "empty", "No rules are loaded."));
+      var divided = false, sawNotRunning = false;
+      ruleList.forEach(function (r) {
+        if (r.status !== "on") sawNotRunning = true;
+        else if (sawNotRunning && !divided) { rlist.appendChild(el("li", "divider")); divided = true; }
+        rlist.appendChild(ruleRow(r));
+      });
+      rules.appendChild(rlist);
+    }
+    $("foot").textContent = data.plugin_version ? "Majordomo " + data.plugin_version + " · read-only" : "";
+    window.scrollTo(0, scroll);
+    Array.prototype.forEach.call(document.querySelectorAll("pre.spec"), function (pre) {
+      var at = specs[pre.getAttribute("data-spec")];
+      if (at) { pre.scrollTop = at[0]; pre.scrollLeft = at[1]; }
+    });
+    if (focused) {
+      Array.prototype.forEach.call(document.querySelectorAll("[data-key]"), function (node) {
+        if (node.getAttribute("data-key") === focused) node.focus({ preventScroll: true });
+      });
+    }
+  }
+
+  function isStopped() {
+    if (!data) return false;
+    var written = parse(data.written_at);
+    return data.running === false || !written || (nowMs() - written.getTime()) / 1000 > STALE_SECONDS;
+  }
+
+  // The header, the count line, the notices and the tab labels change with every load and every few seconds of age.
+  function renderChrome() {
+    if (!data) {
+      $("clock").textContent = ""; $("headline").textContent = ""; $("rules-count").textContent = "";
+      setNotices([["bad", lastError || "Loading…"]]);
+      return;
+    }
+    var written = parse(data.written_at);
+    $("clock").textContent = written ? hhmm(written) : "";
+    $("headline").textContent = data.headline || "";
+    $("rules-count").textContent = " " + (data.rules || []).length;
+    var items = [], at = written ? whenLong(data.written_at) : "an unknown time";
+    if (data.running === false) {
+      items.push(["bad", "Majordomo is not running; this is how things stood at " + at + "."]);
+    } else if (isStopped()) {
+      items.push(["bad", "Majordomo has not updated this page since " + at + ". It may be stopped; the Indigo event log will say."]);
+    }
+    if (lastError) {
+      items.push(["bad", lastError + (loadedAt ? " Showing what was loaded at " + hhmm(new Date(loadedAt)) + "." : "")]);
+    }
+    if (data.starting) items.push(["", "Majordomo is still starting; the list of rules may be incomplete."]);
+    if (data.history_lost) items.push(["", data.history_lost.message + " (since " + whenLong(data.history_lost.since) + ")"]);
+    setNotices(items);
+  }
+
+  function setNotices(items) {   // rebuilt only when their words change, so a screen reader is not told again
+    var key = JSON.stringify(items);
+    if (key === noticeKey) return;
+    noticeKey = key;
+    var box = $("notices");
+    clear(box);
+    items.forEach(function (item) { box.appendChild(el("div", "notice " + item[0], item[1])); });
+  }
+
+  function render(force) {
+    renderChrome();
+    var current = data ? JSON.stringify([stripTime(data), new Date().toDateString(), shownRecent]) : "none";
+    if (force || current !== signature) {
+      signature = current;
+      renderLists();
+    }
+  }
+  function stripTime(parsed) {
+    var copy = {};
+    Object.keys(parsed).forEach(function (k) { if (k !== "written_at") copy[k] = parsed[k]; });
+    return copy;
+  }
+
+  // A banner row takes you to the Rules tab, expands nothing, and scrolls to the rule and marks it for a moment.
+  function goToRule(ruleId) {
+    setTab("rules", true);
+    var li = ruleRefs[ruleId];
+    if (!li) return;
+    li.scrollIntoView({ block: "center" });
+    li.classList.add("flash");
+    setTimeout(function () { li.classList.remove("flash"); }, FLASH_MS);
+  }
+
+  // -- loading -----------------------------------------------------------------
+  // One timer, cleared before it is set, and no polling while the page is hidden.
+  function schedule(ms) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+    if (!document.hidden) pollTimer = setTimeout(load, ms);
+  }
+
+  function load() {
+    if (inflight) return;
+    inflight = true;
+    var controller = window.AbortController ? new AbortController() : null;
+    abortTimer = setTimeout(function () { if (controller) controller.abort(); }, TIMEOUT_MS);
+    // Same plumbing as the other Indigo pages: inside an app's web view the API key arrives as ?api-key= (or
+    // window.INDIGO_CONFIG) and is sent as a Bearer token; in an ordinary browser the signed-in session is enough.
+    var options = { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } };
+    var cfg = window.INDIGO_CONFIG || null, base = "";
+    if (cfg && cfg.apiKey) { options.headers.Authorization = "Bearer " + cfg.apiKey; base = (cfg.baseURL || "").replace(/\/+$/, ""); }
+    else {
+      var key = new URLSearchParams(location.search).get("api-key");
+      if (key) options.headers.Authorization = "Bearer " + key;
+    }
+    if (controller) options.signal = controller.signal;
+    // IWS serves static files with a long max-age, so the query string defeats the cache as well as no-store.
+    fetch(base + DATA_URL + "?t=" + Date.now(), options).then(function (res) {
+      if (res.status === 401 || res.status === 403) throw new Error("not signed in to the Indigo web server (HTTP " + res.status + ")");
+      if (!res.ok) throw new Error("the data file could not be loaded (HTTP " + res.status + ")");
+      var stamp = Date.parse(res.headers.get("Date") || "");
+      serverNow = isNaN(stamp) ? null : { server: stamp, local: Date.now() };
+      return res.text();
+    }).then(function (body) {
+      var parsed;
+      try { parsed = JSON.parse(body); } catch (e) { throw new Error("the data file is not valid JSON"); }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.rules) || !Array.isArray(parsed.recent)) {
+        throw new Error("the data file is not in the format this page expects");
+      }
+      if (parsed.version !== SUPPORTED_VERSION) {
+        throw new Error("the data file is format version " + parsed.version + ", which this page does not understand; update the page");
+      }
+      lastError = "";
+      loadedAt = Date.now();
+      data = parsed;
+      render();
+    }).catch(function (err) {
+      var reason = err && err.name === "AbortError" ? "the data file took too long to load" : (err && err.message) || "unknown error";
+      lastError = "Cannot show current data: " + reason + ".";
+      render();
+    }).then(function () {
+      clearTimeout(abortTimer);
+      inflight = false;
+      schedule(POLL_MS);
+    });
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { clearTimeout(pollTimer); pollTimer = null; } else { schedule(0); }
+  });
+  setInterval(function () { if (data) renderChrome(); }, 15000);   // the "not updated" notice appears even if loads stall
+  applyTab();
+  render();
+  schedule(0);
+})();
+</script>
+</body>
+</html>
