@@ -309,11 +309,12 @@ class Engine:
         if ring is not None:
             ring.note(trace)
 
-    def _unknown(self, auto: Automation, trig, detail: str, now, once_a_day: bool = True) -> None:
+    def _unknown(self, auto: Automation, trig, detail: str, now, once_a_day: bool = True,
+                 slot: str = "unknown_date") -> None:
         if once_a_day:
-            if trig.unknown_date == now.date():
+            if getattr(trig, slot) == now.date():
                 return
-            trig.unknown_date = now.date()
+            setattr(trig, slot, now.date())
         trace = Trace(auto.id, now, trig.base_fired_by(), auto.spec["then"])
         trace.outcome, trace.detail = "trigger_unknown", detail
         self._add(auto, trace)
@@ -329,7 +330,7 @@ class Engine:
                     self._fire(auto, signal.info, now)
                 fired = True
             elif signal.kind == UNKNOWN:
-                self._unknown(auto, trig, signal.detail, now)
+                self._unknown(auto, trig, signal.detail, now, slot=signal.slot)
             elif signal.kind == MISSED:
                 trace = Trace(auto.id, now, signal.info, auto.spec["then"])
                 trace.outcome, trace.detail = "missed", signal.detail

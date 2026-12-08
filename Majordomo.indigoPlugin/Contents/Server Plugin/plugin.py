@@ -70,6 +70,14 @@ def _same(old, new) -> bool:
     return type(old) is type(new) and (old == new or (old != old and new != new))
 
 
+def _id_of(obj):
+    """An object's id for a message; building a message about a broken object must not raise itself."""
+    try:
+        return obj.id
+    except Exception:  # noqa: BLE001 - the object is already known to be broken; the id is only a hint
+        return "?"
+
+
 class Plugin(indigo.PluginBase):
     def __init__(self, plugin_id, plugin_display_name, plugin_version, plugin_prefs, **kwargs):
         super().__init__(plugin_id, plugin_display_name, plugin_version, plugin_prefs, **kwargs)
@@ -205,7 +213,7 @@ class Plugin(indigo.PluginBase):
         try:
             self._queue_device(origDev, newDev)
         except Exception as exc:
-            self._callback_problem("deviceUpdated", exc)
+            self._callback_problem("deviceUpdated", exc, f" for device {_id_of(newDev)}")
         else:
             self._callback_ok("deviceUpdated")
 
@@ -217,17 +225,17 @@ class Plugin(indigo.PluginBase):
         # A disabled or errored device's states are stale. Reading the flags can raise: that is not "readable", it
         # is a callback problem, so nothing is queued as a value (see `_callback_problem`).
         now_bad = device_unreadable(newDev.id, newDev.name, newDev.enabled, newDev.errorState)
-        was_bad = None if now_bad else device_unreadable(origDev.id, origDev.name, origDev.enabled, origDev.errorState)
+        was_bad = device_unreadable(origDev.id, origDev.name, origDev.enabled, origDev.errorState)
+        # Going unreadable or recovering is told about every watched state; otherwise only the changed ones.
+        everything = bool(now_bad) != bool(was_bad)
         changed = {}
         for state in wanted:
             if state not in newDev.states:
                 continue
             value = newDev.states[state]
-            if now_bad:
-                if not (state in origDev.states and _same(origDev.states[state], value)):
-                    changed[state] = Unreadable(now_bad)
-            elif was_bad or not (state in origDev.states and _same(origDev.states[state], value)):
-                changed[state] = value  # recovering: every watched state, so the engine can catch up
+            if not everything and state in origDev.states and _same(origDev.states[state], value):
+                continue
+            changed[state] = Unreadable(now_bad) if now_bad else value
         if changed:
             self._enqueue(("device", newDev.id, changed))
 
@@ -317,8 +325,9 @@ class Plugin(indigo.PluginBase):
             self._dropped += 1
             self._last_drop_at = arrival
 
-    def _callback_problem(self, what, exc):
-        self.problems.failed(f"callback {what}", f"{what} could not queue the change: {type(exc).__name__}: {exc}",
+    def _callback_problem(self, what, exc, subject=""):
+        self.problems.failed(f"callback {what}", f"{what} could not queue the change{subject}: "
+                             f"{type(exc).__name__}: {exc}",
                              self._clock(), exc)
 
     def _callback_ok(self, what):
