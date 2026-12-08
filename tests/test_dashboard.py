@@ -306,7 +306,7 @@ def test_a_finished_trace_is_recorded_once_and_a_running_one_waits_for_its_outco
     h = RunHistory(str(tmp_path / "h.json"))
     running = trace("r", "running", 1)
     h.ingest("r", "R", live(running), json.dumps(SPEC))
-    assert h.records == [] and not h.dirty
+    assert h.records == []
     running.outcome = "ran"
     h.ingest("r", "R", live(running), json.dumps(SPEC))
     h.ingest("r", "R", live(running), json.dumps(SPEC))  # the same trace again: not twice
@@ -890,7 +890,7 @@ def test_a_rule_first_seen_after_the_due_time_may_have_run_whatever_the_history_
     h.facts.pop("r")  # as if the rule's facts had been dropped and it came back
     h.observe(["r"], at_utc(2026, 12, 7, 12, 14))
     h.ingest_all([("r", "R", [missed()], None)], aware_for)
-    assert rows_of(h)[0]["text"] == "due 12:00, before this rule was loaded; it may have run"
+    assert rows_of(h)[0]["text"] == "due 12:00, before this rule was loaded or changed; not run"
 
 
 def test_a_missed_trace_without_a_due_time_is_worded_without_one(tmp_path):
@@ -996,20 +996,6 @@ def restart_after(path, batch, now=at_utc(2026, 12, 7, 12, 6)):
     return h
 
 
-def test_a_run_still_in_progress_at_shutdown_still_counts_as_the_due_time_handled(tmp_path):
-    path = tmp_path / "h.json"
-    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired(outcome="running")], None)])  # saved at shutdown, 10 min delay
-    h = restart_after(path, [("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 6))], None)])
-    assert not missed_rows(h) and h.facts["r"]["total"] == 0
-
-
-def test_a_queued_run_counts_too(tmp_path):
-    path = tmp_path / "h.json"
-    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired(outcome="queued")], None)])
-    h = restart_after(path, [("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 6))], None)])
-    assert not missed_rows(h)
-
-
 def test_a_busy_rule_does_not_lose_the_time_firing_from_the_record(tmp_path):
     path = tmp_path / "h.json"
     chatter = [device_run(1 + i // 12, (i * 5) % 60) for i in range(60)]  # 60 more runs, merged into counted records
@@ -1072,7 +1058,7 @@ def test_a_rule_reloaded_while_the_plugin_ran_does_not_claim_it_was_stopped(tmp_
     h.observe(["r"], at_utc(2026, 12, 7, 11, 0))
     h.ingest_all([("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 10))], None)], aware_for)  # edited at 12:10
     row = missed_rows(h)[0]
-    assert row["text"] == "due 12:00, before this rule was loaded; it may have run" and row["kind"] == "nothing"
+    assert row["text"] == "due 12:00, before this rule was loaded or changed; not run" and row["kind"] == "nothing"
     assert "stopped" not in row["text"] and "history began" not in row["text"]
 
 
@@ -1082,7 +1068,7 @@ def test_a_rule_added_while_the_plugin_ran_says_it_was_not_loaded_yet(tmp_path):
     h.observe(["other"], at_utc(2026, 12, 7, 11, 0))
     h.observe(["r"], at_utc(2026, 12, 7, 12, 10))  # first seen at 12:10
     h.ingest_all([("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 10))], None)], aware_for)
-    assert missed_rows(h)[0]["text"] == "due 12:00, before this rule was loaded; it may have run"
+    assert missed_rows(h)[0]["text"] == "due 12:00, before this rule was loaded or changed; not run"
 
 
 def test_a_late_notice_while_the_plugin_ran_is_still_stopped_or_stalled(tmp_path):
@@ -1207,7 +1193,206 @@ def test_odd_marks_are_ignored_not_a_lost_history(tmp_path):
     path = tmp_path / "h.json"
     path.write_text(good_file(rules={"r": {"acted": None, "checked": None, "failed": None, "total": 3,
                                            "since": "2026-12-07T10:00:00+00:00",
-                                           "fired": "nope", "occurrences": ["2026-12-07T12:00:30+00:00", 7, "x"]}}))
+                                           "fired": "nope", "occurrences": [{"due": "2026-12-07T12:00:30", "at": "2026-12-07T12:00:30+00:00"},
+                                                              7, "x", {"due": "bad", "at": "x"}]}}))
     h = RunHistory(str(path))
     assert h.load(NOW) == "" and h.lost is None
-    assert h.facts["r"]["fired"] == [] and h.facts["r"]["occurrences"] == ["2026-12-07T12:00:30+00:00"]
+    assert h.facts["r"]["fired"] == [] and h.facts["r"]["occurrences"] == [
+        {"due": "2026-12-07T12:00:30", "at": "2026-12-07T12:00:30+00:00"}]
+
+
+# -- second review: matching on the engine's own due time -------------------------------------------------------------
+
+
+def slow(seconds):
+    """An aware clock whose reading drifts by a few seconds (a pass whose steps took that long)."""
+    return lambda when: (when.replace(tzinfo=timezone.utc) + timedelta(seconds=seconds)).isoformat(timespec="seconds")
+
+
+def test_a_firing_whose_pass_took_seconds_still_matches_its_due_time_after_a_restart(tmp_path):
+    path = tmp_path / "h.json"
+    first = RunHistory(str(path))
+    first.load(at_utc(2026, 12, 7, 11, 0))
+    first.observe(["r"], at_utc(2026, 12, 7, 11, 0))
+    first.ingest_all([("r", "R", [fired(when=DUE + timedelta(seconds=3))], None)], slow(3))  # stored 12:00:33
+    first.save(at_utc(2026, 12, 7, 12, 5))
+    h = restart_after(path, [("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 6))], None)])  # computes 12:00:30
+    assert not missed_rows(h)
+
+
+def test_old_occurrences_that_hold_only_an_aware_time_are_dropped_not_a_crash(tmp_path):
+    path = tmp_path / "h.json"
+    path.write_text(good_file(rules={"r": {"acted": None, "checked": None, "failed": None, "total": 0,
+                                           "since": "2026-12-07T10:00:00+00:00",
+                                           "occurrences": ["2026-12-07T12:00:30+00:00"]}}))
+    h = RunHistory(str(path))
+    assert h.load(NOW) == "" and h.facts["r"]["occurrences"] == []
+
+
+# -- second review: a run still open when the plugin stopped ----------------------------------------------------------
+
+
+def open_runs(h):
+    return list(h.open_runs)
+
+
+def test_an_open_run_is_listed_while_it_is_open_and_saved_promptly(tmp_path):
+    path = tmp_path / "h.json"
+    h = RunHistory(str(path))
+    h.load(at_utc(2026, 12, 7, 11, 0))
+    h.observe(["r"], at_utc(2026, 12, 7, 11, 0))
+    live = fired(outcome="running")
+    h.urgent = False
+    h.ingest_all([("r", "R", [live], None)], aware_for)
+    assert [e["was"] for e in h.open_runs] == ["running"] and h.urgent
+    h.save(at_utc(2026, 12, 7, 12, 1))
+    assert len(json.loads(path.read_text())["open_runs"]) == 1
+    live.outcome = "queued"  # (the state can change while it is open)
+    h.ingest_all([("r", "R", [live], None)], aware_for)
+    assert [e["was"] for e in h.open_runs] == ["queued"]
+    live.outcome = "ran"
+    h.urgent = False
+    h.ingest_all([("r", "R", [live], None)], aware_for)
+    assert h.open_runs == [] and h.urgent and [r["outcome"] for r in h.records] == ["ran"]
+
+
+def test_a_run_that_was_running_at_shutdown_is_recorded_as_cut_short_at_the_next_load(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired(outcome="running")], None)])
+    h = restart_after(path, [("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 6))], None)])
+    assert not missed_rows(h) and h.open_runs == []
+    row = rows_of(h)[0]
+    assert row["outcome"] == "interrupted" and row["kind"] == "attention"
+    assert row["text"] == "cut short: Majordomo stopped during this run"
+    assert h.facts["r"]["failed"]["outcome"] == "interrupted" and h.facts["r"]["total"] == 1
+    assert json.loads(path.read_text())["open_runs"] == []  # cleared once recorded (saved by the restart session)
+
+
+def test_a_run_that_was_queued_at_shutdown_never_started(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired(outcome="queued")], None)])
+    h = restart_after(path, [("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 6))], None)])
+    assert rows_of(h)[0]["text"] == "never started: Majordomo stopped while it was queued"
+    assert not missed_rows(h)
+
+
+def test_an_open_run_of_any_trigger_kind_is_kept(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [device_run(0, 40, outcome="running")], None)])
+    h, _ = session(path, at_utc(2026, 12, 7, 12, 6))
+    assert [r["outcome"] for r in h.records] == ["interrupted"]
+
+
+def test_an_open_run_of_a_rule_that_no_longer_exists_still_gets_its_record(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired(outcome="running")], None)])
+    h = RunHistory(str(path))
+    h.load(at_utc(2026, 12, 7, 12, 6))  # the rule is not observed at all
+    assert [(r["rule_id"], r["rule_name"], r["outcome"]) for r in h.records] == [("r", "R", "interrupted")]
+
+
+def test_a_malformed_open_runs_list_is_tidied_not_a_lost_history(tmp_path):
+    path = tmp_path / "h.json"
+    h, _ = session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired(outcome="running")], None)])
+    good = json.loads(path.read_text())
+    keep = good["open_runs"][0]
+    for bad in ("nope", [3, {"rule_id": 5}, dict(keep, was="sideways"), dict(keep, first_when="garbage"), keep]):
+        good["open_runs"] = bad
+        path.write_text(json.dumps(good))
+        loaded = RunHistory(str(path))
+        assert loaded.load(at_utc(2026, 12, 7, 12, 6)) == "" and loaded.lost is None
+        assert [r["outcome"] for r in loaded.records] == ([] if bad == "nope" else ["interrupted"])
+
+
+def test_interrupted_records_are_never_merged_and_validate(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.load(at_utc(2026, 12, 7, 11, 0))
+    h.open_runs = [dict(compact_trace(fired(outcome="running").to_dict(), "R", None, "2026-12-07T12:00:30+00:00"),
+                        outcome="interrupted", was="running") for _ in range(2)]
+    h.save(at_utc(2026, 12, 7, 12, 1))
+    again = RunHistory(str(tmp_path / "h.json"))
+    again.load(at_utc(2026, 12, 7, 12, 6))
+    assert len(again.records) == 2 and all(r["count"] == 1 for r in again.records)
+    assert len(build([entry("r")], again.records)["recent"]) == 2
+
+
+# -- second review: was the plugin up when the rule was loaded --------------------------------------------------------
+
+
+def test_a_plugin_still_starting_when_the_time_passed_says_stopped(tmp_path):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0))
+    due = datetime(2026, 12, 7, 12, 1, 0)
+    h = RunHistory(str(path))
+    h.load(at_utc(2026, 12, 7, 12, 0, 55))  # restarted at 12:00:55 ...
+    h.observe(["r"], at_utc(2026, 12, 7, 12, 1, 5))  # ... and the rule was loaded at 12:01:05
+    h.ingest_all([("r", "R", [missed(due=due, loaded=datetime(2026, 12, 7, 12, 1, 5))], None)], aware_for)
+    assert missed_rows(h)[0]["text"] == "due 12:01 while Majordomo was stopped or stalled; no run is recorded"
+
+
+def test_a_rule_already_observed_at_the_due_time_is_loaded_or_changed(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.load(at_utc(2026, 12, 7, 11, 0))
+    h.observe(["r"], at_utc(2026, 12, 7, 11, 0))
+    h.observe(["r"], at_utc(2026, 12, 7, 12, 10))  # observing again later does not move the first time
+    h.ingest_all([("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 10))], None)], aware_for)
+    row = missed_rows(h)[0]
+    assert row["text"] == "due 12:00, before this rule was loaded or changed; not run" and row["kind"] == "nothing"
+
+
+@pytest.mark.parametrize("since, text", [
+    ("2026-12-07T12:00:30+00:00", "stopped or stalled"),  # first seen exactly at the due time: it was known
+    ("2026-12-07T12:00:31+00:00", "before this rule was loaded or changed"),
+])
+def test_the_rule_first_seen_after_the_due_time_boundary(tmp_path, since, text):
+    path = tmp_path / "h.json"
+    session(path, at_utc(2026, 12, 7, 11, 0))
+    h = RunHistory(str(path))
+    h.load(at_utc(2026, 12, 7, 12, 14))
+    h.facts["r"]["since"] = since
+    h.ingest_all([("r", "R", [missed()], None)], aware_for)  # not observed in this process: only `since` decides
+    assert text in missed_rows(h)[0]["text"]
+
+
+# -- second review: smaller things ------------------------------------------------------------------------------------
+
+
+def test_a_previous_build_merged_record_counts_by_both_its_times(tmp_path):
+    path = tmp_path / "h.json"
+    legacy_file(path, record_times=[datetime(2026, 12, 7, 12, 1, 0), datetime(2026, 12, 7, 12, 3, 0)])
+    data = json.loads(path.read_text())
+    assert [r["count"] for r in data["records"]] == [2]
+    h = restart_after(path, [("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 10))], None)],
+                      now=at_utc(2026, 12, 7, 12, 10))
+    assert not missed_rows(h)
+
+
+def test_one_future_dated_occurrence_does_not_stop_later_ones_being_noted(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.load(at_utc(2026, 12, 7, 11, 0))
+    h.observe(["r"], at_utc(2026, 12, 7, 11, 0))
+    for year in (2027, 2026):
+        t = fired()
+        t.fired_by["occurrence"] = datetime(year, 12, 7, 12, 0, 30).isoformat()
+        h.ingest_all([("r", "R", [t], None)], lambda when, y=year: when.replace(tzinfo=timezone.utc).isoformat())
+    assert len(h.facts["r"]["occurrences"]) == 1 and h.facts["r"]["occurrences"][0]["due"].startswith("2026")
+
+
+def test_a_trace_that_left_the_engine_is_forgotten_by_the_noticed_set(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.load(at_utc(2026, 12, 7, 11, 0))
+    h.observe(["r"], at_utc(2026, 12, 7, 11, 0))
+    t = fired()
+    h.ingest_all([("r", "R", [t], None)], aware_for)
+    assert id(t) in h._noticed
+    h.forget_except(set(), {"r"})
+    assert not h._noticed
+
+
+def test_noting_a_due_time_makes_the_history_due_for_a_prompt_save(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.load(at_utc(2026, 12, 7, 11, 0))
+    h.observe(["r"], at_utc(2026, 12, 7, 11, 0))
+    h.dirty = h.urgent = False
+    h._note_occurrence("r", DUE.isoformat(), "2026-12-07T12:00:30+00:00")
+    assert h.dirty and h.urgent

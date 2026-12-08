@@ -35,7 +35,7 @@ STATUSES = ("on", "off", "waiting", "problem", "disabled")
 NOT_RUNNING_ORDER = {"problem": 0, "waiting": 1, "off": 2, "disabled": 3}
 VERDICTS = ("true", "false", "unknown")
 
-FAILED_OUTCOMES = ("failed", "engine_error", "tripped")
+FAILED_OUTCOMES = ("failed", "engine_error", "tripped", "interrupted")
 KIND_OF = {"ran": "ran", "conditions_false": "nothing", "failed": "failed", "engine_error": "failed",
            "tripped": "failed"}  # every other outcome is "attention"
 OUTCOME_WORDS = {
@@ -145,8 +145,9 @@ def compact_trace(trace: dict, name: str, spec: Optional[dict] = None, when: Opt
 
 
 def same_group(older: dict, newer: dict) -> bool:
-    """Two records of one rule and outcome are one row, except "missed": each has a due time of its own."""
-    return older["outcome"] != "missed" and older["rule_id"] == newer["rule_id"] \
+    """Two records of one rule and outcome are one row, except "missed" (each has a due time of its own) and
+    "interrupted" (each is a run that was cut short)."""
+    return older["outcome"] not in ("missed", "interrupted") and older["rule_id"] == newer["rule_id"] \
         and older["outcome"] == newer["outcome"]
 
 
@@ -187,7 +188,7 @@ def missed_text(record: dict) -> str:
     if info.get("kind") == "stopped" and due:
         return f"due {due} while Majordomo was stopped or stalled; no run is recorded"
     if info.get("kind") == "loaded" and due:
-        return f"due {due}, before this rule was loaded; it may have run"
+        return f"due {due}, before this rule was loaded or changed; not run"
     return f"due {due or 'earlier'}, before run history began; it may have run"
 
 
@@ -195,6 +196,10 @@ def outcome_text(record: dict) -> str:
     outcome, count = record["outcome"], record["count"]
     if outcome == "missed":
         return missed_text(record)
+    if outcome == "interrupted":
+        if record.get("was") == "queued":
+            return "never started: Majordomo stopped while it was queued"
+        return "cut short: Majordomo stopped during this run"
     if outcome == "ran":
         steps = record["step_count"]
         return f"ran · {steps} step{'' if steps == 1 else 's'}" if count == 1 else f"ran {count} times"
