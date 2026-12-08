@@ -104,6 +104,15 @@ fires or re-arms. Readings 3, 7, None, 7, "", 7 on `above 5` fire once. A None i
 middle of a `for 30m` hold does not restart it. Each such trigger records a
 `trigger_unknown` trace naming the value, at most once a day.
 
+The same holds for any comparison, `becomes` and `changes` included, when the update comes from a device
+that is **disabled** or **in an error state**: its states may be stale, so the update is an unknown reading,
+the same way an `if` on that device reads unknown. The trace names the device and why. When the device
+becomes readable again, the plugin hands the engine the current value of every state it watches on that device,
+not only those that differ from before. A change that happened meanwhile is then acted on once, by the normal
+rules (a `becomes` fires only if the value now holds and the remembered value did not); an unchanged value
+fires nothing. If the plugin cannot read whether the device is disabled or in error, it fires nothing for that
+update and reports a problem.
+
 ### Baselines are seeded at load
 
 `load_automation` reads each watched device state and variable through the world and
@@ -299,7 +308,7 @@ counted under the final outcome the trace had.
 | `failed` | a step raised, or was interrupted; later steps did not run |
 | `skipped_busy` | `skip` mode with a run in progress, or `queue` mode with a full queue |
 | `abandoned` | `restart`, or the automation was replaced or removed, mid-run |
-| `trigger_unknown` | a trigger could not be used: a time that could not be worked out, a value that is not a number, a value that could not be read at load or at the end of a hold |
+| `trigger_unknown` | a trigger could not be used: a time that could not be worked out, a value that is not a number, an update from a disabled or errored device, a value that could not be read at load or at the end of a hold |
 | `missed` | a `time` occurrence was first seen more than 15 minutes after it was due |
 | `engine_error` | the engine itself failed for this automation (exception type and text in `detail`), or its pending events were dropped; the other automations were not affected |
 | `tripped` | the runaway breaker stopped the automation (the count and window are in `detail`) |

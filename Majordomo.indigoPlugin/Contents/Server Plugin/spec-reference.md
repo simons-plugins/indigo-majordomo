@@ -169,6 +169,10 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   non-numeric text, a bool) is ignored by `above`, `below`, `at_least` and `at_most`: it
   neither fires nor re-arms nor cancels a `for` timer, and a `trigger_unknown` trace
   names it (at most once a day).
+  The same applies to every comparison, `becomes` and `changes` included, when a device update comes
+  from a device that is disabled or in an error state: it is unknown, not a value. The `trigger_unknown` trace
+  names the device and why. When the device is readable again, the current value of each state the automation
+  watches is checked once against the value the trigger remembers, so a change made meanwhile is not lost.
 - **`for`.** The timer starts when the comparison starts to hold and is cancelled if
   it stops holding. If the value at load already holds, the timer starts then. Before
   firing, the engine reads the value again: still holding fires, no longer holding
