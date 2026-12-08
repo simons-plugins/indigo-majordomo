@@ -48,14 +48,14 @@ _EMPTY = {
              "folderError": "", "droppedEvents": 0, "count": 0, "automations": [], "pendingFileCount": 0,
              "pendingFiles": [], "failedFileCount": 0, "failedFiles": [], "ignoredFiles": [], "problemCount": 0,
              "problems": []},
-    "get": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "name": "", "enabled": False, "file": "",
+    "get": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "name": "", "file": "",
             "loadedAt": "", "switch": "", "deviceId": 0, "summaryLine": "", "summary": _SUMMARY, "specJson": ""},
     "traces": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "loadedAt": "", "total": 0,
                "returned": 0, "tracesJson": "[]"},
     "validate": {"valid": False, "referencesChecked": False, "replaces": False, "fileName": "",
                  "problemCount": 0, "problems": [], "notChecked": []},
     "explain": {"snapshotAt": "", "startedAt": "", "stale": False, "source": "", "id": "", "name": "",
-                "enabled": False, "tripped": False, "at": "", "atAssumed": False, "verdict": "", "wouldAct": False,
+                "tripped": False, "at": "", "atAssumed": False, "verdict": "", "wouldAct": False,
                 "outcome": "", "switch": "", "summaryLine": "", "summary": "", "whenJson": "[]", "conditionsJson": "{}", "stepsJson": "[]",
                 "inputs": [], "unusedAssumptions": [], "problemCount": 0, "problems": [], "notChecked": []},
     "versions": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "loaded": False, "currentNumber": 0,
@@ -237,7 +237,7 @@ class AgentActions:
                             "Fix the folder (its permissions, or that it exists) and call again")
         automations = []
         for e in snap.entries:
-            item = {"id": e.id, "name": e.name, "enabled": e.enabled, "file": e.file, "loadedAt": e.loaded_at,
+            item = {"id": e.id, "name": e.name, "file": e.file, "loadedAt": e.loaded_at,
                     "error": e.error, "switch": e.switch, "deviceId": e.device_id, "summaryLine": e.summary_line}
             item.update(_summary(e))
             automations.append(item)
@@ -254,7 +254,7 @@ class AgentActions:
 
     def _get(self, props) -> dict:
         entry, meta = self._entry(props)
-        return dict(meta, id=entry.id, name=entry.name, enabled=entry.enabled, file=entry.file,
+        return dict(meta, id=entry.id, name=entry.name, file=entry.file,
                     loadedAt=entry.loaded_at, switch=entry.switch, deviceId=entry.device_id,
                     summaryLine=entry.summary_line, summary=_summary(entry), specJson=entry.spec_text)
 
@@ -350,14 +350,14 @@ class AgentActions:
         if auto_id is not None:
             entry, meta = self._entry(props)
             data, problems = self._structure(entry.spec_text, "explain")
-            enabled, tripped, source, switch = entry.enabled, entry.tripped, "loaded", entry.switch
+            tripped, source, switch = entry.tripped, "loaded", entry.switch
             skipped = [{"path": "(document)", "reason": "references were not checked against Indigo (use validate); "
                                                          "one that cannot be read shows as an unknown condition"}]
         else:
             data, problems = self._structure(spec_text, "explain")
             if not problems:
                 problems, _ = self._reference_problems(data)
-            enabled, tripped, source, switch = data.get("enabled", True) if not problems else True, False, "spec", None
+            tripped, source, switch = False, "spec", None
             skipped = [] if problems else _skipped_by_design(data)
             skipped.append({"path": "switch", "reason": "this spec is not loaded, so it has no device yet: when it is "
                                                         "applied the plugin makes one, on or off as its settings say "
@@ -369,7 +369,7 @@ class AgentActions:
                             "be explained; fix them (validate gives the same list) and call explain again",
                             {"problemCount": len(problems), "problems": [_problem(p) for p in problems]})
         world = ExplainWorld(self._reader_factory(), assumed)
-        payload = explain(data, world, at, enabled, tripped, switch)
+        payload = explain(data, world, at, tripped, switch)
         unused = payload["unusedAssumptions"]
         if unused or world.kind_problems:
             raise CallError("the assumptions cannot be used: " + "; ".join(unused + world.kind_problems)
@@ -382,7 +382,7 @@ class AgentActions:
             skipped.append({"path": "at", "reason": "device and variable values not given in assume are as read "
                                                     "now, not as they will be at the time asked about"})
         if meta.get("stale"):
-            payload["summary"] += (" The enabled and tripped state comes from a snapshot more than 30 seconds old, "
+            payload["summary"] += (" The switch and tripped state come from a snapshot more than 30 seconds old, "
                                    "so the plugin's loop may have stopped and it may be out of date.")
         skipped += [{"path": "when", "reason": "each when item's engine state: the baseline value it compares against "
                                                "(none if it could not be read at load), a hold already being timed, "
@@ -394,7 +394,7 @@ class AgentActions:
                                                "mode (skip, restart, queue) would act on"},
                     {"path": "then", "reason": "whether each step would succeed in Indigo: nothing is sent to Indigo"}]
         line = entry.summary_line if auto_id is not None and entry.summary_line else summarise(data)
-        return dict(meta, source=source, id=data["id"], name=data["name"], enabled=enabled, tripped=tripped,
+        return dict(meta, source=source, id=data["id"], name=data["name"], tripped=tripped,
                     switch=switch or "", summaryLine=line, at=at.isoformat(), atAssumed=at_text is not None, notChecked=skipped, **payload)
 
 

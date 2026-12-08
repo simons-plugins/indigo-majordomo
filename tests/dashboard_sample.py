@@ -32,7 +32,7 @@ SPECS = {
     "garage-heater": {"id": "garage-heater", "name": "Garage heater", "when": [{"time": "06:30"}, {"time": "17:30"}],
                       "if": [{"calendar": {"weekday": ["weekdays"]}}],
                       "then": [{"device": {"id": 230, "name": "Garage heater plug"}, "turn": "on"}]},
-    "hall-night-light": {"id": "hall-night-light", "name": "Hall night light", "enabled": False,
+    "hall-night-light": {"id": "hall-night-light", "name": "Hall night light",
                          "when": [{"time": "22:00"}], "then": [{"device": {"id": 240, "name": "Hall light"}, "brightness": 20}]},
     "porch-when-dark": {"id": "porch-when-dark", "name": "Porch light when dark", "when": [{"every": "5m"}],
                         "if": [{"sun": "down"}, {"variable": MODE, "equals": "home"}],
@@ -115,7 +115,7 @@ def _build(now: datetime) -> dict:
     ]
     entries, view = [], {}
     for rule_id, spec in SPECS.items():
-        entries.append(Entry(id=rule_id, name=spec["name"], enabled=spec.get("enabled", True), file=f"{rule_id}.json",
+        entries.append(Entry(id=rule_id, name=spec["name"], file=f"{rule_id}.json",
                              spec_text=json.dumps(spec), switch=VIEW_SWITCH[rule_id], summary_line=summarise(spec),
                              loaded_at="2026-12-05T09:00:00+00:00"))
         view[rule_id] = {"switch": VIEW_SWITCH[rule_id], "deviceId": 1, "summary": summarise(spec), "problem": ""}

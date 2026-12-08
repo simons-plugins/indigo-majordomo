@@ -455,8 +455,13 @@ class _Checker:
             self.string(data["name"], "name", "name")
         if "description" in data:
             self.string(data["description"], "description", "description", non_empty=False)
-        if "enabled" in data and not isinstance(data["enabled"], bool):
-            self.add("enabled", f"enabled must be true or false, got {_describe(data['enabled'])}")
+        if "enabled" in data:
+            if not isinstance(data["enabled"], bool):
+                self.add("enabled", f"enabled must be true or false, got {_describe(data['enabled'])}")
+            elif not data["enabled"]:
+                self.add("enabled", "\"enabled\" is retired, and \"enabled\": false is refused rather than ignored. "
+                                    "To stop this rule from running, switch its Indigo device off (in any Indigo "
+                                    "client), and delete the \"enabled\" line from the spec")
         if "mode" in data and data["mode"] not in MODES:
             self.add("mode", f"mode must be one of: {', '.join(MODES)}; got {_describe(data['mode'])}")
         self.section(data, "when", True, self.when_item)

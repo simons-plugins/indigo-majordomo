@@ -132,7 +132,7 @@ def test_valid_file_loads(rig):
     rig.write("a.json", good("a"))
     rig.scan()
     assert rig.engine.load_calls == ["a"]
-    assert rig.store.loaded() == {"a": {"file": "a.json", "name": "A", "enabled": True}}
+    assert rig.store.loaded() == {"a": {"file": "a.json", "name": "A"}}
     assert rig.store.failed_files() == []
 
 
@@ -491,7 +491,7 @@ def test_a_removal_that_fails_keeps_the_record_is_listed_retried_and_never_logge
     rig.engine.remove_error = RuntimeError("engine busy")
     path.unlink()
     rig.scan(3)
-    assert rig.store.loaded() == {"a": {"file": "a.json", "name": "A", "enabled": True}}
+    assert rig.store.loaded() == {"a": {"file": "a.json", "name": "A"}}
     problem = rig.store.failed_files()[0]["problems"][0]
     assert problem["kind"] == "remove_failed" and "engine busy" in problem["message"]
     assert not any("removed" in line and "could not" not in line for _, line in rig.log.lines)

@@ -11,14 +11,14 @@
 <style>
 :root {
   --bg: #f6f5f2; --card: #ffffff; --text: #1d1b16; --muted: #6a665c; --line: #dedbd2;
-  --on: #1f7a3d; --off: #6a665c; --waiting: #9a5b00; --problem: #b3261e; --disabled: #6a665c;
+  --on: #1f7a3d; --off: #6a665c; --waiting: #9a5b00; --problem: #b3261e;
   --ok: #1f7a3d; --fail: #b3261e; --attn: #9a5b00; --accent: #2b5bb8; --pill-bg: #efede6;
   --warn-bg: #fff3d6; --warn-line: #e3c36b; --bad-bg: #fde7e4; --bad-line: #e8a39d;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #15140f; --card: #1f1d17; --text: #ece9df; --muted: #a29d90; --line: #373429;
-    --on: #6fcf8d; --off: #a29d90; --waiting: #e8b04a; --problem: #ff8a80; --disabled: #a29d90;
+    --on: #6fcf8d; --off: #a29d90; --waiting: #e8b04a; --problem: #ff8a80;
     --ok: #6fcf8d; --fail: #ff8a80; --attn: #e8b04a; --accent: #8ab4ff; --pill-bg: #2b2920;
     --warn-bg: #3a2f12; --warn-line: #6b5520; --bad-bg: #3d1d1a; --bad-line: #7a3a35;
   }
@@ -74,7 +74,7 @@ li.divider { height: 0; border-top: 2px solid var(--line) !important; }
 .k-failed .sub { color: var(--fail); }
 .pill { flex: 0 0 auto; font-size: .8rem; font-weight: 700; border-radius: 999px; padding: 1px 9px; background: var(--pill-bg); border: 1px solid currentColor; align-self: flex-start; }
 .s-on { color: var(--on); } .s-off { color: var(--off); } .s-waiting { color: var(--waiting); }
-.s-problem { color: var(--problem); } .s-disabled { color: var(--disabled); }
+.s-problem { color: var(--problem); }
 .detail { padding: 2px 12px 14px 12px; border-top: 1px dashed var(--line); font-size: .95rem; }
 .detail h3 { font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 12px 0 4px; }
 .detail ul, .detail ol { margin: 0; padding-left: 22px; }
@@ -129,7 +129,7 @@ pre.spec { background: var(--bg); border: 1px solid var(--line); border-radius: 
   var POLL_MS = 5000, TIMEOUT_MS = 8000, STALE_SECONDS = 65, FIRST_ROWS = 8, MORE_ROWS = 10, FLASH_MS = 1800;
   var SUPPORTED_VERSION = 1;
   var TABS = ["recently", "rules"];
-  var STATUS_CLASS = { on: "s-on", off: "s-off", waiting: "s-waiting", problem: "s-problem", disabled: "s-disabled" };
+  var STATUS_CLASS = { on: "s-on", off: "s-off", waiting: "s-waiting", problem: "s-problem" };
   var KIND_CLASS = { ran: "k-ran", nothing: "k-nothing", failed: "k-failed", attention: "k-attention" };
   var KIND_MARK = { ran: "✓", nothing: "–", failed: "✗", attention: "!" };
   var VERDICT_CLASS = { "true": "v-true", "false": "v-false", "unknown": "v-unknown" };

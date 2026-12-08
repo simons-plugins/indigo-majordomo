@@ -462,8 +462,6 @@ def test_next_matching_fire_is_empty_with_a_reason_when_it_cannot_be_worked_out(
     assert "not" in whens(ok(world, indigo, spec=negated))[0]["nextCalendarFireReason"]
     none = whens(ok(world, indigo, spec=calendar_spec(**{"if": [{"variable": {"id": 9, "name": "v"}, "equals": "x"}]})))[0]
     assert none["nextCalendarFire"] == "" and "no calendar condition" in none["nextCalendarFireReason"]
-    off = whens(ok(world, indigo, spec=calendar_spec(enabled=False)))[0]
-    assert off["nextCalendarFire"] == "" and "disabled" in off["nextCalendarFireReason"]
     # other kinds of when item have no such field
     mixed = calendar_spec(when=[{"time": "09:00"}, {"every": "1h"}])
     assert "nextCalendarFire" not in whens(ok(world, indigo, spec=mixed))[1]

@@ -2,7 +2,6 @@
   "id": "weekday-morning-lights-off",
   "name": "Lights off at 09:00 on weekdays",
   "description": "Turn the hall light off at 09:00, Monday to Friday only.",
-  "enabled": true,
   "when": [
     { "time": "09:00" }
   ],

@@ -38,7 +38,7 @@ class _Base:
         return {"when_index": self.index, "kind": self.kind}
 
     def carry_from(self, old: "_Base") -> None:
-        """Keep an identical item's state when its automation is replaced (both versions enabled)."""
+        """Keep an identical item's state when its automation is replaced (both versions switched on)."""
         self.unknown_date, self.blind_date = old.unknown_date, old.blind_date
 
     def seed(self, world, now: datetime) -> list:

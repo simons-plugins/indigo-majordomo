@@ -2,7 +2,6 @@
   "id": "dehumidifier-tank-full",
   "name": "Dehumidifier tank full",
   "description": "Tell me when the dehumidifier's tank needs emptying.",
-  "enabled": true,
   "when": [
     { "device": { "id": 1300000001, "name": "Meaco dehumidifier" }, "state": "tankFull", "becomes": true }
   ],

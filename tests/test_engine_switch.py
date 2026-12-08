@@ -2,7 +2,9 @@
 
 from datetime import timedelta
 
-from engine import Engine
+import pytest
+
+from engine import Engine, InvalidSpec
 from engine_fakes import DEV, FakeWorld, at, engine_with, logs, outcomes, spec, temp
 
 
@@ -104,11 +106,13 @@ def test_the_switch_a_loaded_rule_starts_with_comes_from_the_adapter_and_survive
     assert engine.summary("t")["switched"] is True
 
 
-def test_the_spec_enabled_false_never_runs_whatever_the_switch_says():
-    engine, world = engine_with(device_spec(enabled=False), world=world_with(20), now=at(12))
-    engine.set_switch("t", True, at(12, 1))
+def test_enabled_true_in_the_spec_changes_nothing_and_false_is_refused_at_load():
+    """`enabled: true` is accepted and runs on the device switch alone; `false` never reaches a running rule."""
+    engine, world = engine_with(device_spec(enabled=True), world=world_with(20), now=at(12))
     engine.on_device_state(1, "temp", 30, at(12, 2))
-    assert outcomes(engine) == [] and engine.watched().device_states == frozenset()
+    assert outcomes(engine) == ["ran"] and engine.watched().device_states == {(1, "temp")}
+    with pytest.raises(InvalidSpec):
+        Engine(world_with(20)).load_automation(device_spec(enabled=False), at(12))
 
 
 def test_switching_on_clears_a_runaway_stop_like_a_reload_does():

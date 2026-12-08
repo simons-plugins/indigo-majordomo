@@ -286,29 +286,27 @@ def ui_values(indigo):
 
 
 def test_every_display_text_the_code_can_produce_is_one_short_word():
-    texts = set(automation_devices.STATUS_TEXT.values()) | {automation_devices.DISABLED_TEXT}
-    assert texts == {"on", "off", "waiting", "problem", "disabled"}
+    texts = set(automation_devices.STATUS_TEXT.values())
+    assert texts == {"on", "off", "waiting", "problem"} and not hasattr(automation_devices, "DISABLED_TEXT")
     assert all(len(t) <= 12 and " " not in t for t in texts)
 
 
-def test_the_display_texts_written_to_a_device_in_every_state_are_short_and_a_disabled_rule_does_not_say_on(
+def test_the_display_texts_written_to_a_device_in_every_state_are_short(
         indigo, tmp_path, clock):
     p = start(indigo, tmp_path, clock, {})
     add(p, clock, "on", log_rule("on"))
     add(p, clock, "wait", device_rule("wait"))
     add(p, clock, "off", log_rule("off"))
-    add(p, clock, "dis", log_rule("dis", enabled=False))
     add(p, clock, "bad", log_rule("bad"))
     switch(p, clock, indigo, "off", "TurnOff")
     os.remove(folder_of(tmp_path) / "bad.json")
     advance(p, clock, 5, 3)
     shown = {}
-    for auto_id in ("on", "wait", "off", "dis", "bad"):
+    for auto_id in ("on", "wait", "off", "bad"):
         dev = device_of(indigo, auto_id)
         shown[auto_id] = [w[2][0]["uiValue"] for w in indigo.state_writes
                           if w[0] == dev.id and "onOffState" in w[1]][-1]
-    assert shown == {"on": "on", "wait": "waiting", "off": "off", "dis": "disabled", "bad": "problem"}
+    assert shown == {"on": "on", "wait": "waiting", "off": "off", "bad": "problem"}
     assert all(len(t) <= 12 for t in ui_values(indigo))
-    dis = device_of(indigo, "dis")  # the real values and the status are unchanged by the shorter text
-    assert dis.states["onOffState"] is True and dis.states["status"] == "on" and dis.states["specEnabled"] is False
-    assert {a["id"]: a for a in call(p, indigo, "list")["automations"]}["dis"]["switch"] == "on"
+    on = device_of(indigo, "on")  # the real values and the status are unchanged by the shorter text
+    assert on.states["onOffState"] is True and on.states["status"] == "on"

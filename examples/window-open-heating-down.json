@@ -2,7 +2,6 @@
   "id": "window-open-heating-down",
   "name": "Study window open: turn heating down",
   "description": "If the study window stays open for 5 minutes while the heating is on, drop the radiator to 12 degrees. A second automation, window-closed-heating-restore, puts it back.",
-  "enabled": true,
   "when": [
     { "device": { "id": 1300000002, "name": "Study window" }, "state": "onOffState", "becomes": true, "for": "5m" }
   ],

@@ -383,13 +383,16 @@ def test_no_conditions_is_true_and_says_so(world, indigo):
 # -- loaded automations: disabled, tripped, the snapshot -------------------------------------------------------------------
 
 
-def test_a_disabled_automation_would_not_act_whatever_its_conditions_say(world, indigo, clock):
-    write_spec(world, "off", dict(variable_spec("off"), enabled=False))
-    settle(world, clock)
-    for kwargs in ({"id": "off"}, {"spec": dict(variable_spec("off"), enabled=False)}):
-        reply = ok(world, indigo, **kwargs)
-        assert reply["verdict"] == "true" and reply["wouldAct"] is False and reply["outcome"] == "disabled"
-        assert reply["enabled"] is False and "disabled" in reply["summary"]
+def test_a_spec_with_enabled_false_is_refused_not_explained_as_disabled(world, indigo, clock):
+    """The field is retired: the spec does not validate, so there is no "disabled" answer to give (a rule is
+    stopped by switching its device off, which explain reports as switched_off)."""
+    reply = fails(world, indigo, "the spec has 1 problem", spec=dict(variable_spec("off"), enabled=False))
+    assert reply["problems"][0]["path"] == "enabled" and "switch its Indigo device off" in reply["problems"][0]["message"]
+
+
+def test_an_explain_reply_carries_no_enabled_key(world, indigo, clock):
+    for kwargs in ({"id": "a"}, {"spec": variable_spec("fresh")}):
+        assert "enabled" not in ok(world, indigo, **kwargs)
 
 
 def test_a_tripped_automation_would_not_act(world, indigo, clock):
@@ -569,18 +572,14 @@ def test_explain_says_it_does_not_read_trigger_state_or_the_runaway_breaker(worl
     assert "runaway breaker" in by_path["runaway"] and "wouldAct" in by_path["runaway"]
 
 
-@pytest.mark.parametrize("how", ["disabled", "tripped"])
-def test_a_disabled_or_tripped_automation_gives_no_next_time(world, indigo, clock, how):
-    if how == "disabled":
-        reply = ok(world, indigo, spec=full_spec(enabled=False))
-    else:
-        load_full(world, clock)
-        world.engine._autos["full"].tripped = True
-        advance(world, clock, 1)
-        reply = ok(world, indigo, id="full")
+def test_a_tripped_automation_gives_no_next_time(world, indigo, clock):
+    load_full(world, clock)
+    world.engine._autos["full"].tripped = True
+    advance(world, clock, 1)
+    reply = ok(world, indigo, id="full")
     for item in whens(reply):
         if item["kind"] == "time":
-            assert item["nextFire"] == "" and how in item["reason"]
+            assert item["nextFire"] == "" and "tripped" in item["reason"]
 
 
 def sun_fails_on(indigo, *days):

@@ -410,7 +410,7 @@ class RunHistory:
         """What to record for a firing the engine reported missed: None only when the history shows that due time
         was handled, else {"kind", "due"}. Anything that cannot be decided is a row that says it may have run. The
         engine reports one when a time passed before the rule was loaded: at startup, and when the rule is added,
-        edited or changed from `enabled: false` to true while the plugin runs.
+        edited while the plugin runs.
         - "stopped": the history covers the due time, the rule was known then, and this run of the plugin had not yet
           seen the rule: the plugin was down or still starting. A warning. A due time noticed more than the engine's
           grace late is also "stopped" (stopped or stalled).

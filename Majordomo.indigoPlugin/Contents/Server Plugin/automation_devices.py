@@ -49,7 +49,6 @@ ON, OFF, WAITING, PROBLEM, NONE, ON_NO_DEVICE = "on", "off", "waiting", "problem
 # The display text of the relay (the uiValue of onOffState): one short word, because a phone tile cuts it at about 18
 # characters. The `status` state keeps its longer labels (Devices.xml).
 STATUS_TEXT = {ON: "on", OFF: "off", WAITING: "waiting", PROBLEM: "problem"}
-DISABLED_TEXT = "disabled"  # on, but the spec says enabled: false, so the rule is not running (the text must not say on)
 NO_STEP_CONTROL = ("log", "notify", "delay")
 
 # the spec of a rule, as the store sees it
@@ -175,7 +174,6 @@ class Rule:
         self.name = ""
         self.summary = ""
         self.hash = ""
-        self.spec_enabled = True
         self.dev_id: Optional[int] = None
         self.dev_enabled = True
         self.device = D_NEVER
@@ -372,7 +370,7 @@ class DeviceManager:
         rule.base_count = int(dev.states.get("runCount") or 0)
         rule.base_last = (dev.states.get("lastFired") or "", dev.states.get("lastResult") or "")
         rule.written = {"status": dev.states.get("status"), "summary": dev.states.get("summary"),
-                        "specEnabled": dev.states.get("specEnabled"), "error": getattr(dev, "errorState", "") or "",
+                        "error": getattr(dev, "errorState", "") or "",
                         "runs": (rule.base_last[0], rule.base_last[1], rule.base_count)}
         self._by_device[dev.id] = rule.auto_id
         if entry is None:
@@ -533,7 +531,7 @@ class DeviceManager:
         decision = self._pending.pop(auto_id, None)
         rule = self.rules.setdefault(auto_id, Rule(auto_id))
         try:
-            rule.name, rule.spec_enabled = spec["name"], spec.get("enabled", True)
+            rule.name = spec["name"]
             rule.summary, rule.spec = summarise(spec), S_LOADED
             if decision is None:
                 raise RuntimeError("no decision was made for this load")
@@ -745,9 +743,6 @@ class DeviceManager:
         self._set_intent(rule, True, False)
         self._sync_engine(rule, now)
         self._log.info(f"automation {rule.name!r} ({rule.auto_id}) switched on")
-        if not rule.spec_enabled:
-            self._log.warning(f"automation {rule.name!r} ({rule.auto_id}) is switched on but its spec says "
-                              "enabled: false, so it will not run")
         self.dirty = True
 
     def _tripped(self, rule: Rule) -> bool:
@@ -1034,8 +1029,7 @@ class DeviceManager:
         if problem:
             return PROBLEM, bool(rule.on and self._running(rule)), STATUS_TEXT[PROBLEM]
         status = ON if rule.on else (WAITING if rule.waiting else OFF)
-        shown = DISABLED_TEXT if status == ON and not rule.spec_enabled else STATUS_TEXT[status]
-        return status, rule.on, shown
+        return status, rule.on, STATUS_TEXT[status]
 
     def _write(self, rule: Rule, engine, mono: float, now) -> None:
         if not rule.dev_enabled or rule.spec == S_UNKNOWN:
@@ -1048,8 +1042,7 @@ class DeviceManager:
         except Exception:
             return  # unknown: the next probe says so
         status, on_value, shown = self._status(rule, engine)
-        want = {"onOffState": (on_value, shown), "status": status, "summary": rule.summary,
-                "specEnabled": bool(rule.spec_enabled)}
+        want = {"onOffState": (on_value, shown), "status": status, "summary": rule.summary}
         states = []
         for key, value in want.items():
             if rule.written.get(key) != value:

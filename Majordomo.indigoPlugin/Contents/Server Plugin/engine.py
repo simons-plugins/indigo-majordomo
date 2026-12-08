@@ -88,10 +88,10 @@ class Engine:
 
         Raises `InvalidSpec` unless `validate_spec` accepts it. Each watched device state and variable is read
         once and treated as the first value seen (see docs/engine.md). A replaced automation keeps its trace
-        history; its current and queued runs are abandoned. When both the old and the new version are enabled,
+        history; its current and queued runs are abandoned. When both the old and the new version are switched on,
         a `when` item identical to one of the old spec keeps its state (value, phase and timer; a time item's
-        handled occurrences; an interval's next due point). A disabled or tripped version keeps nothing:
-        enabling or reloading seeds afresh.
+        handled occurrences; an interval's next due point). A version that is switched off or tripped keeps nothing:
+        switching on or reloading seeds afresh.
         """
         problems = validate_spec(spec)
         if problems:
@@ -103,7 +103,7 @@ class Engine:
         carried = set()
         if old is not None:
             self._drop_runs(old, "replaced by a new version")
-        if old is not None and old.enabled and old.switched and not old.tripped and auto.enabled and auto.switched:
+        if old is not None and old.switched and not old.tripped and auto.switched:
             unused = list(old.triggers)
             for trig in auto.triggers:
                 match = next((o for o in unused if type(o) is type(trig) and o.item == trig.item), None)
@@ -113,7 +113,7 @@ class Engine:
                     if not isinstance(trig, ValueTrigger) or match.prev is not UNSET:
                         carried.add(trig.index)
         self._autos[auto.id] = auto
-        if auto.enabled and auto.switched:
+        if auto.switched:
             self._seed(auto, carried, now)
 
     @_locked
@@ -134,7 +134,6 @@ class Engine:
         On: it starts afresh, as a load does: each watched value is read again and becomes the baseline (a change made
         while it was off never fires it), each time item ignores occurrences up to `now` (a time that passed while it
         was off never fires late) and an interval counts from `now`. A runaway stop is cleared, as a reload clears it.
-        The spec's own `enabled: false` is separate: such a rule never runs, whatever the switch.
         """
         auto = self._autos[automation_id]
         if auto.switched == bool(on):
@@ -146,15 +145,15 @@ class Engine:
         auto.tripped = False
         auto.starts = deque()
         auto.triggers = [make_trigger(i, item, now) for i, item in enumerate(auto.spec["when"])]
-        if auto.enabled:  # only values are read again; a time that passed while it was off is not a "missed" firing
-            self._seed(auto, {t.index for t in auto.triggers if not isinstance(t, ValueTrigger)}, now)
+        # only values are read again; a time that passed while it was off is not a "missed" firing
+        self._seed(auto, {t.index for t in auto.triggers if not isinstance(t, ValueTrigger)}, now)
 
     @_reading
     def watched(self) -> Watched:
-        """The device states and variables the running automations (enabled and switched on) need to hear about."""
+        """The device states and variables the running automations (switched on) need to hear about."""
         states, variables = set(), set()
         for auto in self._autos.values():
-            if auto.enabled and auto.switched:
+            if auto.switched:
                 for trig in auto.triggers:
                     if isinstance(trig, ValueTrigger):
                         (states if trig.kind == "device" else variables).add(trig.key)
@@ -223,7 +222,7 @@ class Engine:
         """Drop the new event and say so on each automation that watches it, at most once a minute each."""
         now = event[-1]
         for auto in list(self._autos.values()):
-            watching = auto.enabled and auto.switched and (event[0] == "tick" or any(
+            watching = auto.switched and (event[0] == "tick" or any(
                 isinstance(t, ValueTrigger) and t.kind == event[0] and self._matches(t, event) for t in auto.triggers))
             last = auto.overflow_at
             if watching and (last is None or not 0 <= (now - last).total_seconds() < 60):
@@ -252,7 +251,7 @@ class Engine:
     def _on_value(self, kind: str, key: Any, value: Any, now) -> None:
         """`key` is a variable id, or for kind "device" the device id and `value` the {state: value} dict."""
         for auto in list(self._autos.values()):
-            if self._live(auto) and auto.enabled and auto.switched and not auto.tripped:
+            if self._live(auto) and auto.switched and not auto.tripped:
                 self._guard(auto, now, f"{kind} event", lambda auto=auto: self._value_for(auto, kind, key, value, now))
 
     def _value_for(self, auto: Automation, kind: str, key: Any, value: Any, now) -> None:
@@ -281,7 +280,7 @@ class Engine:
 
     def _tick_auto(self, auto: Automation, now) -> None:
         self._pump(auto, now)
-        if auto.enabled and auto.switched:
+        if auto.switched:
             for trig in auto.triggers:
                 self._dispatch(auto, [(trig, signal) for signal in trig.tick(self.world, now)], now, False)
 

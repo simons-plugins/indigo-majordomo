@@ -117,7 +117,23 @@ def test_description_must_be_string_but_may_be_empty():
 def test_enabled_must_be_bool():
     spec = good()
     spec["enabled"] = "yes"
-    only(validate_spec(spec), "enabled")
+    message = only(validate_spec(spec), "enabled")
+    assert "must be true or false" in message  # a non-boolean keeps its own error, not the retirement notice
+
+
+def test_enabled_true_and_absent_are_accepted_and_have_no_effect():
+    spec = good()
+    assert "enabled" not in spec and validate_spec(spec) == []
+    spec["enabled"] = True
+    assert validate_spec(spec) == []
+
+
+def test_enabled_false_is_refused_and_says_to_switch_the_device_off_instead():
+    spec = good()
+    spec["enabled"] = False
+    message = only(validate_spec(spec), "enabled")
+    assert "retired" in message and "switch its Indigo device off" in message and "delete" in message
+    assert "must be true or false" not in message
 
 
 @pytest.mark.parametrize("mode", ["skip", "restart", "queue"])
