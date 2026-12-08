@@ -383,11 +383,10 @@ def test_no_conditions_is_true_and_says_so(world, indigo):
 # -- loaded automations: disabled, tripped, the snapshot -------------------------------------------------------------------
 
 
-def test_a_spec_with_enabled_false_is_refused_not_explained_as_disabled(world, indigo, clock):
-    """The field is retired: the spec does not validate, so there is no "disabled" answer to give (a rule is
-    stopped by switching its device off, which explain reports as switched_off)."""
-    reply = fails(world, indigo, "the spec has 1 problem", spec=dict(variable_spec("off"), enabled=False))
-    assert reply["problems"][0]["path"] == "enabled" and "switch its Indigo device off" in reply["problems"][0]["message"]
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_spec_with_an_enabled_key_is_refused_as_an_unknown_key(world, indigo, clock, flag):
+    reply = fails(world, indigo, "the spec has 1 problem", spec=dict(variable_spec("off"), enabled=flag))
+    assert reply["problems"][0]["path"] == "enabled" and "unknown key 'enabled'" in reply["problems"][0]["message"]
 
 
 def test_an_explain_reply_carries_no_enabled_key(world, indigo, clock):

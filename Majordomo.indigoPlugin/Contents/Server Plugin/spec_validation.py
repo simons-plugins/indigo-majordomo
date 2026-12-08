@@ -447,7 +447,7 @@ class _Checker:
         if not isinstance(data, dict):
             self.add(ROOT, f"a spec must be a JSON object, got {_type_name(data)}")
             return
-        self.unknown_keys(data, "", ("id", "name", "description", "enabled", "when", "if", "then", "mode"))
+        self.unknown_keys(data, "", ("id", "name", "description", "when", "if", "then", "mode"))
         self.spec_id(data, file_stem)
         if "name" not in data:
             self.add("name", "missing \"name\"; give the automation a short human-readable name")
@@ -455,13 +455,6 @@ class _Checker:
             self.string(data["name"], "name", "name")
         if "description" in data:
             self.string(data["description"], "description", "description", non_empty=False)
-        if "enabled" in data:
-            if not isinstance(data["enabled"], bool):
-                self.add("enabled", f"enabled must be true or false, got {_describe(data['enabled'])}")
-            elif not data["enabled"]:
-                self.add("enabled", "\"enabled\" is retired, and \"enabled\": false is refused rather than ignored. "
-                                    "To stop this rule from running, switch its Indigo device off (in any Indigo "
-                                    "client), and delete the \"enabled\" line from the spec")
         if "mode" in data and data["mode"] not in MODES:
             self.add("mode", f"mode must be one of: {', '.join(MODES)}; got {_describe(data['mode'])}")
         self.section(data, "when", True, self.when_item)

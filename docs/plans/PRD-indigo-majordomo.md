@@ -71,7 +71,7 @@ what HA lacks: a confirmation gate, a device safety policy and rollback.
 One JSON document per automation. Small on purpose: no expression language,
 no embedded code in v1.
 
-- `id`, `name`, `description` (there is no `enabled` field: a rule's Indigo device is its only on/off, ADR-0008)
+- `id`, `name`, `description` (there is no `enabled` key: a rule's Indigo device is its only on/off, ADR-0008)
 - `when` (one or more, any fires it):
   - device state changes / becomes / crosses a threshold, with optional `for` duration
   - variable changes / becomes
@@ -123,8 +123,8 @@ the first real example, `examples/coffee-tank-refilled.json`.
 
 Each automation is a plugin device (a relay), created by the plugin in a device folder "Majordomo", named after the
 automation with a prefix (default "Rule: ", a setting; ADR-0005) and linked to its spec by the automation id in its props. Built in the device slice; see ADR-0004.
-- on/off is the only switch: on means the rule may run, off means it does not. The spec has no `enabled` field of its own
-  (ADR-0008), so "paused" is recorded only in Indigo, on the device, and not in a rule's text or its kept versions.
+- on/off is the only switch: on means the rule may run, off means it does not. The spec has no `enabled` key
+  (ADR-0008; a file that has one does not load), so "paused" is recorded only in Indigo, on the device, and not in a rule's text or its kept versions.
 - a status with four values: on, off, waiting to be switched on, problem. "Waiting" is an off device the plugin
   itself switched off (or created off) and nobody has switched on since.
 - states: a one-line plain-English summary, `lastFired`, `lastResult`, `runCount`

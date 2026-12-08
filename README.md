@@ -167,7 +167,7 @@ that can write files on the Indigo Mac) put the finished file in the folder.
 - With the default settings, a new automation that controls devices waits until you
   switch its device on. One that only logs or notifies starts straight away.
 - To stop one, switch its device off. Deleting its file also stops it. A rule's device is its
-  only on/off: the spec has no `enabled` field (`"enabled": false` is refused).
+  only on/off: the spec has no `enabled` key (a file that has one does not load).
 - [Running it](docs/running.md) explains the log lines and the `status.json` file
   that shows what the plugin is doing.
 

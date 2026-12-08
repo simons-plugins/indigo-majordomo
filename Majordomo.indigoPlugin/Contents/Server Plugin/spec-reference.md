@@ -19,15 +19,14 @@ Rules that apply everywhere:
 | `id` | yes | lowercase letters, digits, single dashes (`porch-light-evening`); must equal the file name without `.json` |
 | `name` | yes | non-empty string |
 | `description` | no | string |
-| `enabled` | no | retired: leave it out. `true` is accepted and does nothing; `false` is refused (see below) |
 | `when` | yes | non-empty list of `when` items; any one fires the automation |
 | `if` | no | list of `if` items; all must hold |
 | `then` | yes | non-empty list of steps, run in order |
 | `mode` | no | `skip` (default), `restart`, `queue`: what happens if it fires while still running |
 
 A rule has one on/off switch: its Indigo device. To stop a rule, switch the device off; there is no field in the
-spec for it. A spec with `"enabled": false` does not load (the file is reported as failing, and a version already
-running is taken out), because accepting it and ignoring it would leave a rule running that its author believes is off.
+spec for it. There is no `enabled` key: a spec that has one, with any value, is refused as an unknown key (the file is
+reported as failing, and a version already running is taken out) until the line is removed.
 
 ## Building blocks
 

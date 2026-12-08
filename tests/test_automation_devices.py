@@ -409,10 +409,9 @@ def test_toggle_switches_the_other_way_and_a_person_switching_a_waiting_rule_on_
     assert status(indigo, "r") == "off"  # off by a person: not "waiting"
 
 
-@pytest.mark.parametrize("extra", [{}, {"enabled": True}], ids=["absent", "true"])
-def test_a_spec_without_enabled_or_with_enabled_true_runs_when_its_device_is_on(indigo, tmp_path, clock, extra):
+def test_a_spec_without_enabled_runs_when_its_device_is_on_and_not_when_it_is_off(indigo, tmp_path, clock):
     p = start(indigo, tmp_path, clock, {"startMode": "on"})
-    add(p, clock, "r", log_rule("r", **extra))
+    add(p, clock, "r", log_rule("r"))
     assert status(indigo, "r") == "on"
     fire(p, clock)
     assert len(ran(p, "r")) == 1
@@ -421,26 +420,28 @@ def test_a_spec_without_enabled_or_with_enabled_true_runs_when_its_device_is_on(
     assert len(ran(p, "r")) == 1  # the device is the only switch: off stops it
 
 
-def test_a_new_spec_with_enabled_false_is_refused_with_what_to_do_instead_and_gets_no_device(indigo, tmp_path, clock, caplog):
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_new_spec_with_an_enabled_key_is_refused_as_an_unknown_key_and_gets_no_device(indigo, tmp_path, clock, caplog,
+                                                                                        flag):
     p = start(indigo, tmp_path, clock, {"startMode": "on"})
-    add(p, clock, "r", log_rule("r", enabled=False))
+    add(p, clock, "r", log_rule("r", enabled=flag))
     assert device_of(indigo, "r") is None and "r" not in p.store.loaded()
     failed = call(p, indigo, "list")["failedFiles"]
     assert [f["file"] for f in failed] == ["r.json"]
     message = failed[0]["problems"][0]["message"]
-    assert failed[0]["problems"][0]["path"] == "enabled" and "switch its Indigo device off" in message
-    assert "enabled: " in caplog.text and "retired" in caplog.text  # the author is told in the log too
+    assert failed[0]["problems"][0]["path"] == "enabled" and message.startswith("unknown key 'enabled'")
+    assert "unknown key 'enabled'" in caplog.text  # the author is told in the log too
 
 
-def test_a_running_rule_edited_to_enabled_false_stops_and_is_reported_never_left_running(indigo, tmp_path, clock):
+def test_a_running_rule_edited_to_add_an_enabled_line_stops_and_is_reported_never_left_running(indigo, tmp_path, clock):
     """The honest-failure case: the author believes they paused the rule. A file that no longer validates takes the
     old version out of the engine (the store's rule for every invalid edit), so it cannot go on running; its device
-    says problem and the file is listed as failing with the reason. It is not silently accepted and ignored."""
+    says problem and the file is listed as failing with the reason. Any value of the line does it (an unknown key)."""
     p = start(indigo, tmp_path, clock, {"startMode": "on"})
     add(p, clock, "r", log_rule("r"))
     fire(p, clock)
     assert len(ran(p, "r")) == 1
-    add(p, clock, "r", log_rule("r", enabled=False))
+    add(p, clock, "r", log_rule("r", enabled=True))
     assert "r" not in p.store.loaded()  # not in the engine
     with pytest.raises(KeyError):
         p.engine.traces("r")
@@ -451,7 +452,7 @@ def test_a_running_rule_edited_to_enabled_false_stops_and_is_reported_never_left
     reasons = [x["message"] for x in p.problems.current()]
     assert any("r" in m for m in reasons)
     failed = call(p, indigo, "list")["failedFiles"]
-    assert failed[0]["file"] == "r.json" and "retired" in failed[0]["problems"][0]["message"]
+    assert failed[0]["file"] == "r.json" and "unknown key 'enabled'" in failed[0]["problems"][0]["message"]
     assert not call(p, indigo, "list")["automations"]
     # the author takes the line out: the rule loads again, and (as after any failed edit) waits to be switched on
     add(p, clock, "r", log_rule("r"))

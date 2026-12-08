@@ -115,7 +115,7 @@ devices arrived and making its device is being retried) or `none` (it has no dev
 is the part that says when that is cut (ending in `...`), and the steps, which are what a person approves, are kept:
 steps that control something are always shown, repeated log, notify and delay steps are collapsed (`write to the log (14
 times)`), and any steps still left out are counted (`and 3 more steps`). A rule runs only when `switch` is `on` or
-`on_no_device`: the device is its only on/off, and the spec has no `enabled` field. (In `get` the object called `summary` is the trace summary, so
+`on_no_device`: the device is its only on/off, and the spec has no `enabled` key. (In `get` the object called `summary` is the trace summary, so
 the line has its own key, `summaryLine`.)
 
 ```json

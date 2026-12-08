@@ -114,26 +114,17 @@ def test_description_must_be_string_but_may_be_empty():
     only(validate_spec(spec), "description")
 
 
-def test_enabled_must_be_bool():
-    spec = good()
-    spec["enabled"] = "yes"
-    message = only(validate_spec(spec), "enabled")
-    assert "must be true or false" in message  # a non-boolean keeps its own error, not the retirement notice
-
-
-def test_enabled_true_and_absent_are_accepted_and_have_no_effect():
+def test_a_spec_without_enabled_is_valid():
     spec = good()
     assert "enabled" not in spec and validate_spec(spec) == []
-    spec["enabled"] = True
-    assert validate_spec(spec) == []
 
 
-def test_enabled_false_is_refused_and_says_to_switch_the_device_off_instead():
+@pytest.mark.parametrize("value", [True, False, "yes", 1, None])
+def test_enabled_is_not_a_field_any_more_whatever_its_value_it_is_an_unknown_key(value):
     spec = good()
-    spec["enabled"] = False
+    spec["enabled"] = value
     message = only(validate_spec(spec), "enabled")
-    assert "retired" in message and "switch its Indigo device off" in message and "delete" in message
-    assert "must be true or false" not in message
+    assert message.startswith("unknown key 'enabled'; allowed keys here: ") and "enabled," not in message.split(": ", 1)[1]
 
 
 @pytest.mark.parametrize("mode", ["skip", "restart", "queue"])
@@ -839,13 +830,6 @@ def test_changes_must_be_exactly_true(value):
     del spec["when"][0]["becomes"]
     spec["when"][0]["changes"] = value
     only(validate_spec(spec), "when[0].changes")
-
-
-@pytest.mark.parametrize("value", [1, 0, "true", None])
-def test_enabled_must_be_a_real_boolean(value):
-    spec = good()
-    spec["enabled"] = value
-    only(validate_spec(spec), "enabled")
 
 
 # reference positions: a malformed reference is caught everywhere one can appear

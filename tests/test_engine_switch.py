@@ -106,13 +106,13 @@ def test_the_switch_a_loaded_rule_starts_with_comes_from_the_adapter_and_survive
     assert engine.summary("t")["switched"] is True
 
 
-def test_enabled_true_in_the_spec_changes_nothing_and_false_is_refused_at_load():
-    """`enabled: true` is accepted and runs on the device switch alone; `false` never reaches a running rule."""
-    engine, world = engine_with(device_spec(enabled=True), world=world_with(20), now=at(12))
+def test_a_rule_runs_on_the_switch_alone_and_the_engine_refuses_an_enabled_key():
+    engine, world = engine_with(device_spec(), world=world_with(20), now=at(12))
     engine.on_device_state(1, "temp", 30, at(12, 2))
     assert outcomes(engine) == ["ran"] and engine.watched().device_states == {(1, "temp")}
-    with pytest.raises(InvalidSpec):
-        Engine(world_with(20)).load_automation(device_spec(enabled=False), at(12))
+    for flag in (True, False):
+        with pytest.raises(InvalidSpec):
+            Engine(world_with(20)).load_automation(device_spec(enabled=flag), at(12))
 
 
 def test_switching_on_clears_a_runaway_stop_like_a_reload_does():

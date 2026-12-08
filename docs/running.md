@@ -136,9 +136,9 @@ off and a persistent problem names the cause; it is tried again. The only rule t
 present the first time this version started.
 
 **What on means.** The device is a rule's only on/off: the spec has no switch of its own, so what the device shows is what
-the rule does. (A spec with `enabled: false` does not load: the file is reported as failing, and a version already running
-is taken out of the engine, as for any edit that stops validating. Its device shows `problem` until the line is removed;
-the rule then comes back `waiting`.) A rule cannot switch a Majordomo automation device, its own or
+the rule does. (A spec with an `enabled` key, of any value, does not load, as it has an unknown key: the file is reported as failing, and
+a version already running is taken out of the engine, as for any edit that stops validating. Its device shows `problem`
+until the line is removed; the rule then comes back `waiting`.) A rule cannot switch a Majordomo automation device, its own or
 another's, with a step (see "What a rule cannot do to the gate" below).
 
 **Status** (the display state): `on`, `off`, `waiting to be switched on`, `problem`. The relay's own display text, which a phone tile cuts at about 18 characters, is one short word: `on`, `off`, `waiting` or `problem`. Waiting is an off device that the
@@ -180,6 +180,12 @@ carrying the prefix, so none is renamed. A rename is written to the ledger entry
 ledger cannot be written, nothing is renamed and the problem is reported, and if the final write fails the next pass sees
 the device already has that name and records it instead of renaming again. The log line is `renamed the device of automation 'Xmas trees on' (xmas-trees-on) to 'Rule: Xmas trees on'`.
 The decision is [ADR-0005](adr/0005-automation-devices-carry-a-name-prefix.md).
+
+### Upgrading to 2026.9.0
+
+Before installing 2026.9.0, delete the `"enabled"` line from every spec file in the automations folder. The spec format no
+longer has that key (a rule's Indigo device is its only on/off, ADR-0008), and a file that still has it is refused as an
+unknown key, so its rule will not load. If a rule was stopped with `"enabled": false`, switch its device off instead.
 
 ### The ledger, the first run and a lost ledger
 

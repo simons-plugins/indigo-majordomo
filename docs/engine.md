@@ -258,7 +258,7 @@ The steps run only when the result is **true**. False and unknown both mean
 Each loaded rule has a switch, the state of its Indigo device (see [running.md](running.md#automation-devices)). The
 engine only knows the flag. `Engine(world, switch_of)` asks `switch_of(automation_id)` each time a rule loads (the
 adapter keeps that answer); `set_switch(id, on, now)` changes it afterwards. A rule runs only when it is switched on; the spec has no
-switch of its own (the `enabled` field is retired, and `enabled: false` does not validate).
+switch of its own (it has no `enabled` key: a spec that carries one does not validate).
 
 - **Off.** The rule's current run and queued runs are abandoned (outcome `abandoned`, "switched off"), its triggers are not
   looked at, and it is not in `watched()`. Nothing is recorded for the changes and times that pass while it is off.
