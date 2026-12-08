@@ -11,6 +11,9 @@ from datetime import datetime, timedelta
 import pytest
 
 import plugin as plugin_module
+from engine import Engine
+from engine_fakes import FakeWorld, at, spec, temp as temp_when
+from engine_world import Unreadable
 from engine_model import Watched
 from engine_trace import Trace
 
@@ -90,8 +93,8 @@ def plugin(indigo, tmp_path, clock):
     return p
 
 
-def dev(dev_id, **states):
-    return types.SimpleNamespace(id=dev_id, name="d", states=states)
+def dev(dev_id, enabled=True, error="", **states):
+    return types.SimpleNamespace(id=dev_id, name="d", states=states, enabled=enabled, errorState=error)
 
 
 def var(var_id, value):
@@ -214,6 +217,115 @@ def test_a_state_missing_from_the_new_device_is_skipped_without_an_exception(plu
     assert plugin._queue.qsize() == 0 and error_records(caplog) == [] and plugin.problems.current() == []
 
 
+def real_engine(plugin, temp):
+    plugin.engine = Engine(FakeWorld(temp=temp))
+    plugin.engine.load_automation(spec([temp_when(becomes=9)]), at())
+    plugin._refresh_watched()
+    return plugin.engine
+
+
+def queued_events(plugin):
+    plugin._cycle()
+    return plugin.engine.device_events
+
+
+@pytest.mark.parametrize("flags, words", [({"enabled": False}, "is disabled in Indigo"),
+                                          ({"error": "timeout"}, "is in an error state (timeout)")])
+def test_a_device_going_unreadable_queues_every_watched_state_as_unknown_even_with_no_change(plugin, flags, words):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=1, c=1), dev(5, a=1, c=1, **flags))  # nothing differs: it still goes blind
+    (device_id, states, _now), = queued_events(plugin)
+    assert device_id == 5 and set(states) == {"a", "c"}
+    assert all(isinstance(v, Unreadable) and words in v.reason and "(d)" in v.reason for v in states.values())
+
+
+def test_going_unreadable_queues_only_the_watched_states_that_exist(plugin):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=1), dev(5, error="timeout", a=1, b=2))  # c is absent
+    (_, states, _now), = queued_events(plugin)
+    assert set(states) == {"a"} and isinstance(states["a"], Unreadable)
+
+
+def test_staying_unreadable_queues_only_the_changed_states_as_unknown(plugin):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, error="timeout", a=1, c=1), dev(5, error="timeout", a=2, c=1))
+    (_, states, _now), = queued_events(plugin)
+    assert set(states) == {"a"} and isinstance(states["a"], Unreadable)
+
+
+def test_the_engine_treats_such_an_event_as_unknown(plugin):
+    engine = real_engine(plugin, temp=1)
+    plugin.deviceUpdated(dev(1, temp=1), dev(1, error="timeout", temp=9))
+    plugin._cycle()
+    assert [t.outcome for t in plugin.engine.traces("t")] == ["trigger_unknown"]
+
+
+def test_recovery_queues_every_watched_state_that_is_present_not_only_the_changed_ones(plugin):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, enabled=False, a=1, c=1), dev(5, a=1, c=1))  # nothing differs
+    (_, states, _now), = queued_events(plugin)
+    assert states == {"a": 1, "c": 1}
+
+
+def test_recovery_from_an_error_queues_only_the_watched_states_that_exist(plugin):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, error="timeout", a=1), dev(5, a=1, b=2))  # c is absent: skipped, no exception
+    (_, states, _now), = queued_events(plugin)
+    assert states == {"a": 1}
+
+
+def test_a_device_that_stays_readable_still_queues_only_changes(plugin):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, a=1, c=1), dev(5, a=1, c=1))
+    assert plugin._queue.qsize() == 0
+
+
+def test_a_device_that_stays_unreadable_with_no_change_queues_nothing(plugin):
+    with_fake_engine(plugin)
+    plugin.deviceUpdated(dev(5, error="timeout", a=1), dev(5, error="timeout", a=1))
+    assert plugin._queue.qsize() == 0
+
+
+@pytest.mark.parametrize("which", ["new", "old"])
+def test_if_the_flags_cannot_be_read_nothing_is_queued_and_the_problem_names_the_device(plugin, which):
+    with_fake_engine(plugin)
+    no_flags = types.SimpleNamespace(id=5, name="d", states={"a": 2})  # no enabled / errorState at all
+    old, new = (dev(5, a=1), no_flags) if which == "new" else (no_flags, dev(5, a=2))
+    plugin.deviceUpdated(old, new)
+    assert plugin._queue.qsize() == 0
+    problem, = plugin.problems.current()
+    assert problem["key"] == "callback deviceUpdated" and problem["count"] == 1 and "device 5" in problem["message"]
+
+
+def test_the_problem_message_survives_a_device_whose_id_cannot_be_read(plugin):
+    with_fake_engine(plugin)
+
+    class NoId:
+        @property
+        def id(self):
+            raise RuntimeError("no id")
+
+    plugin.deviceUpdated(NoId(), NoId())
+    assert plugin.problems.current()[0]["key"] == "callback deviceUpdated"
+
+
+def test_recovery_through_the_callback_and_the_real_engine_fires_once(plugin):
+    engine = real_engine(plugin, temp=1)
+    plugin.deviceUpdated(dev(1, temp=1), dev(1, error="timeout", temp=1))  # goes blind
+    plugin.deviceUpdated(dev(1, error="timeout", temp=1), dev(1, temp=9))  # recovers: 9 now
+    plugin._cycle()
+    assert [t.outcome for t in engine.traces("t")] == ["trigger_unknown", "ran"]
+    assert "is in an error state (timeout)" in engine.traces("t")[0].detail
+
+
+def test_recovery_through_the_callback_with_an_unchanged_value_fires_nothing(plugin):
+    engine = real_engine(plugin, temp=9)
+    plugin.deviceUpdated(dev(1, temp=9), dev(1, error="timeout", temp=9))
+    plugin.deviceUpdated(dev(1, error="timeout", temp=9), dev(1, temp=9))
+    plugin._cycle()
+    assert [t.outcome for t in engine.traces("t")] == ["trigger_unknown"]
+
+
 def test_variable_updates_forward_only_watched_changed_variables(plugin):
     with_fake_engine(plugin)
     plugin.variableUpdated(var(9, "y"), var(9, "y"))
@@ -232,7 +344,8 @@ def test_callbacks_before_the_first_scan_do_nothing_and_log_nothing(indigo, capl
 def test_a_callback_that_fails_does_not_raise_and_logs_one_traceback_not_one_per_call(plugin, caplog, clock):
     caplog.set_level(logging.INFO)
     with_fake_engine(plugin)
-    broken = types.SimpleNamespace(id=5, name="d", states=None)  # `in None` raises TypeError
+    # `in None` raises TypeError
+    broken = types.SimpleNamespace(id=5, name="d", states=None, enabled=True, errorState="")
     for _ in range(5):
         plugin.deviceUpdated(dev(5, a=1), broken)
     assert len([r for r in caplog.records if r.exc_info]) == 1
@@ -842,7 +955,7 @@ def test_a_hold_is_not_missed_because_the_loop_was_busy(plugin, indigo, clock):
 def test_alternating_failure_and_success_is_one_traceback_and_no_cleared_line(plugin, caplog, clock):
     caplog.set_level(logging.INFO)
     with_fake_engine(plugin)
-    broken = types.SimpleNamespace(id=5, name="d", states=None)
+    broken = types.SimpleNamespace(id=5, name="d", states=None, enabled=True, errorState="")
     for _ in range(10):
         plugin.deviceUpdated(dev(5, a=1), broken)
         clock.move(1)
@@ -856,7 +969,7 @@ def test_alternating_failure_and_success_is_one_traceback_and_no_cleared_line(pl
 def test_one_callback_failure_is_not_hidden_by_another_path_succeeding(plugin, caplog):
     caplog.set_level(logging.INFO)
     with_fake_engine(plugin)
-    broken = types.SimpleNamespace(id=5, name="d", states=None)
+    broken = types.SimpleNamespace(id=5, name="d", states=None, enabled=True, errorState="")
     for _ in range(3):
         plugin.deviceUpdated(dev(5, a=1), broken)
         plugin.variableUpdated(var(9, "0"), var(9, "1"))

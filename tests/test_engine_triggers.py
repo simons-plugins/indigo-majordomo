@@ -5,6 +5,7 @@ import json
 import pytest
 
 from engine import Engine, InvalidSpec
+from engine_world import Unreadable, device_unreadable
 from engine_fakes import (DEV, VAR, FakeWorld, ExplodingWorld, at, engine_with, feed, outcomes, ran_values, spec,
                           temp)
 
@@ -487,3 +488,199 @@ def test_exploding_world_is_never_touched_by_a_trigger_that_does_not_fire():
     engine, _ = engine_with(spec([temp(above=5)]), world=world)
     feed(engine, [2, 3, None, 4])
     assert world.touched == [] and outcomes(engine) == ["trigger_unknown"]
+
+
+# ---- events from a device that cannot be read (disabled or in an error state) ----------------------------------
+
+
+def unreadable(why="device 1 (Sensor) is in an error state (timeout), so its state may be stale"):
+    return Unreadable(why)
+
+
+def test_unreadable_reason_matches_the_wording_of_a_condition_read():
+    assert device_unreadable(1, "Sensor", False, "") == \
+        "device 1 (Sensor) is disabled in Indigo, so its state may be stale"
+    assert device_unreadable(1, "Sensor", True, "timeout") == \
+        "device 1 (Sensor) is in an error state (timeout), so its state may be stale"
+    assert device_unreadable(1, "Sensor", True, "") is None and device_unreadable(1, "Sensor", True, None) is None
+
+
+@pytest.mark.parametrize("why", ["device 1 (Sensor) is disabled in Indigo, so its state may be stale",
+                                 "device 1 (Sensor) is in an error state (timeout), so its state may be stale"])
+@pytest.mark.parametrize("comparison", [{"becomes": 9}, {"changes": True}, {"above": 5}, {"at_most": 5}])
+def test_an_update_from_an_unreadable_device_never_fires_and_the_trace_names_device_and_reason(why, comparison):
+    engine, _ = engine_with(spec([temp(**comparison)]), world=FakeWorld(temp=1))
+    engine.on_device_states(1, {"temp": Unreadable(why)}, at(12, 0, 1))
+    assert outcomes(engine) == ["trigger_unknown"]
+    trace = engine.traces("t")[0]
+    assert why in trace.detail and trace.fired_by["state"] == "temp"
+
+
+def test_an_unknown_event_leaves_prev_untouched_so_the_next_real_change_is_judged_against_it():
+    engine, _ = engine_with(spec([temp(becomes=9)]), world=FakeWorld(temp=1))
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 0, 1))
+    engine.on_device_state(1, "temp", 9, at(12, 0, 2))  # 1 -> 9: still a change to the target
+    assert outcomes(engine) == ["trigger_unknown", "ran"]
+
+
+def test_an_unknown_event_does_not_cancel_a_for_timer():
+    engine, world = engine_with(spec([temp(above=5, **{"for": "10m"})]), world=FakeWorld(temp=1), now=at(12, 0))
+    engine.on_device_state(1, "temp", 7, at(12, 1))  # the timer starts
+    world.devices[(1, "temp")] = 7
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 2))
+    engine.tick(at(12, 10, 59))
+    assert "ran" not in outcomes(engine)
+    engine.tick(at(12, 11))
+    assert ran_values(engine, "since") == [at(12, 1).isoformat()]  # the original start, not a restarted one
+
+
+def test_an_unknown_event_does_not_start_a_for_timer():
+    engine, world = engine_with(spec([temp(above=5, **{"for": "10m"})]), world=FakeWorld(temp=1), now=at(12, 0))
+    world.devices[(1, "temp")] = 7  # it holds in the world, but no real value ever arrived
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 2))
+    engine.tick(at(12, 30))
+    assert "ran" not in outcomes(engine)
+
+
+def test_an_unknown_event_is_reported_once_a_day_per_trigger():
+    engine, _ = engine_with(spec([temp(becomes=9)]), world=FakeWorld(temp=1))
+    for minute in (1, 2, 3):
+        engine.on_device_states(1, {"temp": unreadable()}, at(12, minute))
+    assert outcomes(engine) == ["trigger_unknown"]
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 0, day=8))
+    assert outcomes(engine) == ["trigger_unknown", "trigger_unknown"]
+
+
+def test_a_change_to_the_target_while_unreadable_fires_once_when_the_device_is_readable_again():
+    engine, _ = engine_with(spec([temp(becomes=9)]), world=FakeWorld(temp=1))
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 0, 1))  # the real value is 9 meanwhile
+    engine.on_device_states(1, {"temp": 9}, at(12, 0, 2))  # recovery: the callback queued the current value
+    engine.on_device_states(1, {"temp": 9}, at(12, 0, 3))  # a second recovery report: already holds, no refire
+    assert outcomes(engine) == ["trigger_unknown", "ran"]
+
+
+def test_recovery_with_the_remembered_value_unchanged_fires_nothing():
+    engine, _ = engine_with(spec([temp(becomes=9), {"device": DEV, "state": "temp", "changes": True}]),
+                            world=FakeWorld(temp=9))
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 0, 1))
+    engine.on_device_states(1, {"temp": 9}, at(12, 0, 2))
+    assert "ran" not in outcomes(engine)
+
+
+def test_a_readable_device_with_the_unreadable_marker_absent_behaves_as_before():
+    engine, _ = engine_with(spec([temp(becomes=9)]), world=FakeWorld(temp=1))
+    feed(engine, [1, 9, 9, 1, 9])
+    assert outcomes(engine) == ["ran", "ran"]
+
+
+def test_unreadable_wording_says_disabled_when_both_are_wrong():
+    assert device_unreadable(1, "Sensor", False, "timeout") == \
+        "device 1 (Sensor) is disabled in Indigo, so its state may be stale"
+
+
+def _blind_for_hold(comparison, start_value, now=at(12, 0)):
+    """A `for 10m` trigger whose hold started at 12:01, then the device goes bad and every re-read fails."""
+    engine, world = engine_with(spec([temp(**comparison, **{"for": "10m"})]), world=FakeWorld(temp=1), now=now)
+    engine.on_device_state(1, "temp", start_value, at(12, 1))
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 2))
+    del world.devices[(1, "temp")]  # while the device is bad, reading it raises CannotRead
+    for when in (at(12, 11), at(12, 12), at(12, 20)):
+        engine.tick(when)
+    assert "ran" not in outcomes(engine)
+    return engine, world
+
+
+def test_a_recovery_value_that_no_longer_holds_cancels_a_hold_that_ran_its_time_while_blind():
+    engine, world = _blind_for_hold({"above": 5}, 7)
+    world.devices[(1, "temp")] = 2
+    engine.on_device_states(1, {"temp": 2}, at(12, 30))  # recovery
+    engine.tick(at(12, 31))
+    engine.tick(at(12, 45))
+    assert "ran" not in outcomes(engine)
+
+
+def test_a_recovery_value_that_still_holds_is_confirmed_by_the_next_reread_with_the_original_start():
+    engine, world = _blind_for_hold({"above": 5}, 7)
+    world.devices[(1, "temp")] = 7
+    engine.on_device_states(1, {"temp": 7}, at(12, 30))
+    assert "ran" not in outcomes(engine)  # the event alone does not fire the stale hold
+    engine.tick(at(12, 31))
+    assert ran_values(engine, "since") == [at(12, 1).isoformat()] and ran_values(engine, "value") == [7]
+
+
+def test_an_unknown_event_after_the_hold_deadline_does_not_fire_the_hold():
+    engine, world = engine_with(spec([temp(above=5, **{"for": "10m"})]), world=FakeWorld(temp=1), now=at(12, 0))
+    engine.on_device_state(1, "temp", 7, at(12, 1))
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 12))  # past 12:11, before any tick
+    assert "ran" not in outcomes(engine)
+
+
+def test_changes_for_after_a_blind_period_restarts_the_wait_from_a_different_recovery_value():
+    engine, world = _blind_for_hold({"changes": True}, 3)
+    world.devices[(1, "temp")] = 5
+    engine.on_device_states(1, {"temp": 5}, at(12, 30))
+    assert "ran" not in outcomes(engine)
+    engine.tick(at(12, 39))
+    assert "ran" not in outcomes(engine)
+    engine.tick(at(12, 40))
+    assert ran_values(engine, "since") == [at(12, 30).isoformat()]
+
+
+def test_changes_for_after_a_blind_period_with_an_equal_recovery_value_is_left_to_the_tick():
+    engine, world = _blind_for_hold({"changes": True}, 3)
+    world.devices[(1, "temp")] = 3
+    engine.on_device_states(1, {"temp": 3}, at(12, 30))
+    assert "ran" not in outcomes(engine)
+    engine.tick(at(12, 31))
+    assert ran_values(engine, "since") == [at(12, 1).isoformat()]
+
+
+def test_the_blind_flag_does_not_stick_once_a_real_value_has_been_seen():
+    engine, world = engine_with(spec([temp(above=5, **{"for": "10m"})]), world=FakeWorld(temp=1), now=at(12, 0))
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 1))
+    engine.on_device_state(1, "temp", 7, at(12, 2))  # a real value: the flag is spent, a hold starts
+    engine.on_device_state(1, "temp", 8, at(12, 13))  # every event since 12:02 was real: the shortcut is sound
+    assert ran_values(engine, "since") == [at(12, 2).isoformat()]
+
+
+def test_the_blind_flag_is_carried_when_an_identical_automation_is_replaced():
+    engine, world = engine_with(spec([temp(above=5, **{"for": "10m"})]), world=FakeWorld(temp=1), now=at(12, 0))
+    engine.on_device_state(1, "temp", 7, at(12, 1))
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 2))
+    engine.load_automation(spec([temp(above=5, **{"for": "10m"})]), at(12, 5))  # same item, replaced
+    engine.on_device_state(1, "temp", 2, at(12, 30))
+    assert "ran" not in outcomes(engine)
+
+
+def test_the_unreadable_reason_has_its_own_daily_trace_slot_apart_from_other_unknowns():
+    engine, _ = engine_with(spec([temp(above=5)]), world=FakeWorld(temp=1))
+    engine.on_device_state(1, "temp", None, at(12, 1))  # not a number
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 2))
+    assert outcomes(engine) == ["trigger_unknown", "trigger_unknown"]
+    assert "not a number" in engine.traces("t")[0].detail
+    assert "error state (timeout)" in engine.traces("t")[1].detail and "Sensor" in engine.traces("t")[1].detail
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 3))
+    engine.on_device_state(1, "temp", None, at(12, 4))
+    assert len(outcomes(engine)) == 2  # each reason is limited to once a day
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 0, day=8))
+    assert len(outcomes(engine)) == 3
+
+
+def test_a_device_in_error_at_load_has_no_baseline_so_a_recovery_value_fires_nothing():
+    engine, world = engine_with(spec([temp(becomes=9)]), world=FakeWorld())  # the state cannot be read at load
+    assert "could not be read at load" in engine.traces("t")[0].detail
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 0, 1))
+    engine.on_device_states(1, {"temp": 9}, at(12, 0, 2))  # the recovery value becomes the baseline
+    assert "ran" not in outcomes(engine)
+    engine.on_device_state(1, "temp", 1, at(12, 0, 3))
+    engine.on_device_state(1, "temp", 9, at(12, 0, 4))
+    assert outcomes(engine).count("ran") == 1  # from then on it is an ordinary trigger
+
+
+def test_an_unreadable_device_event_does_not_stop_a_variable_trigger_of_the_same_automation():
+    engine, _ = engine_with(spec([temp(becomes=9), {"variable": VAR, "becomes": "x"}]),
+                            world=FakeWorld(temp=1, var="a"))
+    engine.on_device_states(1, {"temp": unreadable()}, at(12, 0, 1))
+    engine.on_variable(2, "x", at(12, 0, 2))
+    assert outcomes(engine) == ["trigger_unknown", "ran"]
+    assert engine.traces("t")[1].fired_by["kind"] == "variable"

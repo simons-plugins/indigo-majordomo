@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 
 from engine_conditions import NUMERIC_OPS, as_number, resolve_time, same_value
 from engine_trace import plain, safe_repr
-from engine_world import reason_of
+from engine_world import Unreadable, reason_of
 from spec_validation import WHEN_COMPARISONS, parse_duration, parse_time
 
 FIRE, HOLD, UNKNOWN, MISSED = "fire", "hold", "unknown", "missed"
@@ -24,6 +24,7 @@ class Signal(NamedTuple):
     kind: str
     info: dict  # becomes the trace's `fired_by`
     detail: str = ""
+    slot: str = "unknown_date"  # for UNKNOWN: which once-a-day limit it counts against
 
 
 class _Base:
@@ -31,13 +32,14 @@ class _Base:
         self.index = index
         self.item = item
         self.unknown_date = None  # the day of the last trigger_unknown trace: one a day per trigger
+        self.blind_date = None  # the same, for the trace saying a device was unreadable: its own limit
 
     def base_fired_by(self) -> dict:
         return {"when_index": self.index, "kind": self.kind}
 
     def carry_from(self, old: "_Base") -> None:
         """Keep an identical item's state when its automation is replaced (both versions enabled)."""
-        self.unknown_date = old.unknown_date
+        self.unknown_date, self.blind_date = old.unknown_date, old.blind_date
 
     def seed(self, world, now: datetime) -> list:
         return []
@@ -59,11 +61,12 @@ class ValueTrigger(_Base):
         self.prev: Any = UNSET
         self.phase = "idle"  # for-triggers: idle, timing, fired
         self.since = None
+        self.blind = False  # an unreadable update came since the last real value: `prev` may be stale
 
     def carry_from(self, old: "ValueTrigger") -> None:
         """Keep an identical item's value, phase and running timer when its automation is replaced."""
         super().carry_from(old)
-        self.prev, self.phase, self.since = old.prev, old.phase, old.since
+        self.prev, self.phase, self.since, self.blind = old.prev, old.phase, old.since, old.blind
 
     def label(self) -> str:
         ref = self.item[self.kind]
@@ -97,11 +100,18 @@ class ValueTrigger(_Base):
 
     def on_value(self, value: Any, now: datetime) -> list:
         """The value arrived (or was read at load, when it is the baseline)."""
+        if isinstance(value, Unreadable):  # the device was disabled or in an error state: unknown, whatever the op
+            self.blind = True
+            return [Signal(UNKNOWN, self.base_fired_by(), f"{self.label()} update ignored: {value.reason}",
+                           "blind_date")]
         if not self.usable(value):
             return [Signal(UNKNOWN, self.base_fired_by(),
                            f"{self.label()} reported {safe_repr(value)}, which is not a number; ignored")]
         out = []
-        if self.hold is not None and self.phase == "timing" and now >= self.since + timedelta(seconds=self.hold):
+        blind, self.blind = self.blind, False
+        # Only sound if every event since `since` was a real value: after an unreadable one the tick decides.
+        if (self.hold is not None and self.phase == "timing" and not blind
+                and now >= self.since + timedelta(seconds=self.hold)):
             out.append(Signal(HOLD, self._hold_info(self.prev)))  # it held for long enough before this event
             self.phase = "idle" if self.op == "changes" else "fired"
         first, prev = self.prev is UNSET, self.prev
@@ -132,6 +142,7 @@ class ValueTrigger(_Base):
             if not self.usable(current):
                 return [Signal(UNKNOWN, self.base_fired_by(), f"{self.label()} re-read as {safe_repr(current)} at "
                                                               "the end of its hold, which is not a number")]
+            self.blind = False  # a real value was read: what the trigger remembers can be trusted again
             holding = same_value(current, self.prev) if self.op == "changes" else self.holds(current)
         except Exception as exc:  # unreadable: it neither fires nor stops timing
             return [Signal(UNKNOWN, self.base_fired_by(),

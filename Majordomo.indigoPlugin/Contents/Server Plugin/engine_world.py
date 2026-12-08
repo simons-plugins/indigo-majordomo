@@ -25,6 +25,28 @@ def reason_of(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+def device_unreadable(device_id: int, name: str, enabled: Any, error: Any) -> "str | None":
+    """Why a device's states cannot be acted on (disabled, or in an error state), or None when they can."""
+    if not enabled:  # a disabled device's states are stale: not a value to act on
+        return f"device {device_id} ({name}) is disabled in Indigo, so its state may be stale"
+    if error:
+        return f"device {device_id} ({name}) is in an error state ({error}), so its state may be stale"
+    return None
+
+
+class Unreadable:
+    """Stands in for a state's value in a device event when the device was disabled or in an error state.
+
+    A trigger treats it as an unknown reading: nothing fires and nothing it remembers changes.
+    """
+
+    def __init__(self, reason: str):
+        self.reason = reason
+
+    def __repr__(self):
+        return f"Unreadable({self.reason!r})"
+
+
 class World(Protocol):
     def read_device_state(self, device_id: int, state: str) -> Any:
         """Return the state's current value, or raise `CannotRead`."""
