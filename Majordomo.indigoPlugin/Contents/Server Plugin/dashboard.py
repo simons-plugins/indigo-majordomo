@@ -180,11 +180,14 @@ def _clock_text(text) -> str:
 
 def missed_text(record: dict) -> str:
     """The wording of a missed firing, from the decision made when it was recorded (see run_history.py). Only a
-    history that covers the due time may say the plugin was stopped; anything else says it may have run."""
+    history that covers the due time may say the plugin was stopped; a rule loaded after the due time says so; anything
+    else says it may have run. An old stored row without a "loaded" kind renders as before."""
     info = record.get("missed") or {}
     due = _clock_text(info.get("due"))
     if info.get("kind") == "stopped" and due:
         return f"due {due} while Majordomo was stopped or stalled; no run is recorded"
+    if info.get("kind") == "loaded" and due:
+        return f"due {due}, before this rule was loaded; it may have run"
     return f"due {due or 'earlier'}, before run history began; it may have run"
 
 

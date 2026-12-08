@@ -27,14 +27,18 @@ from automation_devices import RUN_OUTCOMES
 from dashboard import (FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, aware, compact_trace, merge_pair,
                        same_group)
 from engine_trace import LIVE_OUTCOMES
+from engine_triggers import TIME_GRACE
 
 HISTORY_FILE = "run-history.json"
 HISTORY_VERSION = 1
 MAX_STORED = 300  # records kept (each is a run, or a count of identical consecutive ones)
 LOST_NOTICE = timedelta(days=7)  # how long the dashboard says the history was lost
-MAX_FIRED = 50  # firing times kept per rule, to recognise a due time that was handled
-HANDLED_WITHIN = timedelta(seconds=60)  # a firing from the due time to this much after it handled that due time
+MAX_FIRED = 50  # firing times a file of the previous build kept per rule (read only, for `legacy_before`)
+OCCURRENCES_KEPT = timedelta(hours=48)  # how long the due time of a handled time firing is remembered
+MAX_OCCURRENCES = 200  # a safety bound when reading a file; the age limit is what normally trims the list
+SAME_INSTANT = timedelta(seconds=1)  # two texts of one due time can differ by the second the aware clock truncates
 NOT_HANDLED = ("missed", "trigger_unknown")  # outcomes that say the due time was not acted on
+KINDS = ("stopped", "unrecorded", "loaded")  # the judgements a missed row can carry
 
 _TEXT_KEYS = ("rule_id", "rule_name", "outcome", "first_when", "last_when", "detail", "trigger")
 
@@ -69,7 +73,7 @@ def _valid_record(record) -> bool:
 def _valid_missed(missed) -> bool:
     if missed is None:
         return True
-    if not isinstance(missed, dict) or missed.get("kind") not in ("stopped", "unrecorded") \
+    if not isinstance(missed, dict) or missed.get("kind") not in KINDS \
             or not isinstance(missed.get("due"), str):
         return False
     if missed["due"]:
@@ -85,12 +89,37 @@ def _valid_marks(fact: dict) -> bool:
         if not isinstance(mark, dict) or not isinstance(mark.get("when"), str):
             return False
         _aware_time(mark["when"])
-    fired = fact.get("fired", [])
-    if not isinstance(fired, list) or len(fired) > MAX_FIRED:
-        return False
-    for when in fired:
-        _aware_time(when)
     return all(isinstance(fact[k]["outcome"], str) for k in ("acted", "failed") if fact.get(k))
+
+
+def _good_times(value, limit: int) -> list:
+    """The times in a stored list that parse, at most the last `limit` of them; anything else is left out."""
+    if not isinstance(value, list):
+        return []
+    good = []
+    for when in value:
+        try:
+            if isinstance(when, str) and _aware_time(when):
+                good.append(when)
+        except ValueError:
+            continue
+    return good[-limit:]
+
+
+def _tidy_facts(facts: dict, now: datetime) -> None:
+    """Make what an older or odd file holds safe to use: a list of times that is too long or has bad entries is
+    trimmed, never a reason to lose the history. A rule of the previous build (no occurrences) gets `legacy_before`:
+    the time-window match on its `fired` list and records is used for due times before this moment only."""
+    for fact in facts.values():
+        if "fired" in fact:
+            fact["fired"] = _good_times(fact["fired"], MAX_FIRED)
+        if "occurrences" in fact:
+            fact["occurrences"] = _good_times(fact["occurrences"], MAX_OCCURRENCES)
+        else:
+            fact["occurrences"] = []
+            fact.setdefault("legacy_before", aware(now))
+        if "legacy_before" in fact and not _good_times([fact["legacy_before"]], 1):
+            del fact["legacy_before"]
 
 
 def _valid_facts(facts) -> bool:
@@ -109,7 +138,9 @@ class RunHistory:
         self.dirty = False  # something changed since the last save
         self.urgent = False  # a new record (not only a count) was added since the last save
         self.blocked = False  # a bad file that could not be kept aside: never overwritten
+        self.started: str = ""  # when this run of the plugin loaded its history (the plugin was running from then)
         self._seen: dict = {}  # id(trace) -> trace, for the finished traces already recorded (held so ids stay unique)
+        self._noticed: dict = {}  # id(trace) -> trace, every trace (live or finished) whose due time was noted
         self._specs: dict = {}  # automation id -> (text, parsed spec), to word what set a run off
 
     # -- loading ---------------------------------------------------------------------------------------------------
@@ -117,6 +148,7 @@ class RunHistory:
     def load(self, now: datetime) -> str:
         """Read the file. Returns "" or a problem message (the list is then empty and `lost` is set). Never raises.
         `now` has a UTC offset."""
+        self.started = aware(now)
         try:
             with open(self.path, encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -139,6 +171,7 @@ class RunHistory:
                         and isinstance(lost.get("message"), str)):
                     raise ValueError("its notice of lost history is not valid")
                 _aware_time(lost["since"])
+            _tidy_facts(facts, now)
             self.records = data["records"][-MAX_STORED:]
             self.facts = facts
             self.began = began or aware(now)
@@ -196,17 +229,18 @@ class RunHistory:
         for auto_id in auto_ids:
             if auto_id not in self.facts:
                 self.facts[auto_id] = {"acted": None, "checked": None, "failed": None, "total": 0,
-                                       "since": aware(now), "fired": []}
+                                       "since": aware(now), "occurrences": []}
                 self.dirty = True
+
+    def _fact(self, auto_id: str, since: str) -> dict:
+        return self.facts.setdefault(auto_id, {"acted": None, "checked": None, "failed": None, "total": 0,
+                                               "since": since, "occurrences": []})
 
     def _note(self, auto_id: str, record: dict) -> None:
         if record["outcome"] == "missed":  # not a firing: it is neither a run nor a check
             return
-        fact = self.facts.setdefault(auto_id, {"acted": None, "checked": None, "failed": None, "total": 0,
-                                               "since": record["first_when"], "fired": []})
+        fact = self._fact(auto_id, record["first_when"])
         fact["total"] += 1
-        if record["outcome"] not in NOT_HANDLED:
-            fact["fired"] = (fact.get("fired", []) + [record["last_when"]])[-MAX_FIRED:]
         mark = {"when": record["last_when"], "outcome": record["outcome"]}
         if record["outcome"] in RUN_OUTCOMES:
             fact["acted"] = mark
@@ -215,40 +249,105 @@ class RunHistory:
         if record["outcome"] in FAILED_OUTCOMES:
             fact["failed"] = mark
 
+    # -- which due times were handled ------------------------------------------------------------------------------
+
+    @staticmethod
+    def _due_text(trace, aware_of: Optional[Callable]) -> str:
+        """The due time of a time trigger's firing (or missed report) as text with a UTC offset. Raises when the
+        trace has none or it cannot be read; the engine writes the same text for a firing and for a missed report."""
+        naive = datetime.fromisoformat(trace.fired_by["occurrence"])
+        text = aware_of(naive) if aware_of else aware(naive)
+        _aware_time(text)
+        return text
+
+    def _notice(self, batch: list, aware_of: Optional[Callable]) -> None:
+        """When a trace is first seen, live or finished, note the due time it was a firing of (a time trigger's
+        `occurrence`), unless it says the time was not acted on. Looking at a run only once it has finished loses
+        one that was still going when the plugin stopped, and a counted record cannot say which firings it holds."""
+        for auto_id, _name, traces, _text in batch:
+            for trace in traces:
+                if trace.outcome is None or id(trace) in self._noticed:
+                    continue
+                self._noticed[id(trace)] = trace
+                if trace.outcome in NOT_HANDLED or trace.fired_by.get("kind") != "time":
+                    continue
+                try:
+                    self._note_occurrence(auto_id, self._due_text(trace, aware_of))
+                except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                    continue  # not noted: a later "missed" report for it then gets a row, never silence
+
+    def _note_occurrence(self, auto_id: str, due_text: str) -> None:
+        fact = self._fact(auto_id, due_text)
+        times = fact.get("occurrences")
+        times = fact["occurrences"] = _good_times(times, MAX_OCCURRENCES)
+        due = _aware_time(due_text)
+        if any(abs(_aware_time(t) - due) <= SAME_INSTANT for t in times):
+            return
+        times.append(due_text)
+        newest = max(_aware_time(t) for t in times)
+        fact["occurrences"] = [t for t in times if newest - _aware_time(t) <= OCCURRENCES_KEPT]
+        self.dirty = self.urgent = True  # rare (about once a day a trigger), and a crash must not lose it
+
     def _handled(self, auto_id: str, due: datetime) -> bool:
-        """True when a firing of this rule is recorded from the due time to HANDLED_WITHIN after it. Looks at the
-        firing times kept per rule and at single records (a counted group cannot say when each firing was)."""
-        times = list((self.facts.get(auto_id) or {}).get("fired", []))
+        """True when a firing of that time trigger was noted for this due time. A rule from a file the previous build
+        wrote also matches, for due times before this build first loaded it, a firing in its `fired` list or in a
+        single record from the due time to the engine's grace after it (that build kept nothing better)."""
+        fact = self.facts.get(auto_id) or {}
+        if any(abs(_aware_time(t) - due) <= SAME_INSTANT for t in _good_times(fact.get("occurrences"), MAX_OCCURRENCES)):
+            return True
+        legacy = _good_times([fact.get("legacy_before")], 1)
+        if not legacy or due >= _aware_time(legacy[0]):
+            return False
+        times = _good_times(fact.get("fired"), MAX_FIRED)
         times += [r["last_when"] for r in self.records
                   if r["rule_id"] == auto_id and r["count"] == 1 and r["outcome"] not in NOT_HANDLED]
         for when in times:
             try:
-                if timedelta(0) <= _aware_time(when) - due <= HANDLED_WITHIN:
+                if timedelta(0) <= _aware_time(when) - due <= TIME_GRACE:
                     return True
             except (ValueError, TypeError):
                 continue
         return False
 
     def _judge_missed(self, auto_id: str, trace, aware_of: Optional[Callable]) -> Optional[dict]:
-        """What to record for a firing the engine reported missed: None when the history shows the due time was
-        handled, else {"kind", "due"}. The engine cannot know whether it ran before it loaded; the history can.
-        "stopped" is said only when the history covers the due time (it began, and the rule was first seen, at or
-        before it); otherwise the row says the firing may have run."""
-        text = trace.fired_by.get("occurrence")
+        """What to record for a firing the engine reported missed: None only when the history shows that due time
+        was handled, else {"kind", "due"}. Anything that cannot be decided is a row that says it may have run.
+        - "stopped": the history covers the due time and the rule was known then, so the plugin was not running (or
+          stalled): a warning.
+        - "loaded": the plugin was running at the due time (it started before it), or the rule was first seen after
+          it, and yet the rule was only now loaded: the rule was added, edited, switched on or reloaded after the due
+          time. A report whose due time is further back than the engine's grace is a late notice, not a load, so it
+          is never "loaded" for that reason.
+        - "unrecorded": the history began after the due time, or was lost, or the due time cannot be read."""
         try:
-            naive = datetime.fromisoformat(text)
-            due_text = aware_of(naive) if aware_of else aware(naive)
+            due_text = self._due_text(trace, aware_of)
             due = _aware_time(due_text)
-        except (TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
             return {"kind": "unrecorded", "due": ""}
-        if self._handled(auto_id, due):
-            return None
+        try:
+            if self._handled(auto_id, due):
+                return None
+            return {"kind": self._kind(auto_id, trace, due), "due": due_text}
+        except Exception:  # the facts are not what this code wrote: unknown is never "handled"
+            return {"kind": "unrecorded", "due": due_text}
+
+    def _kind(self, auto_id: str, trace, due: datetime) -> str:
+        try:
+            if due < _aware_time(self.began):
+                return "unrecorded"
+        except (ValueError, TypeError):
+            return "unrecorded"
+        try:
+            seed = timedelta(0) <= trace.when - datetime.fromisoformat(trace.fired_by["occurrence"]) <= TIME_GRACE
+            if seed and due >= _aware_time(self.started):
+                return "loaded"
+        except (KeyError, ValueError, TypeError):
+            pass  # no start time (or a trace of an odd shape): go on to what the facts say
         try:
             since = _aware_time((self.facts.get(auto_id) or {})["since"])
-            covers = _aware_time(self.began) <= due and since <= due
         except (KeyError, ValueError, TypeError):
-            covers = False
-        return {"kind": "stopped" if covers else "unrecorded", "due": due_text}
+            return "unrecorded"
+        return "loaded" if since > due else "stopped"
 
     def ingest_all(self, batch: list, aware_of: Optional[Callable] = None) -> None:
         """Record the finished traces of several rules that were not recorded before, in the order they happened.
@@ -256,6 +355,7 @@ class RunHistory:
         text with a UTC offset. Sorting across all the rules first is what keeps A, B, A as three records, not two. A
         "missed" trace is judged from the history so far (`_judge_missed`) and dropped when the history shows it was
         handled."""
+        self._notice(batch, aware_of)
         fresh = []
         for auto_id, name, traces, spec_text in batch:
             fresh += [(t.when, auto_id, name, t, spec_text) for t in traces
@@ -290,6 +390,8 @@ class RunHistory:
         """Drop the memory of traces that left the engine's rings (and of rules that are gone)."""
         for key in set(self._seen) - live:
             del self._seen[key]
+        for key in set(self._noticed) - live:
+            del self._noticed[key]
         for auto_id in set(self._specs) - loaded_ids:
             del self._specs[auto_id]
 

@@ -535,3 +535,17 @@ def test_a_first_ever_start_after_the_due_time_does_not_claim_the_plugin_was_sto
     texts = recent_texts(tmp_path)
     assert texts and all("stopped" not in t[1] for t in texts)
     assert texts[0][1].endswith("before run history began; it may have run") and texts[0][2] == "nothing"
+
+
+def test_a_run_waiting_in_a_delay_at_shutdown_gets_no_missed_row_after_the_restart(indigo, tmp_path, steady):
+    rule = dict(timed_rule(), then=[{"delay": "10m"}, {"log": "tick"}])
+    p = started(indigo, tmp_path, steady, files={"t": rule})
+    advance(p, steady, 1, 70)  # past 12:01: it fires and waits in the delay
+    assert any(t.outcome == "running" for t in p.engine.traces("t"))
+    p.shutdown()  # the run is still waiting
+    steady.move(60)
+    p2 = restart(indigo, tmp_path, steady)
+    assert any(t.outcome == "missed" for t in p2.engine.traces("t"))
+    advance(p2, steady, 3)
+    assert [t for t in recent_texts(tmp_path) if t[2] == "attention" or "stopped" in t[1]] == []
+    assert not [r for r in data(tmp_path)["recent"] if r["outcome"] == "missed"]
