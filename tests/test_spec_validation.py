@@ -114,10 +114,17 @@ def test_description_must_be_string_but_may_be_empty():
     only(validate_spec(spec), "description")
 
 
-def test_enabled_must_be_bool():
+def test_a_spec_without_enabled_is_valid():
     spec = good()
-    spec["enabled"] = "yes"
-    only(validate_spec(spec), "enabled")
+    assert "enabled" not in spec and validate_spec(spec) == []
+
+
+@pytest.mark.parametrize("value", [True, False, "yes", 1, None])
+def test_enabled_is_not_a_field_any_more_whatever_its_value_it_is_an_unknown_key(value):
+    spec = good()
+    spec["enabled"] = value
+    message = only(validate_spec(spec), "enabled")
+    assert message.startswith("unknown key 'enabled'; allowed keys here: ") and "enabled," not in message.split(": ", 1)[1]
 
 
 @pytest.mark.parametrize("mode", ["skip", "restart", "queue"])
@@ -823,13 +830,6 @@ def test_changes_must_be_exactly_true(value):
     del spec["when"][0]["becomes"]
     spec["when"][0]["changes"] = value
     only(validate_spec(spec), "when[0].changes")
-
-
-@pytest.mark.parametrize("value", [1, 0, "true", None])
-def test_enabled_must_be_a_real_boolean(value):
-    spec = good()
-    spec["enabled"] = value
-    only(validate_spec(spec), "enabled")
 
 
 # reference positions: a malformed reference is caught everywhere one can appear

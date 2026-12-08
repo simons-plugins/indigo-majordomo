@@ -38,11 +38,6 @@
                 <TriggerLabel>Summary</TriggerLabel>
                 <ControlPageLabel>Summary</ControlPageLabel>
             </State>
-            <State id="specEnabled">
-                <ValueType boolType="YesNo">Boolean</ValueType>
-                <TriggerLabel>Enabled In Its Spec</TriggerLabel>
-                <ControlPageLabel>Enabled In Its Spec</ControlPageLabel>
-            </State>
             <State id="lastFired">
                 <ValueType>String</ValueType>
                 <TriggerLabel>Last Fired</TriggerLabel>

@@ -19,11 +19,14 @@ Rules that apply everywhere:
 | `id` | yes | lowercase letters, digits, single dashes (`porch-light-evening`); must equal the file name without `.json` |
 | `name` | yes | non-empty string |
 | `description` | no | string |
-| `enabled` | no | `true` (default) or `false` |
 | `when` | yes | non-empty list of `when` items; any one fires the automation |
 | `if` | no | list of `if` items; all must hold |
 | `then` | yes | non-empty list of steps, run in order |
 | `mode` | no | `skip` (default), `restart`, `queue`: what happens if it fires while still running |
+
+A rule has one on/off switch: its Indigo device. To stop a rule, switch the device off; there is no field in the
+spec for it. There is no `enabled` key: a spec that has one, with any value, is refused as an unknown key (the file is
+reported as failing, and a version already running is taken out) until the line is removed.
 
 ## Building blocks
 
@@ -184,7 +187,7 @@ Full detail in [engine.md](engine.md). What an author needs to know:
   cancels, unreadable waits and says so. With `changes`, it fires after no further change
   for the duration. A `for` comparison that already holds when the plugin starts fires D
   after every restart, by design. Replacing an automation keeps the state of an identical
-  `when` item only when both versions are enabled; enabling starts afresh.
+  `when` item only when both versions are switched on; switching on starts afresh.
 - **Time.** A `time` fires once a day if the engine sees it within 15 minutes of when it
   was due. Later than that it is recorded as `missed` and does not fire. A time that
   passed before the automation was loaded is not fired; if it was due within the 15

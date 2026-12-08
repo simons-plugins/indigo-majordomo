@@ -744,7 +744,7 @@ def replace_spy(monkeypatch):
 
 def test_status_json_describes_a_loaded_automation_failed_and_ignored_files_and_the_plugin(plugin, indigo, clock):
     indigo.add_variable(9, "v", "0")
-    write_spec(plugin, "calm", dict(variable_spec("calm"), enabled=False))
+    write_spec(plugin, "calm", variable_spec("calm"))
     with open(os.path.join(plugin.store.folder, "broken.json"), "w") as handle:
         handle.write('{"id": "broken"')
     with open(os.path.join(plugin.store.folder, "notes.txt"), "w") as handle:
@@ -755,7 +755,7 @@ def test_status_json_describes_a_loaded_automation_failed_and_ignored_files_and_
     assert data["started_at"] == aware(T0) and data["written_at"] == aware(clock.now)
     assert data["folder"] == plugin.store.folder and data["folder_error"] is None and data["problems"] == []
     calm = data["automations"]["calm"]
-    assert calm["file"] == "calm.json" and calm["enabled"] is False
+    assert calm["file"] == "calm.json" and "enabled" not in calm
     assert calm["summary"]["kept"] == 0 and calm["summary"]["tripped"] is False and calm["traces"] == []
     broken = data["failed_files"][0]
     assert broken["file"] == "broken.json" and broken["since"] and broken["problems"][0]["path"]

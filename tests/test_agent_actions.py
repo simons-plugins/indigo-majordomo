@@ -100,7 +100,7 @@ def test_list_returns_every_automation_as_an_object_with_fixed_letter_keys(loade
     reply = assert_envelope(call(loaded, indigo, "list"), True)
     assert [a["id"] for a in reply["automations"]] == ["123", "a"] and reply["count"] == 2
     first = reply["automations"][0]
-    assert first["file"] == "123.json" and first["enabled"] is True and first["tripped"] is False
+    assert first["file"] == "123.json" and "enabled" not in first and first["tripped"] is False
     assert first["lastProblem"] == {"outcome": "", "detail": "", "when": ""} and first["error"] == ""
     assert reply["snapshotAt"] and reply["stale"] is False and reply["folder"].endswith("automations")
 
@@ -156,6 +156,7 @@ def test_get_returns_the_spec_as_loaded_its_file_and_summary(loaded, indigo):
         assert reply["specJson"] == handle.read()
     assert json.loads(reply["specJson"])["id"] == "a"
     assert reply["file"] == "a.json" and reply["name"] == "A" and reply["summary"]["kept"] == 0
+    assert "enabled" not in reply  # the spec field is retired: the reply has no always-true key either
 
 
 def test_get_an_unknown_id_is_a_failure_that_names_the_loaded_ids(loaded, indigo):
@@ -568,7 +569,7 @@ class FakeStore:
         self.ids = ids
 
     def loaded(self):
-        return {i: {"file": i + ".json", "name": i, "enabled": True} for i in self.ids}
+        return {i: {"file": i + ".json", "name": i} for i in self.ids}
 
     def loaded_texts(self):
         return {i: "{}" for i in self.ids}

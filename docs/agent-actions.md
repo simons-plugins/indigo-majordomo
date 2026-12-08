@@ -3,7 +3,8 @@
 Seven plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
 before it writes one, dry-run an automation, and see the earlier versions the plugin has kept of it. None of them
 writes a file, changes an automation or commands a device. They are the first slice of PRD milestone M2; `apply`,
-`delete`, `enable` and `rollback` are not built yet.
+`delete` and `rollback` are not built yet. There is no `enable` action and none is planned: a rule is
+switched on and off through its Indigo device, which is its only switch.
 
 ## Calling them
 
@@ -97,7 +98,7 @@ No props. Keys:
 | `ignoredFiles` | files not loaded for a reason other than a problem in the spec: `file`, `reason` |
 | `problemCount`, `problems` | the plugin's current persistent problems: `key`, `message`, `since`, `count` |
 
-Each automation: `id`, `name`, `enabled`, `file`, `loadedAt` (when this automation's trace history began: a
+Each automation: `id`, `name`, `file`, `loadedAt` (when this automation's trace history began: a
 replaced version keeps its history, but a file that stopped loading and loaded again starts a new one), `error` (empty unless that entry could not be read just now;
 the others are still listed), and the summary: `tripped` (the runaway breaker stopped it), `kept` (traces
 kept), `dropped` (a list of `outcome`, `count` for traces that fell off), `lastProblem` and `lastTrace`, each an
@@ -113,8 +114,8 @@ devices arrived and making its device is being retried) or `none` (it has no dev
 `At 09:00 on weekdays: turn off Kitchen lights and Hall lights.` It is at most 200 characters; when a rule is too long it
 is the part that says when that is cut (ending in `...`), and the steps, which are what a person approves, are kept:
 steps that control something are always shown, repeated log, notify and delay steps are collapsed (`write to the log (14
-times)`), and any steps still left out are counted (`and 3 more steps`). A rule runs only when `enabled` is
-true **and** `switch` is `on` or `on_no_device`; `enabled: false` in the spec wins over the device. (In `get` the object called `summary` is the trace summary, so
+times)`), and any steps still left out are counted (`and 3 more steps`). A rule runs only when `switch` is `on` or
+`on_no_device`: the device is its only on/off, and the spec has no `enabled` key. (In `get` the object called `summary` is the trace summary, so
 the line has its own key, `summaryLine`.)
 
 ```json
@@ -122,7 +123,7 @@ the line has its own key, `summaryLine`.)
  "startedAt": "2026-12-07T12:00:00+00:00",
  "folder": ".../Preferences/Plugins/com.simons-plugins.indigo-majordomo/automations", "folderError": "",
  "droppedEvents": 0, "count": 1, "pendingFileCount": 0, "pendingFiles": [],
- "automations": [{"id": "123", "name": "Demo", "enabled": true, "file": "123.json",
+ "automations": [{"id": "123", "name": "Demo", "file": "123.json",
                   "loadedAt": "2026-12-07T12:00:05+00:00", "error": "", "tripped": false,
                   "kept": 1, "dropped": [],
                   "lastProblem": {"outcome": "", "detail": "", "when": ""},
@@ -140,12 +141,12 @@ While the plugin is still loading its files, the same call is:
 ## `get`
 
 Prop `id` (required): an automation id from `list`. Keys: `snapshotAt`, `startedAt`, `stale`, `id`, `name`,
-`enabled`, `file`, `loadedAt`, `switch`, `deviceId` and `summaryLine` (as in `list`), `summary` (the same object as in
-`list`, without `id`, `name`, `enabled`, `file`, `error`) and `specJson`, the text of the file as it was loaded.
+`file`, `loadedAt`, `switch`, `deviceId` and `summaryLine` (as in `list`), `summary` (the same object as in
+`list`, without `id`, `name`, `file`, `error`) and `specJson`, the text of the file as it was loaded.
 
 ```json
 {"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "startedAt": "2026-12-07T12:00:00+00:00",
- "stale": false, "id": "123", "name": "Demo", "enabled": true, "file": "123.json",
+ "stale": false, "id": "123", "name": "Demo", "file": "123.json",
  "loadedAt": "2026-12-07T12:00:05+00:00",
  "summary": {"tripped": false, "kept": 1, "dropped": [],
              "lastProblem": {"outcome": "", "detail": "", "when": ""},
@@ -245,13 +246,13 @@ Keys of the reply, after `ok` and `error` (all always present):
 |---|---|
 | `snapshotAt`, `startedAt`, `stale` | as in `get`; empty for a `spec`, which is not read from the snapshot |
 | `source` | `loaded` (an `id`) or `spec` |
-| `id`, `name`, `enabled`, `tripped` | the automation. `tripped` is only known for a loaded one |
+| `id`, `name`, `tripped` | the automation. `tripped` is only known for a loaded one |
 | `switch`, `summaryLine` | the state of the rule's device (as in `list`; empty for a `spec` that is not loaded, which has no device yet) and its one-line summary |
 | `at`, `atAssumed` | the time used, and whether it came from the `at` prop |
 | `verdict` | the `if` tree as the engine evaluates it: `true`, `false` or `unknown` |
-| `wouldAct` | true only when the verdict is `true` and the automation is enabled, not tripped, and (for a loaded one) its device is on. Unknown is never true |
-| `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `disabled`, `tripped`, or for a loaded rule whose device is not on `switched_off`, `waiting`, `problem` or `no_device` (no device and not running; a rule with `switch` `on_no_device` is running, so its outcome is the conditions' and the summary says it has no device yet). The conditions are still evaluated and `verdict` says what they would be; a rule that is not on does not run whatever they say, and its time clauses give no `nextFire` |
-| `summary` | the answer as a sentence. It also says when device and variable values are as read now while `at` was given, and when the snapshot that `enabled` and `tripped` came from is stale |
+| `wouldAct` | true only when the verdict is `true` and the automation is not tripped, and (for a loaded one) its device is on. Unknown is never true |
+| `outcome` | `would_run`, `conditions_false`, `conditions_unknown`, `tripped`, or for a loaded rule whose device is not on `switched_off`, `waiting`, `problem` or `no_device` (no device and not running; a rule with `switch` `on_no_device` is running, so its outcome is the conditions' and the summary says it has no device yet). The conditions are still evaluated and `verdict` says what they would be; a rule that is not on does not run whatever they say, and its time clauses give no `nextFire` |
+| `summary` | the answer as a sentence. It also says when device and variable values are as read now while `at` was given, and when the snapshot that `switch` and `tripped` came from is stale |
 | `whenJson` | JSON text, a list with one object per `when` item (below) |
 | `conditionsJson` | JSON text, the `if` tree (calendar nodes: see below the table): each node has `path` (`if[1].any[0]`), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
 | `stepsJson` | JSON text, the `then` steps in order: `index`, `kind`, `description` and `wouldRun`. They are described, never run |
@@ -274,12 +275,12 @@ Each `whenJson` item has `index`, `kind`, `edgeTriggered` (always true) and `wat
   `calendar` conditions in `if` that must all hold (the top level, and plain `all` groups) would hold, looking at
   most 366 days ahead, with `nextCalendarFireReason`. The occurrence's own date is what counts, which is also how the
   engine judges a time firing's calendar conditions. It is empty, with a reason, when there is no calendar
-  condition, when one sits inside `any` or `not` (not worked out; `nextFire` still stands), when the automation is
-  disabled or tripped, when sun times cannot be read for a day that could match, or as `none in the next 366 days
+  condition, when one sits inside `any` or `not` (not worked out; `nextFire` still stands), when the rule is
+  not switched on or is tripped, when sun times cannot be read for a day that could match, or as `none in the next 366 days
   after <date>; it may hold later`, which is not "never" (never-holding items are refused when validated). Only
   calendar conditions are considered. When `if` has other conditions the reason says the date allows for the calendar
   only and the others are judged when it fires. `nextFire` is empty, with a `reason`,
-  when the automation is disabled or tripped, and when sunrise or sunset cannot be read for a day that could still
+  when the rule is not switched on or is tripped, and when sunrise or sunset cannot be read for a day that could still
   hold the next time (a past day that cannot be read is skipped; explain never guesses past one that could matter).
 - `interval`: `nextFire` is always empty. Where an interval is in its cycle is engine state, which explain does not
   read, so it gives no time rather than an invented one.
@@ -303,7 +304,7 @@ A worked example: a spec that is not loaded, asked about 17:00 with the house mo
 
 ```json
 {"ok": true, "error": "", "snapshotAt": "", "startedAt": "", "stale": false, "source": "spec",
- "id": "porch-evening", "name": "Porch light in the evening", "enabled": true, "tripped": false,
+ "id": "porch-evening", "name": "Porch light in the evening", "tripped": false,
  "at": "2026-12-07T17:00:00", "atAssumed": true, "verdict": "true", "wouldAct": true, "outcome": "would_run",
  "summary": "If one of its when clauses fired at 2026-12-07T17:00:00, its conditions would be true, so its 2 steps would run, in order. That is about the conditions only: whenJson says what would fire each when clause.",
  "whenJson": [{"index": 0, "kind": "device", "edgeTriggered": true, "watches": "device Porch light (5) state onState",
@@ -329,7 +330,8 @@ A worked example: a spec that is not loaded, asked about 17:00 with the house mo
 The plugin keeps the last 20 versions of each automation's spec, saved whenever a new text loads (so a file edited by
 hand is versioned too), and keeps them after the automation is deleted ([ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md),
 [running.md](running.md#kept-versions)). This action shows them. It works for an automation that is not loaded, which is
-how a deleted one is found again.
+how a deleted one is found again. Versions saved before 2026.9.0 hold the text as it was loaded, so they may contain an
+`enabled` line (the spec format no longer has that key): one put back as it stands will not load until the line is removed.
 
 Props: `id` (required: a loaded automation, or the id of a deleted one) and `number` (optional whole number of 1 or
 more: also return that version's text). An `id` that is not a valid automation id is refused before anything is read.

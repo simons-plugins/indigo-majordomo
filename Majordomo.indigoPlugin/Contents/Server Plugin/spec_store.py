@@ -35,7 +35,6 @@ class _Record:
         self.text: Optional[str] = None  # the text of the version that is loaded
         self.auto_id: Optional[str] = None  # the automation this file currently has loaded
         self.name = None
-        self.enabled = True
         self.verdict: list = []  # problems with the spec itself
         self.retry = False  # the only problems are lookup_failed: try again every scan
         self.unreadable: Optional[Problem] = None
@@ -79,8 +78,8 @@ class SpecStore:
     # -- what the plugin reports -------------------------------------------
 
     def loaded(self) -> dict:
-        """Automation id -> {"file", "name", "enabled"} for every automation this store has loaded."""
-        return {rec.auto_id: {"file": name, "name": rec.name, "enabled": rec.enabled}
+        """Automation id -> {"file", "name"} for every automation this store has loaded."""
+        return {rec.auto_id: {"file": name, "name": rec.name}
                 for name, rec in list(self._files.items()) if rec.auto_id}
 
     def loaded_texts(self) -> dict:
@@ -282,8 +281,8 @@ class SpecStore:
         self._problems.resolved(f"lookup:{name}", self._now)
         if rec.auto_id is None or rec.loaded_at is None:  # a replacement keeps the engine's trace history
             rec.loaded_at = self._now.astimezone().isoformat(timespec="seconds")
-        rec.auto_id, rec.name, rec.enabled, rec.text = spec["id"], spec["name"], spec.get("enabled", True), text
-        self._log.info(f"{name}: loaded automation {spec['id']!r}" + ("" if rec.enabled else " (disabled)"))
+        rec.auto_id, rec.name, rec.text = spec["id"], spec["name"], text
+        self._log.info(f"{name}: loaded automation {spec['id']!r}")
         if self._on_loaded:  # the engine has accepted it: the plugin may now record the rule and make its device
             self._callback("loaded", self._on_loaded, spec, text, self._now)
         self._changed()

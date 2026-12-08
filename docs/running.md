@@ -48,8 +48,8 @@ The folder is rescanned every 5 seconds, by modification time and size.
   abandon a run in progress and clear a runaway stop.
 - **Real change**: only that automation reloads. A reload keeps the state of every `when` item that is identical in
   the old and new file (its last value, a running `for` timer, the handled occurrences of a `time` item, the next
-  due point of an `every` item), as long as both versions are enabled; a changed item is seeded afresh. A reload
-  of a disabled or runaway-stopped version keeps nothing, and it clears a runaway stop.
+  due point of an `every` item), as long as both versions are switched on; a changed item is seeded afresh. A reload
+  of a switched-off or runaway-stopped version keeps nothing, and it clears a runaway stop.
 - **Unchanged file**: never reloaded.
 - **Deleted file**: its automation is removed once the file has been missing on two consecutive scans, so a save
   that deletes the file and writes it again does not unload it. A run in progress is abandoned, and the log says
@@ -104,7 +104,7 @@ everywhere.
   fallback only when the ledger has nothing for the rule. **An off is always accepted**: a person's switch-off is recorded
   whatever the device or spec is doing (unknown, disabled, failing, absent, being checked, a decision error) and survives
   recovery and a restart; only a switch **on** can be refused.
-* **The answer**: the rule runs only when its spec is loaded **and** enabled **and** the intent is on **and** the device is
+* **The answer**: the rule runs only when its spec is loaded **and** the intent is on **and** the device is
   present and enabled. The one exception is a rule that was running when devices arrived and whose device cannot be made
   yet (below). That answer is what the engine is told, what the device's status shows, what `status.json` says and what
   `list`, `get` and `explain` report: they cannot disagree.
@@ -113,7 +113,6 @@ everywhere.
 |---|---|---|---|
 | loaded | present, on | runs | `on` |
 | loaded | present, off | does not run | `off` (a person switched it off) or `waiting` (the plugin did) |
-| loaded, `enabled: false` | present, on | never runs | the relay is on and `status` is `on`, but its display text is `disabled` (not `on`: it is not running) |
 | loaded, tripped by the runaway breaker | present, on | stopped | `problem`, with the reason; switching the device off and on, or on again, restarts it |
 | loaded | present, disabled in Indigo | does not run | `problem`: its device is disabled (the device itself is not written while it is disabled; the replies and `status.json` say so) |
 | loaded | missing (deleted) | does not run, and the plugin does not make a new one | no device; a persistent problem; the menu item recreates it off |
@@ -136,17 +135,19 @@ lookup of its own device fails, the device list cannot be read, the step that de
 off and a persistent problem names the cause; it is tried again. The only rule that runs without a device is one that was
 present the first time this version started.
 
-**What on means.** A spec with `enabled: false` never runs, whatever the device says; the device shows "disabled"
-(not "on") so a person switching it on is not misled. A rule cannot switch a Majordomo automation device, its own or
+**What on means.** The device is a rule's only on/off: the spec has no switch of its own, so what the device shows is what
+the rule does. (A spec with an `enabled` key, of any value, does not load, as it has an unknown key: the file is reported as failing, and
+a version already running is taken out of the engine, as for any edit that stops validating. Its device shows `problem`
+until the line is removed; the rule then comes back `waiting`.) A rule cannot switch a Majordomo automation device, its own or
 another's, with a step (see "What a rule cannot do to the gate" below).
 
-**Status** (the display state): `on`, `off`, `waiting to be switched on`, `problem`. The relay's own display text, which a phone tile cuts at about 18 characters, is one short word: `on`, `off`, `waiting`, `problem`, or `disabled` for a device that is on whose spec says `enabled: false` (the rule is not running, so the text does not say `on`). Waiting is an off device that the
+**Status** (the display state): `on`, `off`, `waiting to be switched on`, `problem`. The relay's own display text, which a phone tile cuts at about 18 characters, is one short word: `on`, `off`, `waiting` or `problem`. Waiting is an off device that the
 plugin switched off (or created off) and nobody has switched on since; one a person switched off is plain `off`. The
 relay's on/off shows `on` only for a running or tripped-and-switched-on rule. Other states: `summary` (one plain-English
 line, such as "At 09:00 on weekdays: turn off Kitchen lights and Hall lights."; when a rule is long it is the part that
 says when that is cut, and the steps that control something are always kept: repeated log, notify and delay steps are
 written once ("write to the log (14 times)"), what is still left out is counted ("and 3 more steps"), and a plugin action
-names its device), `specEnabled`, `lastFired`, `lastResult`, `runCount` (written at most every 10
+names its device), `lastFired`, `lastResult`, `runCount` (written at most every 10
 seconds per rule, only for firings that started a run, and never blanked by a restart: the count carries on from the
 device's). Only values that changed are written, a failed write is retried, and a problem stays visible on the device
 (a state write clears an Indigo error state, so it is set again).
@@ -179,6 +180,28 @@ carrying the prefix, so none is renamed. A rename is written to the ledger entry
 ledger cannot be written, nothing is renamed and the problem is reported, and if the final write fails the next pass sees
 the device already has that name and records it instead of renaming again. The log line is `renamed the device of automation 'Xmas trees on' (xmas-trees-on) to 'Rule: Xmas trees on'`.
 The decision is [ADR-0005](adr/0005-automation-devices-carry-a-name-prefix.md).
+
+### Upgrading to 2026.9.0
+
+The spec format no longer has an `enabled` key (a rule's Indigo device is its only on/off, ADR-0008), and a file that still
+has it, with any value, is refused as an unknown key, so its rule does not load. Do this in order, on the old version,
+before installing 2026.9.0:
+
+1. For every rule whose file says `"enabled": false`, switch its Indigo device **off** first. (If you delete the line
+   first, the old version loads the rule as enabled while its device is still on, and a rule whose steps only log, notify
+   or delay keeps its state under the default "Changed automations" setting, so it would run.)
+2. Delete the `"enabled"` line from every spec file in the automations folder.
+3. Install 2026.9.0.
+
+What to expect: removing the line is a change of text, so the "Changed automations" setting decides what happens to a
+rule that was on. Under the default (switch off only if they now control devices), a rule that controls devices is
+switched off and waits to be switched on again, and a rule that only logs, notifies or delays stays on. Under "keep their
+state" every rule stays as it was; under "switch off" every rule that was on waits. A rule you switched off in step 1
+stays off. Switch a waiting rule on from its device when you are ready.
+
+Kept versions ([ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md)) saved before 2026.9.0 hold the
+text as it was loaded, so they contain the `enabled` line. A version restored as it stands will not load until the line is
+removed from it.
 
 ### The ledger, the first run and a lost ledger
 
@@ -307,7 +330,7 @@ written once more with `running` false. Fields:
 | `folder`, `folder_error` | the automations folder, and why it cannot be listed (null when it can) |
 | `problems` | the current persistent problems: `key`, `message`, `since`, `count`. A problem stays listed until it has stayed clear for 10 minutes, and one that comes back in that time continues the old entry |
 | `ignored_files` | files not loaded for a reason other than a problem in the spec: `file`, `reason` |
-| `automations` | per loaded automation: `file`, `enabled`, `switch` (`on`, `off`, `waiting`, `problem` or `none`: no device), `device_id` (0 for none), `plain_english` (the one-line summary), the engine's `summary` (kept and dropped trace counts, the last problem, whether it is tripped) and its last 10 traces. An entry that could not be built is `{"error": ...}` and the others are still written |
+| `automations` | per loaded automation: `file`, `switch` (`on`, `off`, `waiting`, `problem` or `none`: no device), `device_id` (0 for none), `plain_english` (the one-line summary), the engine's `summary` (kept and dropped trace counts, the last problem, whether it is tripped) and its last 10 traces. An entry that could not be built is `{"error": ...}` and the others are still written |
 | `failed_files` | files that failed to load: `file`, `since`, and the `problems` with their path in the spec |
 | `device_mismatches` | rules whose device is missing or whose spec is gone: `automation`, `name`, `problem`, `device_id` |
 
@@ -336,7 +359,7 @@ restart. See [dashboard.md](dashboard.md).
 
 ## Not built yet
 
-- Actions an AI agent can call to write, delete, enable or roll back an automation (the read-only ones, including the
+- Actions an AI agent can call to write, delete or roll back an automation (the read-only ones, including the
   `explain` dry run and `versions`, exist: see [agent-actions.md](agent-actions.md)).
 - A hard approval gate (a code the agent cannot read); the device switch is a soft gate.
 - The device safety policy (a deny list for locks, doors, alarms).

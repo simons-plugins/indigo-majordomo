@@ -12,6 +12,10 @@ from spec_validation import validate_spec
 from test_explain import (  # noqa: F401
     fails, full_spec, load_full, ok, tree, whens, world, loaded, clock, plugin, settle, write_spec, advance)
 
+from bridge_check import assert_envelope  # noqa: E402
+from test_agent_actions import call  # noqa: E402
+from test_automation_devices import add, device_rule, start, switch  # noqa: E402
+
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
@@ -397,6 +401,23 @@ def calendar_spec(**changes):
     return data
 
 
+@pytest.mark.parametrize("how", ["switched off", "waiting"])
+def test_a_rule_whose_device_is_not_on_has_no_next_calendar_fire_and_says_why(indigo, tmp_path, clock, how):
+    indigo.add_variable(9, "v", "x")
+    indigo.add_device(5, "Lamp")
+    p = start(indigo, tmp_path, clock, {"startMode": "on" if how == "switched off" else "off"})
+    data = device_rule("cal", when=[{"time": "09:00"}], **{"if": [{"calendar": {"weekday": ["weekdays"]}}]})
+    add(p, clock, "cal", data)
+    if how == "switched off":
+        first = json.loads(assert_envelope(call(p, indigo, "explain", id="cal"), True)["whenJson"])[0]
+        assert first["nextCalendarFire"] != ""  # on, it has one: the empty answer below is the switch's doing
+        switch(p, clock, indigo, "cal", "TurnOff")
+    advance(p, clock, 1, 2)
+    item = json.loads(assert_envelope(call(p, indigo, "explain", id="cal"), True)["whenJson"])[0]
+    assert item["nextCalendarFire"] == "" and how in item["nextCalendarFireReason"]
+    assert "so nothing fires it" in item["nextCalendarFireReason"]
+
+
 def test_explain_follows_the_hypothetical_day(world, indigo):
     monday = ok(world, indigo, spec=calendar_spec(), at="2026-12-07T09:00")
     saturday = ok(world, indigo, spec=calendar_spec(), at="2026-12-12T09:00")
@@ -462,8 +483,6 @@ def test_next_matching_fire_is_empty_with_a_reason_when_it_cannot_be_worked_out(
     assert "not" in whens(ok(world, indigo, spec=negated))[0]["nextCalendarFireReason"]
     none = whens(ok(world, indigo, spec=calendar_spec(**{"if": [{"variable": {"id": 9, "name": "v"}, "equals": "x"}]})))[0]
     assert none["nextCalendarFire"] == "" and "no calendar condition" in none["nextCalendarFireReason"]
-    off = whens(ok(world, indigo, spec=calendar_spec(enabled=False)))[0]
-    assert off["nextCalendarFire"] == "" and "disabled" in off["nextCalendarFireReason"]
     # other kinds of when item have no such field
     mixed = calendar_spec(when=[{"time": "09:00"}, {"every": "1h"}])
     assert "nextCalendarFire" not in whens(ok(world, indigo, spec=mixed))[1]

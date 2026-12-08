@@ -19,7 +19,7 @@ reads a clock: every entry point takes `now`.
 | `on_device_states(device_id, {state: value}, now)` | One device update changed these watched states, all at once. An automation fires at most once for the update, whichever of its `when` items match; the first matching item in spec order is the one in `fired_by`. A `for` hold that had already run its time is still a firing of its own. |
 | `on_variable(variable_id, value, now)` | A watched variable has (possibly) changed. |
 | `tick(now)` | Advance time: time and interval triggers, `for` timers, `delay` steps, queued runs. |
-| `watched()` | The device states and variables to subscribe to (enabled automations only). |
+| `watched()` | The device states and variables to subscribe to (switched-on automations only). |
 | `traces(id)` | The kept traces, oldest first. They are live: a running trace changes as the run goes on. |
 | `summary(id)` | `kept`, `dropped` (traces that fell off the ring, counted by outcome), `last_problem` (the latest `failed` or `engine_error` trace as a dict) and `tripped`, so a noisy automation cannot hide its own failure. `kept` plus the drops adds up to every trace recorded. |
 
@@ -36,7 +36,7 @@ of the list, a fresh event never overtakes an older one that is still waiting. A
 50 pending events are handled per outermost call; the rest wait for the next call. The
 list holds at most 200: on overflow the new event is dropped and one `engine_error`
 trace (pending list full, possible loop) is recorded on each automation watching it, at
-most once per automation per minute (a dropped tick is recorded on every enabled
+most once per automation per minute (a dropped tick is recorded on every switched-on
 automation).
 
 Only `on_device_state`, `on_variable`, `tick`, `load_automation` and
@@ -54,7 +54,7 @@ run is abandoned and its remaining steps do not run.
 counts, and a steady run every 2 seconds never trips) is tripped: one trace with outcome `tripped` says how many,
 its current and queued runs are abandoned, and it does nothing more (no firing, no trace per
 event) until `load_automation` is called for it again. `summary(id)["tripped"]` says so.
-A tripped automation keeps no state across the reload: like a disabled one it is seeded afresh, so
+A tripped automation keeps no state across the reload: like a switched-off one it is seeded afresh, so
 it neither fires nor loses what happened while it was stopped. `tripped` also counts as a problem
 outcome, so `summary(id)["last_problem"]` shows it. Other automations are unaffected. A self-triggering automation therefore stops after 30 runs
 and the pending list stops growing. This is the whole of loop protection for now; rate limits
@@ -137,12 +137,12 @@ A `for` comparison that already holds at load starts its timer at load, so it fi
 after **every** restart or reload while the condition keeps holding. That is by design:
 the engine cannot know how long it held before it was loaded.
 
-When an automation is **replaced** and both the old and the new version are enabled, a
+When an automation is **replaced** and both the old and the new version are switched on, a
 `when` item identical (dict equality) to one in the old spec keeps its state: a value
 item its previous value, phase and running timer, a `time` item its handled occurrences,
 an `every` item its next due point. Re-applying a spec with only its name changed 26
 minutes into a 30 minute hold still fires at 30 minutes. A changed item is seeded afresh.
-A **disabled** or **tripped** version keeps no state: enabling or reloading seeds from the world
+A **switched-off** or **tripped** version keeps no state: switching on or reloading seeds from the world
 again, so a timer restarts at that moment.
 
 ### `for`
@@ -179,7 +179,7 @@ twice, and if `now` is found more than a day earlier than the latest handled anc
 was corrected backwards) the handled anchors later than today are dropped so the real days
 fire. A tick sequence that skips more than a day does not look further back than yesterday.
 
-`"enabled": false` automations are loaded but watch nothing and fire nothing.
+A rule that is switched off is loaded but watches nothing and fires nothing (see "Switched on and off").
 
 ## Conditions
 
@@ -257,8 +257,8 @@ The steps run only when the result is **true**. False and unknown both mean
 
 Each loaded rule has a switch, the state of its Indigo device (see [running.md](running.md#automation-devices)). The
 engine only knows the flag. `Engine(world, switch_of)` asks `switch_of(automation_id)` each time a rule loads (the
-adapter keeps that answer); `set_switch(id, on, now)` changes it afterwards. A rule runs only when its spec is enabled
-**and** it is switched on.
+adapter keeps that answer); `set_switch(id, on, now)` changes it afterwards. A rule runs only when it is switched on; the spec has no
+switch of its own (it has no `enabled` key: a spec that carries one does not validate).
 
 - **Off.** The rule's current run and queued runs are abandoned (outcome `abandoned`, "switched off"), its triggers are not
   looked at, and it is not in `watched()`. Nothing is recorded for the changes and times that pass while it is off.
@@ -267,7 +267,7 @@ adapter keeps that answer); `set_switch(id, on, now)` changes it afterwards. A r
   while it was off does not fire late (and is not reported as `missed`); an `every` item counts from now; a `for` hold
   starts again; a runaway stop is cleared (as a reload clears it).
 - **Loading while off** (a rule whose device is off, at startup or after a reload) reads no baselines; the rule is seeded
-  when it is switched on. A reload keeps the identical `when` items' state only when both versions are on and enabled.
+  when it is switched on. A reload keeps the identical `when` items' state only when both versions are on.
 - `summary(id)` has `switched`, and `runs`: how many runs finished with outcome `ran`, counted beyond the 50 traces kept.
 
 ## Steps and modes
@@ -336,7 +336,7 @@ returned dict changes nothing in the engine or the loaded spec.
 
 - Take `now` under one lock of your own, so it never goes backwards between calls from different
   threads (the engine copes with a clock set back, but a reordered `now` is noise).
-- Reload only the automation whose spec changed. Any reload clears a trip and, for a disabled or
+- Reload only the automation whose spec changed. Any reload clears a trip and, for a switched-off or
   tripped version, its state.
 - Log every `tripped` and `engine_error` trace prominently: they mean an automation stopped or the
   engine failed, and nobody is watching the ring.

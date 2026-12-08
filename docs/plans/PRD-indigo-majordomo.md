@@ -71,7 +71,7 @@ what HA lacks: a confirmation gate, a device safety policy and rollback.
 One JSON document per automation. Small on purpose: no expression language,
 no embedded code in v1.
 
-- `id`, `name`, `description`, `enabled`
+- `id`, `name`, `description` (there is no `enabled` key: a rule's Indigo device is its only on/off, ADR-0008)
 - `when` (one or more, any fires it):
   - device state changes / becomes / crosses a threshold, with optional `for` duration
   - variable changes / becomes
@@ -123,10 +123,11 @@ the first real example, `examples/coffee-tank-refilled.json`.
 
 Each automation is a plugin device (a relay), created by the plugin in a device folder "Majordomo", named after the
 automation with a prefix (default "Rule: ", a setting; ADR-0005) and linked to its spec by the automation id in its props. Built in the device slice; see ADR-0004.
-- on/off is the switch: on means the rule may run. A rule runs only when its spec says `enabled` and its device is on.
+- on/off is the only switch: on means the rule may run, off means it does not. The spec has no `enabled` key
+  (ADR-0008; a file that has one does not load), so "paused" is recorded only in Indigo, on the device, and not in a rule's text or its kept versions.
 - a status with four values: on, off, waiting to be switched on, problem. "Waiting" is an off device the plugin
   itself switched off (or created off) and nobody has switched on since.
-- states: a one-line plain-English summary, `lastFired`, `lastResult`, `runCount`, whether the spec is enabled
+- states: a one-line plain-English summary, `lastFired`, `lastResult`, `runCount`
   (`consecutiveFailures` and unresolved-reference health are not built yet)
 - deleting the device stops the rule and the plugin reports the mismatch (log and `status.json`); the spec file is
   untouched and the device is not recreated by itself. A menu item recreates missing devices, off and waiting.
@@ -156,8 +157,10 @@ This is the selling point against HA, so it is a v1 requirement, not polish.
 Plugin actions, discoverable and callable today through mcp-lite's generic
 `list_plugin_actions` / `plugin_execute_action`, so v1 needs no mcp-lite change:
 
-`list`, `get`, `validate`, `apply`, `delete`, `enable`, `explain`, `traces`,
+`list`, `get`, `validate`, `apply`, `delete`, `explain`, `traces`,
 `versions`, `rollback`, `spec_reference`.
+
+There is no `enable` action: a rule is switched on and off through its Indigo device (section 7, ADR-0008).
 
 Constraints already known in this workspace:
 - An action's return value must use keys that are valid XML names, or the
@@ -206,7 +209,7 @@ version wait for the write actions (M4).
 - **M2** Agent surface (§9), explain, versions, rollback. The read-only actions and the dry run are built.
 - **M2b** Each automation as an Indigo device, with start-mode settings and a plain-English summary (§7, ADR-0004).
 - **M3** A read-only dashboard (§11). Built.
-- **M4** Write actions (`apply`, `delete`, `enable`, `versions`, `rollback`), validated at one boundary.
+- **M4** Write actions (`apply`, `delete`, `versions`, `rollback`), validated at one boundary.
 - **M5** The safety policy and the hard approval gate (§8).
 
 ## 13. Open questions

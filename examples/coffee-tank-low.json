@@ -2,7 +2,6 @@
   "id": "coffee-tank-low",
   "name": "Coffee machine tank low",
   "description": "Push to my phone when the espresso machine's tank is 30 percent from empty (70 percent used).",
-  "enabled": true,
   "when": [
     { "device": { "id": 542294765, "name": "Lelit Bianca monitor" }, "state": "tankPercentUsed", "at_least": 70 }
   ],

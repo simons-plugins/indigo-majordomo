@@ -2,7 +2,6 @@
   "id": "porch-light-evening",
   "name": "Porch light in the evening",
   "description": "Porch light on 20 minutes before sunset, at 40 percent, if someone is home or guests are staying, and not in holiday mode.",
-  "enabled": true,
   "when": [
     { "time": "sunset-20m" }
   ],

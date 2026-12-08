@@ -89,9 +89,10 @@ def leaf(n):
     return {"variable": {"id": n, "name": f"v{n}"}, "equals": "a"}
 
 
-def engine_with(data, now=None, world=None):
+def engine_with(data, now=None, world=None, switch_of=None):
+    """`switch_of(automation_id)` is the rule's Indigo device being on (the default: on)."""
     world = world or FakeWorld()
-    engine = Engine(world)
+    engine = Engine(world, switch_of=switch_of)
     engine.load_automation(data, now or at())
     return engine, world
 

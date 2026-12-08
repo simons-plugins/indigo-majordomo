@@ -2,7 +2,6 @@
   "id": "coffee-tank-refilled",
   "name": "Coffee machine tank refilled",
   "description": "Push to my phone when the espresso machine's tank has been refilled. The monitor resets its pump-seconds counter to 0 on a refill.",
-  "enabled": true,
   "when": [
     { "device": { "id": 542294765, "name": "Lelit Bianca monitor" }, "state": "pumpSecondsSinceRefill", "becomes": 0 }
   ],

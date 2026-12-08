@@ -29,9 +29,9 @@ def snapshot(entries=(), failed=(), first=True):
                     problems=(), pending_files=(), first_scan_done=first)
 
 
-def entry(rule_id, name=None, switch="on", enabled=True, spec=None, error=""):
+def entry(rule_id, name=None, switch="on", spec=None, error=""):
     spec = dict(spec or SPEC, id=rule_id)
-    return Entry(id=rule_id, name=name or rule_id, enabled=enabled, file=f"{rule_id}.json", spec_text=json.dumps(spec),
+    return Entry(id=rule_id, name=name or rule_id, file=f"{rule_id}.json", spec_text=json.dumps(spec),
                  switch=switch, summary_line=f"summary of {rule_id}", error=error)
 
 
@@ -61,14 +61,14 @@ def names_of(doc):
 # -- ordering, counting ---------------------------------------------------------------------------------------------
 
 
-def test_rules_are_ordered_problem_waiting_off_disabled_then_running_by_most_recent_run():
+def test_rules_are_ordered_problem_waiting_off_then_running_by_most_recent_run():
     entries = [entry("on_old", "On old"), entry("on_new", "On new"), entry("on_never", "On never"),
-               entry("dis", "Disabled", enabled=False), entry("off", "Off", switch="off"),
+               entry("off", "Off", switch="off"),
                entry("wait", "Waiting", switch="waiting"), entry("bad", "Bad", switch="problem")]
     records = [record("on_new", minute=30), record("on_old", minute=10)]
     doc = build(entries, records)
-    assert names_of(doc) == ["Bad", "Waiting", "Off", "Disabled", "On new", "On old", "On never"]
-    assert [r["status"] for r in doc["rules"]] == ["problem", "waiting", "off", "disabled", "on", "on", "on"]
+    assert names_of(doc) == ["Bad", "Waiting", "Off", "On new", "On old", "On never"]
+    assert [r["status"] for r in doc["rules"]] == ["problem", "waiting", "off", "on", "on", "on"]
 
 
 def test_a_failed_run_counts_as_the_most_recent_run_and_a_did_nothing_row_does_not():
@@ -102,9 +102,16 @@ def test_plugin_problems_are_a_banner_row_and_listed():
     assert doc["plugin_problems"] == [{"key": "k", "message": "it broke", "since": "t"}]
 
 
-def test_off_and_disabled_both_count_as_off_in_the_headline():
-    doc = build([entry("a"), entry("b", switch="off"), entry("c", enabled=False)])
+def test_off_counts_as_off_in_the_headline_and_there_is_no_disabled_status():
+    doc = build([entry("a"), entry("b", switch="off"), entry("c", switch="off")])
     assert doc["headline"] == "3 rules · 1 on · 2 off"
+    assert "disabled" not in doc["counts"] and "disabled" not in dashboard.STATUSES
+
+
+def test_a_rule_running_without_a_device_is_on_and_counts_as_on():
+    doc = build([entry("a", switch="on_no_device"), entry("b", switch="off")])
+    assert [r["status"] for r in doc["rules"]] == ["off", "on"] and doc["counts"]["on"] == 1
+    assert doc["headline"] == "2 rules · 1 on · 1 off"
 
 
 def test_the_stopped_flag_and_version_fields():
@@ -690,7 +697,7 @@ def test_plugin_action_settings_are_hidden_everywhere_in_the_file_but_their_name
 
 def test_a_spec_with_no_action_settings_has_no_hidden_note_and_a_spec_that_will_not_parse_is_not_shown_raw():
     assert build([entry("r")])["rules"][0]["spec_note"] == ""
-    broken = Entry(id="r", name="R", enabled=True, file="r.json", spec_text='{"props": {"k": "SECRET"', switch="on")
+    broken = Entry(id="r", name="R", file="r.json", spec_text='{"props": {"k": "SECRET"', switch="on")
     rule = build([broken])["rules"][0]
     assert rule["spec"] == "" and "SECRET" not in json.dumps(rule) and rule["spec_note"]
 

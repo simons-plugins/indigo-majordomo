@@ -56,7 +56,6 @@ class Entry:
 
     id: str
     name: str
-    enabled: bool
     file: str
     error: str = ""
     loaded_at: str = ""  # when this automation's trace history began
@@ -111,14 +110,14 @@ def _entry(auto_id: str, info: dict, text: str, loaded_at: str, engine, cache: T
         traces = engine.traces(auto_id)  # the engine's own objects: copied to text here, never kept
         texts = tuple(cache.text(t) for t in traces)
         return Entry(
-            id=auto_id, name=info["name"], enabled=info["enabled"], file=info["file"], loaded_at=loaded_at,
+            id=auto_id, name=info["name"], file=info["file"], loaded_at=loaded_at,
             tripped=bool(summary["tripped"]), kept=int(summary["kept"]),
             dropped=tuple(sorted((str(k), int(v)) for k, v in summary["dropped"].items())),
             last_problem=_outcome(summary["last_problem"]), last_trace=_outcome(traces[-1] if traces else None),
             spec_text=text, traces=texts, switch=device.get("switch", "none"),
             device_id=int(device.get("deviceId", 0)), summary_line=device.get("summary", ""))
     except Exception as exc:  # one automation that cannot be read must not hide the others
-        return Entry(id=auto_id, name=info["name"], enabled=info["enabled"], file=info["file"], loaded_at=loaded_at,
+        return Entry(id=auto_id, name=info["name"], file=info["file"], loaded_at=loaded_at,
                      switch=device.get("switch", "none"), device_id=int(device.get("deviceId", 0)),
                      summary_line=device.get("summary", ""), error=f"this automation could not be read just now: {type(exc).__name__}: {exc}")
 

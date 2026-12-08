@@ -14,14 +14,13 @@
   }
  ],
  "counts": {
-  "disabled": 1,
   "off": 1,
-  "on": 3,
+  "on": 4,
   "problem": 1,
   "total": 7,
   "waiting": 1
  },
- "headline": "7 rules \u00b7 3 on \u00b7 2 off \u00b7 1 waiting \u00b7 1 problem",
+ "headline": "7 rules \u00b7 4 on \u00b7 1 off \u00b7 1 waiting \u00b7 1 problem",
  "history_lost": null,
  "plugin_problems": [],
  "plugin_version": "2026.7.0",
@@ -583,33 +582,6 @@
   },
   {
    "description": {
-    "only_if": [],
-    "steps": [
-     "set Hall light to 20%"
-    ],
-    "when": [
-     "at 22:00"
-    ]
-   },
-   "description_note": "",
-   "id": "hall-night-light",
-   "last_check": null,
-   "last_failure": null,
-   "last_run": null,
-   "name": "Hall night light",
-   "problem": "",
-   "runs": [],
-   "runs_kept": 0,
-   "runs_note": "",
-   "runs_total": 0,
-   "spec": "{\n  \"id\": \"hall-night-light\",\n  \"name\": \"Hall night light\",\n  \"enabled\": false,\n  \"when\": [\n    {\n      \"time\": \"22:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 240,\n        \"name\": \"Hall light\"\n      },\n      \"brightness\": 20\n    }\n  ]\n}",
-   "spec_note": "",
-   "status": "disabled",
-   "summary": "At 22:00: set Hall light to 20%.",
-   "tracked_since": "2026-12-05T09:00:00+00:00"
-  },
-  {
-   "description": {
     "only_if": [
      "the sun is down",
      "variable house_mode is 'home'"
@@ -953,6 +925,33 @@
    "spec_note": "",
    "status": "on",
    "summary": "When Coffee machine waterLevel goes below 20: send a notification.",
+   "tracked_since": "2026-12-05T09:00:00+00:00"
+  },
+  {
+   "description": {
+    "only_if": [],
+    "steps": [
+     "set Hall light to 20%"
+    ],
+    "when": [
+     "at 22:00"
+    ]
+   },
+   "description_note": "",
+   "id": "hall-night-light",
+   "last_check": null,
+   "last_failure": null,
+   "last_run": null,
+   "name": "Hall night light",
+   "problem": "",
+   "runs": [],
+   "runs_kept": 0,
+   "runs_note": "",
+   "runs_total": 0,
+   "spec": "{\n  \"id\": \"hall-night-light\",\n  \"name\": \"Hall night light\",\n  \"when\": [\n    {\n      \"time\": \"22:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 240,\n        \"name\": \"Hall light\"\n      },\n      \"brightness\": 20\n    }\n  ]\n}",
+   "spec_note": "",
+   "status": "on",
+   "summary": "At 22:00: set Hall light to 20%.",
    "tracked_since": "2026-12-05T09:00:00+00:00"
   }
  ],

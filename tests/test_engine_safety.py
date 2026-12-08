@@ -25,35 +25,64 @@ class RecordingWorld(FakeWorld):
         return super().sun_times(day)
 
 
-# ---- enabling and replacing ---------------------------------------------------------------
+# ---- switching on and replacing ------------------------------------------------------------
 
 
-def test_a_disabled_version_keeps_no_state_so_a_repeat_event_after_enabling_does_not_fire():
+def switches(**on):
+    """A `switch_of` for the engine: the Indigo device's on/off per rule id (on unless said); change the dict to flip it."""
+    return on, lambda auto_id: on.get(auto_id, True)
+
+
+
+def test_a_version_loaded_switched_off_keeps_no_state_so_a_repeat_event_after_switching_on_does_not_fire():
     item = {"device": DEV, "state": "onOffState", "becomes": "on"}
     world = FakeWorld()
     world.devices[(1, "onOffState")] = "off"
-    engine, _ = engine_with(spec([item]), world=world, now=at(12))
+    state, switch_of = switches()
+    engine, _ = engine_with(spec([item]), world=world, now=at(12), switch_of=switch_of)
     engine.on_device_state(1, "onOffState", "off", at(12, 1))
-    engine.load_automation(spec([item], enabled=False), at(12, 2))
-    world.devices[(1, "onOffState")] = "on"  # turned on while disabled
-    engine.load_automation(spec([item], enabled=True), at(13))
+    state["t"] = False
+    engine.load_automation(spec([item]), at(12, 2))
+    world.devices[(1, "onOffState")] = "on"  # turned on while switched off
+    state["t"] = True
+    engine.load_automation(spec([item]), at(13))
     engine.on_device_state(1, "onOffState", "on", at(13, 5))
     assert outcomes(engine) == []
 
 
-def test_enabling_a_disabled_automation_seeds_baselines_so_the_next_change_fires():
+def test_a_version_switched_off_with_set_switch_carries_its_stale_baseline_into_no_reload():
+    item = {"device": DEV, "state": "onOffState", "becomes": "on"}
+    world = FakeWorld()
+    world.devices[(1, "onOffState")] = "off"
+    state, switch_of = switches()
+    engine, _ = engine_with(spec([item]), world=world, now=at(12), switch_of=switch_of)
+    engine.set_switch("t", False, at(12, 1))  # it was running with baseline "off"; now switched off, baseline stale
+    world.devices[(1, "onOffState")] = "on"  # turned on while it was off
+    state["t"] = True  # its device is on again when the file reloads
+    engine.load_automation(spec([item]), at(12, 2))
+    engine.on_device_state(1, "onOffState", "on", at(12, 3))
+    assert outcomes(engine) == []  # the stale "off" was not carried: "on" is the baseline now, not a change
+
+
+def test_loading_a_switched_off_automation_on_seeds_baselines_so_the_next_change_fires():
     world = FakeWorld(temp=1)
-    engine, _ = engine_with(spec([temp(above=5)], enabled=False), world=world)
+    state, switch_of = switches(t=False)
+    engine, _ = engine_with(spec([temp(above=5)]), world=world, switch_of=switch_of)
+    assert engine.summary("t")["switched"] is False  # the first load really was switched off
+    state["t"] = True
     engine.load_automation(spec([temp(above=5)]), at(12, 1))
     engine.on_device_state(1, "temp", 9, at(12, 2))  # a change from the seed, not a first value
     assert outcomes(engine) == ["ran"]
 
 
-def test_a_for_timer_does_not_survive_disabling_and_starts_again_when_enabled():
+def test_a_for_timer_does_not_survive_switching_off_and_starts_again_when_switched_on():
     item = temp(above=25, **{"for": "30m"})
     world = FakeWorld(temp=30)
-    engine, _ = engine_with(spec([item]), world=world, now=at(10))
-    engine.load_automation(spec([item], enabled=False), at(10, 5))
+    state, switch_of = switches()
+    engine, _ = engine_with(spec([item]), world=world, now=at(10), switch_of=switch_of)
+    state["t"] = False
+    engine.load_automation(spec([item]), at(10, 5))
+    state["t"] = True
     engine.load_automation(spec([item]), at(11, 55))
     engine.tick(at(11, 56))
     engine.tick(at(12, 24, 59))
@@ -62,11 +91,11 @@ def test_a_for_timer_does_not_survive_disabling_and_starts_again_when_enabled():
     assert engine.traces("t")[0].fired_by["since"] == at(11, 55).isoformat()
 
 
-def test_a_disabled_automation_makes_no_world_reads_at_load():
+def test_a_switched_off_automation_makes_no_world_reads_at_load():
     world = RecordingWorld(temp=1, var="x")
     items = [temp(above=5), {"variable": VAR, "changes": True}, {"time": "sunset"}, {"every": "1m"}]
-    engine, _ = engine_with(spec(items, enabled=False), world=world)
-    engine.load_automation(spec(items, enabled=False, name="again"), at(12, 1))
+    engine, _ = engine_with(spec(items), world=world, switch_of=lambda auto_id: False)
+    engine.load_automation(spec(items, name="again"), at(12, 1))
     assert world.reads == []
 
 
@@ -264,15 +293,19 @@ def test_thirty_runs_in_a_minute_are_fine_and_the_window_slides():
     assert "tripped" not in outcomes(engine)
 
 
-def test_enabling_starts_time_and_interval_items_afresh_from_the_enabling_time():
-    engine, world = engine_with(spec([{"every": "10m"}], enabled=False), now=at(12, 0, 0))
+def test_loading_switched_on_starts_time_and_interval_items_afresh_from_the_loading_time():
+    state, switch_of = switches(t=False)
+    engine, world = engine_with(spec([{"every": "10m"}]), now=at(12, 0, 0), switch_of=switch_of)
+    state["t"] = True
     engine.load_automation(spec([{"every": "10m"}]), at(12, 7, 0))
     engine.tick(at(12, 10, 0))
     assert engine.traces("t") == []
     engine.tick(at(12, 17, 0))
     assert outcomes(engine) == ["ran"]
 
-    engine, world = engine_with(spec([{"time": "15:00"}], enabled=False), now=at(12))
+    state, switch_of = switches(t=False)
+    engine, world = engine_with(spec([{"time": "15:00"}]), now=at(12), switch_of=switch_of)
+    state["t"] = True
     engine.load_automation(spec([{"time": "15:00"}]), at(15, 5))
     engine.tick(at(15, 6))
     assert outcomes(engine) == ["missed"] and world.executed == []
@@ -386,7 +419,7 @@ def burst_world(count, then_tick=False):
     """`loop` sends `count` events for variable 2 (and perhaps a tick) from one step; `t` watches variable 2."""
     world = FakeWorld(var="0")
     world.variables[9] = "0"
-    engine = Engine(world)
+    engine = Engine(world, switch_of=lambda auto_id: auto_id != "off")
 
     def burst(step):
         for _ in range(count):
@@ -399,7 +432,7 @@ def burst_world(count, then_tick=False):
                                 id="loop"), at(12))
     engine.load_automation(spec([{"variable": VAR, "above": 50}], id="t"), at(12))
     engine.load_automation(spec([{"every": "1h"}], id="other"), at(12))
-    engine.load_automation(spec([{"every": "1h"}], id="off", enabled=False), at(12))
+    engine.load_automation(spec([{"every": "1h"}], id="off"), at(12))  # its device is off
     return engine
 
 
@@ -416,7 +449,7 @@ def test_the_pending_cap_is_exactly_200_one_over_drops_one_event_and_says_so():
     assert len(errors_of(engine, "t")) == 1 and errors_of(engine, "loop") == []
 
 
-def test_a_tick_dropped_on_overflow_is_recorded_on_every_enabled_automation():
+def test_a_tick_dropped_on_overflow_is_recorded_on_every_switched_on_automation():
     engine = burst_world(200, then_tick=True)
     engine.on_variable(9, "1", at(12, 0, 1))
     for automation_id in ("loop", "t", "other"):

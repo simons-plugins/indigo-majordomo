@@ -25,11 +25,11 @@ def test_invalid_spec_is_refused_and_nothing_is_loaded():
         engine.traces("t")
 
 
-def test_watched_lists_enabled_automations_only():
-    engine = Engine(FakeWorld())
+def test_watched_lists_switched_on_automations_only():
+    engine = Engine(FakeWorld(), switch_of=lambda auto_id: auto_id != "off")
     engine.load_automation(spec([temp(above=1), {"variable": VAR, "becomes": "x"}, {"every": "1m"}]), at())
     engine.load_automation(spec([{"device": {"id": 9, "name": "Off"}, "state": "s", "changes": True}],
-                                id="off", enabled=False), at())
+                                id="off"), at())
     watched = engine.watched()
     assert watched.device_states == {(1, "temp")}
     assert watched.variables == {2}
@@ -47,9 +47,9 @@ def test_remove_stops_events_and_unknown_id_raises():
         engine.summary("t")
 
 
-def test_disabled_automation_does_nothing_and_reads_nothing_at_load():
+def test_a_switched_off_automation_does_nothing_and_reads_nothing_at_load():
     world = FakeWorld(temp=1)
-    engine, world = engine_with(spec([temp(above=5), {"every": "1m"}], enabled=False), world=world)
+    engine, world = engine_with(spec([temp(above=5), {"every": "1m"}]), world=world, switch_of=lambda auto_id: False)
     feed(engine, [1, 9])
     engine.tick(at(12, 5))
     assert engine.traces("t") == [] and world.executed == []

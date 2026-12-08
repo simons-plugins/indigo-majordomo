@@ -13,5 +13,6 @@ An Accepted ADR is never edited; a new ADR supersedes it.
 * [ADR-0005](0005-automation-devices-carry-a-name-prefix.md) - Automation devices carry a name prefix (accepted; amends the naming in ADR-0004)
 * [ADR-0006](0006-dashboard-is-a-static-page-fed-by-a-data-file.md) - The dashboard is a static page fed by a data file the plugin writes (accepted)
 * [ADR-0007](0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md) - The plugin keeps previous versions of each spec itself, as plain files (accepted)
+* [ADR-0008](0008-the-device-is-a-rules-only-switch.md) - A rule's Indigo device is its only switch; the spec's enabled field is removed (accepted; amends the "both must be on" rule in ADR-0004)
 
 <!-- adrlogstop -->

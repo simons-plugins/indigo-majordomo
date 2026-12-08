@@ -31,8 +31,8 @@ MAX_SPEC_CHARS = 20000  # characters of a rule's spec file shown
 MAX_DESCRIPTION_ITEMS = 30  # lines in each part of a rule's description
 MAX_PROBLEMS = 20  # plugin problems listed
 
-STATUSES = ("on", "off", "waiting", "problem", "disabled")
-NOT_RUNNING_ORDER = {"problem": 0, "waiting": 1, "off": 2, "disabled": 3}
+STATUSES = ("on", "off", "waiting", "problem")
+NOT_RUNNING_ORDER = {"problem": 0, "waiting": 1, "off": 2}
 VERDICTS = ("true", "false", "unknown")
 
 FAILED_OUTCOMES = ("failed", "engine_error", "tripped")
@@ -233,11 +233,11 @@ def make_row(record: dict) -> dict:
 # -- rules ---------------------------------------------------------------------------------------------------------
 
 
-def _status(switch: str, problem: str, spec_enabled: bool) -> str:
+def _status(switch: str, problem: str) -> str:
     if problem or switch == "problem":
         return "problem"
     if switch in ("on", "on_no_device"):
-        return "on" if spec_enabled else "disabled"
+        return "on"
     if switch == "waiting":
         return "waiting"
     return "off"
@@ -337,7 +337,7 @@ def _rule(rule_id: str, entry, device: dict, name: str, failed: dict, records: l
     spec = _parse(entry.spec_text) if entry is not None else None
     problem = device.get("problem") or (entry.error if entry is not None else "")
     switch = device.get("switch") or (entry.switch if entry is not None else "none")
-    status = _status(switch, problem, entry.enabled if entry is not None else True)
+    status = _status(switch, problem)
     summary = device.get("summary") or (entry.summary_line if entry is not None else "")
     if not summary and spec:
         try:
@@ -389,8 +389,7 @@ def _headline(counts: dict) -> str:
     if not counts["total"]:
         return "No rules yet"
     parts = [_plural(counts["total"], "rule", "rules"), f"{counts['on']} on"]
-    not_running = counts["off"] + counts["disabled"]
-    for number, word in ((not_running, "off"), (counts["waiting"], "waiting"), (counts["problem"], "problem")):
+    for number, word in ((counts["off"], "off"), (counts["waiting"], "waiting"), (counts["problem"], "problem")):
         if number:
             parts.append(f"{number} {word}")
     return " · ".join(parts)

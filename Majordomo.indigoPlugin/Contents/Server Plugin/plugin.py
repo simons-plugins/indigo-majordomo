@@ -247,8 +247,6 @@ class Plugin(indigo.PluginBase):
 
     def _include_spec(self, spec):
         """Start watching a spec's items before the engine reads its baseline, so nothing in between is filtered."""
-        if not spec.get("enabled", True):
-            return
         devices = dict(self._watch[0]) if self._watch else {}
         variables = set(self._watch[1]) if self._watch else set()
         for item in spec["when"]:
@@ -555,7 +553,7 @@ class Plugin(indigo.PluginBase):
         for auto_id, info in sorted(self.store.loaded().items()):
             try:
                 automations[auto_id] = {
-                    "file": info["file"], "enabled": info["enabled"], "summary": self.engine.summary(auto_id),
+                    "file": info["file"], "summary": self.engine.summary(auto_id),
                     "switch": view.get(auto_id, {}).get("switch", "none"),
                     "device_id": view.get(auto_id, {}).get("deviceId", 0),
                     "plain_english": view.get(auto_id, {}).get("summary", ""),

@@ -409,20 +409,103 @@ def test_toggle_switches_the_other_way_and_a_person_switching_a_waiting_rule_on_
     assert status(indigo, "r") == "off"  # off by a person: not "waiting"
 
 
-def test_a_spec_with_enabled_false_never_runs_whatever_the_device_says_and_the_device_shows_it(indigo, tmp_path, clock, caplog):
+def test_a_spec_without_enabled_runs_when_its_device_is_on_and_not_when_it_is_off(indigo, tmp_path, clock):
     p = start(indigo, tmp_path, clock, {"startMode": "on"})
-    add(p, clock, "r", log_rule("r", enabled=False))
-    dev = device_of(indigo, "r")
-    assert dev.states["onOffState"] is True and dev.states["specEnabled"] is False
-    ui = [w for w in indigo.state_writes if w[1][0] == "onOffState"][-1][2][0]["uiValue"]
-    assert ui == "disabled"  # not "on...": it is not running; the real value and the status stay on
+    add(p, clock, "r", log_rule("r"))
+    assert status(indigo, "r") == "on"
     fire(p, clock)
-    assert not ran(p, "r") and p.engine.watched().variables == frozenset()
+    assert len(ran(p, "r")) == 1
     switch(p, clock, indigo, "r", "TurnOff")
-    caplog.set_level("INFO")
-    switch(p, clock, indigo, "r", "TurnOn")
+    fire(p, clock, "c", "b")
+    assert len(ran(p, "r")) == 1  # the device is the only switch: off stops it
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_new_spec_with_an_enabled_key_is_refused_as_an_unknown_key_and_gets_no_device(indigo, tmp_path, clock, caplog,
+                                                                                        flag):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r", enabled=flag))
+    assert device_of(indigo, "r") is None and "r" not in p.store.loaded()
+    failed = call(p, indigo, "list")["failedFiles"]
+    assert [f["file"] for f in failed] == ["r.json"]
+    message = failed[0]["problems"][0]["message"]
+    assert failed[0]["problems"][0]["path"] == "enabled" and message.startswith("unknown key 'enabled'")
+    assert "unknown key 'enabled'" in caplog.text  # the author is told in the log too
+
+
+def test_a_running_rule_edited_to_add_an_enabled_line_stops_and_is_reported_never_left_running(indigo, tmp_path, clock):
+    """The honest-failure case: the author believes they paused the rule. A file that no longer validates takes the
+    old version out of the engine (the store's rule for every invalid edit), so it cannot go on running; its device
+    says problem and the file is listed as failing with the reason. Any value of the line does it (an unknown key)."""
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    fire(p, clock)
+    assert len(ran(p, "r")) == 1
+    add(p, clock, "r", log_rule("r", enabled=True))
+    assert "r" not in p.store.loaded()  # not in the engine
+    with pytest.raises(KeyError):
+        p.engine.traces("r")
+    fire(p, clock, "c", "b")  # a trigger event arrives: nothing runs it
+    assert status(indigo, "r") == "problem"
+    dev = device_of(indigo, "r")
+    assert dev is not None  # the device is kept: triggers and control pages may refer to it
+    reasons = [x["message"] for x in p.problems.current()]
+    assert any("r" in m for m in reasons)
+    failed = call(p, indigo, "list")["failedFiles"]
+    assert failed[0]["file"] == "r.json" and "unknown key 'enabled'" in failed[0]["problems"][0]["message"]
+    assert not call(p, indigo, "list")["automations"]
+    # the author takes the line out: the rule loads again, and (as after any failed edit) waits to be switched on
+    add(p, clock, "r", log_rule("r"))
+    assert "r" in p.store.loaded() and status(indigo, "r") == "waiting"
     fire(p, clock, "d", "c")
-    assert not ran(p, "r") and "enabled: false" in caplog.text
+    assert not ran(p, "r")  # waiting does not run (and the engine began a fresh history)
+
+
+def test_upgrade_a_restart_with_an_existing_on_device_and_a_file_still_carrying_enabled_true_fails_it_honestly(
+        indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    dev = device_of(indigo, "r")
+    assert dev.states["onOffState"] is True and status(indigo, "r") == "on"
+    text = json.dumps(log_rule("r", enabled=True))  # the file as the previous version left it
+    (folder_of(tmp_path) / "r.json").write_text(text)
+    p2 = new_plugin(indigo, tmp_path, clock, {})  # the restart after installing the new version
+    settle(p2, clock)
+    assert status(indigo, "r") == "problem"
+    assert dev.states["onOffState"] is False and dev.errorState  # not showing on, and the reason is set
+    failed = call(p2, indigo, "list")["failedFiles"]
+    assert [f["file"] for f in failed] == ["r.json"] and failed[0]["problems"][0]["path"] == "enabled"
+    assert not call(p2, indigo, "list")["automations"] and "r" not in p2.store.loaded()
+    fire(p2, clock)
+    with pytest.raises(KeyError):
+        p2.engine.traces("r")  # nothing is loaded, so nothing ran
+    (folder_of(tmp_path) / "r.json").write_text(json.dumps(log_rule("r")))  # the line is taken out
+    settle(p2, clock)
+    assert status(indigo, "r") == "waiting" and dev.errorState == ""
+    fire(p2, clock, "d", "c")
+    assert not ran(p2, "r")
+
+
+def test_a_device_that_still_carries_the_retired_specenabled_state_starts_cleanly(indigo, tmp_path, clock, caplog):
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    dev = device_of(indigo, "r")
+    dev.states._data["specEnabled"] = True  # a device made by the previous version
+    before = len(indigo.state_writes)
+    p2 = new_plugin(indigo, tmp_path, clock, {})
+    settle(p2, clock)
+    p2.deviceStartComm(dev)
+    advance(p2, clock, 0.2)
+    assert dev.id in indigo.state_list_refreshes  # the server re-reads the state list, which no longer has it
+    switch(p2, clock, indigo, "r", "TurnOff")
+    switch(p2, clock, indigo, "r", "TurnOn")
+    written = {k for w in indigo.state_writes[before:] for k in w[1]}
+    assert "specEnabled" not in written and "onOffState" in written
+    assert status(indigo, "r") == "on" and dev.errorState == ""
+    assert "specEnabled" not in caplog.text
+    assert [r.getMessage() for r in caplog.records if r.levelname in ("ERROR", "WARNING")] == []
+    fire(p2, clock)
+    assert len(ran(p2, "r")) == 1
 
 
 def test_the_switch_callback_only_enqueues_and_touches_nothing_else(indigo, tmp_path, clock):
@@ -706,7 +789,7 @@ def test_devices_xml_declares_valid_state_ids_and_a_display_state_and_forbids_us
     device = root.find("Device")
     assert device.get("type") == "relay" and device.get("allowUserCreation") == "false"
     ids = [s.get("id") for s in device.iter("State")]
-    assert ids == ["status", "summary", "specEnabled", "lastFired", "lastResult", "runCount"]
+    assert ids == ["status", "summary", "lastFired", "lastResult", "runCount"]
     assert all(re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", i) for i in ids)  # camelCase ASCII, no underscore
     assert device.findtext("UiDisplayStateId") in ids
     options = [o.text for o in device.iter("Option")]

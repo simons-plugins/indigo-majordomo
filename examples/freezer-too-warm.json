@@ -2,7 +2,6 @@
   "id": "freezer-too-warm",
   "name": "Freezer too warm",
   "description": "Alert if the garage freezer is above -12 for 30 minutes, and run the existing 'Freezer alarm' action group.",
-  "enabled": true,
   "when": [
     { "device": { "id": 1300000007, "name": "Garage freezer sensor" }, "state": "temperature", "above": -12, "for": "30m" }
   ],
