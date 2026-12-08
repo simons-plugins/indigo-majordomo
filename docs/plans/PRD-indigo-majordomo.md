@@ -214,7 +214,8 @@ version wait for the write actions (M4).
 1. Vocabulary: call each automation a "standing order" in the UI and docs, or keep "automation".
 2. Approval starts as the soft gate of ADR-0004 (the device switch, with settings for which rules start off). Whether
    to add a hard gate (a one-time code sent to the phone) once notify routes exist is open.
-3. Whether the spec folder should be a git repository the plugin commits to.
+3. ~~Whether the spec folder should be a git repository the plugin commits to.~~ Resolved by ADR-0007: no. The plugin
+   keeps the last 20 versions of each spec itself, as plain files.
 4. Notification: which plugin action is the default (Pushover, dom.io push).
 5. Whether to offer an import that reads an existing native trigger's decoded
    contents (via mcp-lite) and proposes an equivalent spec.

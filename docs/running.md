@@ -240,6 +240,25 @@ fifth of a second; a toggle is worked out by the loop from what it knows, so two
 own state writes arrive back as device updates, which are ignored unless a rule watches that device state. Changing the
 stored spec hash does not restart the device. A disabled device means the rule does not run and nothing is written to it.
 
+## Kept versions
+
+```
+<Indigo install folder>/Preferences/Plugins/com.simons-plugins.indigo-majordomo/versions/<automation id>/<number>.json
+```
+
+Every time a new text of a rule loads, the plugin keeps a copy, so a file edited by hand is versioned too. It keeps the
+last 20 per rule and removes older ones; numbers keep rising and are not reused. A text identical to the newest kept
+version saves nothing, so a restart or a touch of the file adds none. The versions of a deleted rule stay, so it can be
+restored; they accumulate until you remove the folder. Each file is plain JSON with the time saved, where it came from
+(`file` for an edit found in the automations folder) and the spec text. The `versions` action reads them
+([agent-actions.md](agent-actions.md#versions)); the plugin never uses git. See
+[ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md).
+
+If a version cannot be saved, the rule still loads and runs. The failure is a persistent problem (`spec versions:<id>`)
+that says what went wrong, and the plugin tries again every 5 seconds. Only the latest unsaved text of a rule is held:
+if the rule changes again before the retry works, the text in between is not kept, and if the plugin stops first, the
+pending one is lost. A version file that cannot be read is never deleted; the `versions` action lists it as unreadable.
+
 ## Persistent problems
 
 A problem that repeats every pass (a failing tick, a folder that cannot be read, an unreadable file) is not
@@ -316,8 +335,8 @@ restart. See [dashboard.md](dashboard.md).
 
 ## Not built yet
 
-- Actions an AI agent can call to write, delete or enable an automation (the read-only ones, including the
-  `explain` dry run, exist: see [agent-actions.md](agent-actions.md)).
+- Actions an AI agent can call to write, delete, enable or roll back an automation (the read-only ones, including the
+  `explain` dry run and `versions`, exist: see [agent-actions.md](agent-actions.md)).
 - A hard approval gate (a code the agent cannot read); the device switch is a soft gate.
 - The device safety policy (a deny list for locks, doors, alarms).
 - Notify routes other than `log`.

@@ -1,9 +1,9 @@
 # Agent actions (read-only)
 
-Six plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
-before it writes one, and dry-run an automation. None of them writes a file, changes an automation or commands a
-device. They are the first slice of PRD milestone M2; `apply`, `delete`, `enable`, `versions` and `rollback` are
-not built yet.
+Seven plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
+before it writes one, dry-run an automation, and see the earlier versions the plugin has kept of it. None of them
+writes a file, changes an automation or commands a device. They are the first slice of PRD milestone M2; `apply`,
+`delete`, `enable` and `rollback` are not built yet.
 
 ## Calling them
 
@@ -324,6 +324,38 @@ A worked example: a spec that is not loaded, asked about 17:00 with the house mo
 
 (In the real reply the three `...Json` keys are strings, and `inputs` also lists the sun times that were read.)
 
+## `versions`
+
+The plugin keeps the last 20 versions of each automation's spec, saved whenever a new text loads (so a file edited by
+hand is versioned too), and keeps them after the automation is deleted ([ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md),
+[running.md](running.md#kept-versions)). This action shows them. It works for an automation that is not loaded, which is
+how a deleted one is found again.
+
+Props: `id` (required: a loaded automation, or the id of a deleted one) and `number` (optional whole number of 1 or
+more: also return that version's text). An `id` that is not a valid automation id is refused before anything is read.
+An id that is not loaded and has no kept versions is `ok: false`, never an empty list. Keys, after `ok` and `error`:
+
+| Key | Meaning |
+|---|---|
+| `snapshotAt`, `startedAt`, `stale` | as in `get` |
+| `id`, `loaded` | the id, and whether an automation with it is loaded now |
+| `count`, `versions` | the kept, readable versions, newest first: `number`, `savedAt` (with a UTC offset), `source` (`file` today; `apply` and `rollback` when those actions exist), `reason` (one line, often empty), `size` (bytes of spec text) and `current` (true for the newest version whose text is the loaded one) |
+| `currentNumber` | the `number` that is `current`, or 0 when none is (not loaded, or the loaded text is not saved yet) |
+| `unreadableCount`, `unreadable` | version files that could not be read, each `file` and `reason`. They are never deleted or pruned, so they are reported, not hidden |
+| `note` | empty, or what to know: the automation is not loaded, or no version has been saved yet and why (a save that failed is retried every 5 seconds and shows here, and in `list` under `problems`) |
+| `number`, `specJson` | with the `number` prop: that number and the version's spec text, as in `get`; otherwise 0 and empty |
+
+A loaded automation with no version yet is `ok: true` with `count` 0 and a `note`; it is not a sign that it never
+changed. A `number` that is not kept is `ok: false` and names the numbers that are.
+
+```json
+{"ok": true, "error": "", "snapshotAt": "2026-12-08T12:00:11+00:00", "startedAt": "2026-12-08T12:00:00+00:00",
+ "stale": false, "id": "porch-light", "loaded": true, "currentNumber": 2, "count": 2,
+ "versions": [{"number": 2, "savedAt": "2026-12-08T11:58:00+00:00", "source": "file", "reason": "", "size": 412, "current": true},
+              {"number": 1, "savedAt": "2026-12-07T09:00:00+00:00", "source": "file", "reason": "", "size": 398, "current": false}],
+ "unreadableCount": 0, "unreadable": [], "note": "", "number": 0, "specJson": ""}
+```
+
 ## Threads
 
 Action callbacks run on a thread other than the plugin's loop. The rule in [running.md](running.md#threads) is
@@ -332,6 +364,10 @@ pure validators and the Indigo resolver, which keep no state of their own; it ma
 loop makes when a file loads. A `validate` call runs on Indigo's callback thread, which a plugin's callbacks
 share, so device and variable updates (`deviceUpdated`, `variableUpdated`) wait behind it until it returns. It is
 bounded (at most 256 KB of spec, each distinct lookup once), and its lookups are quick.
+
+`versions` is the one action that reads the disk: it lists and reads the kept version files directly. It calls neither
+the engine nor the store and makes no Indigo call. Only the loop writes those files, and it writes each whole and
+moves it into place atomically, so a read sees a complete file or none. It is a handful of small files.
 
 `explain` reads live values on that same thread, through a reader of its own, made new for each call, that can look
 at devices, variables and sunrise and sunset but has no way to command anything. It evaluates conditions with the
