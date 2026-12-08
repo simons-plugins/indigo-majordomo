@@ -14,7 +14,7 @@ place to go. There is no policy here.
 from datetime import date, datetime
 from typing import Any, Tuple
 
-from engine_world import CannotRead
+from engine_world import CannotRead, device_unreadable
 from reference_validation import DeviceInfo, LookupFailed, ReferenceNotFound, Unsupported
 
 LOG_ROUTE = "log"
@@ -88,10 +88,9 @@ class IndigoReader:
             value = dev.states[state] if present else None
         except Exception as exc:
             raise CannotRead(f"reading state {state!r} of device {device_id} failed ({_what(exc)})") from exc
-        if not enabled:  # a disabled device's states are stale: not a value to act on
-            raise CannotRead(f"device {device_id} ({name}) is disabled in Indigo, so its state may be stale")
-        if error:
-            raise CannotRead(f"device {device_id} ({name}) is in an error state ({error}), so its state may be stale")
+        why = device_unreadable(device_id, name, enabled, error)
+        if why:
+            raise CannotRead(why)
         if not present:
             raise CannotRead(f"device {device_id} ({name}) has no state {state!r}")
         return value

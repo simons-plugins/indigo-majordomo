@@ -27,6 +27,7 @@ from automation_devices import DEVICE_TYPE, LEDGER_FILE, DeviceManager, Settings
 from dashboard import build_dashboard, skeleton
 from dashboard_files import DashboardFiles
 from engine import Engine
+from engine_world import Unreadable, device_unreadable
 from indigo_world import IndigoReader, IndigoResolver, IndigoWorld
 from problems import Problems
 from run_history import HISTORY_FILE, RunHistory
@@ -213,14 +214,20 @@ class Plugin(indigo.PluginBase):
         wanted = watch[0].get(newDev.id) if watch else None
         if not wanted:
             return
+        # A disabled or errored device's states are stale. Reading the flags can raise: that is not "readable", it
+        # is a callback problem, so nothing is queued as a value (see `_callback_problem`).
+        now_bad = device_unreadable(newDev.id, newDev.name, newDev.enabled, newDev.errorState)
+        was_bad = None if now_bad else device_unreadable(origDev.id, origDev.name, origDev.enabled, origDev.errorState)
         changed = {}
         for state in wanted:
             if state not in newDev.states:
                 continue
             value = newDev.states[state]
-            if state in origDev.states and _same(origDev.states[state], value):
-                continue
-            changed[state] = value
+            if now_bad:
+                if not (state in origDev.states and _same(origDev.states[state], value)):
+                    changed[state] = Unreadable(now_bad)
+            elif was_bad or not (state in origDev.states and _same(origDev.states[state], value)):
+                changed[state] = value  # recovering: every watched state, so the engine can catch up
         if changed:
             self._enqueue(("device", newDev.id, changed))
 

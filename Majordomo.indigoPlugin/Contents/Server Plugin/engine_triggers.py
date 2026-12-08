@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 
 from engine_conditions import NUMERIC_OPS, as_number, resolve_time, same_value
 from engine_trace import plain, safe_repr
-from engine_world import reason_of
+from engine_world import Unreadable, reason_of
 from spec_validation import WHEN_COMPARISONS, parse_duration, parse_time
 
 FIRE, HOLD, UNKNOWN, MISSED = "fire", "hold", "unknown", "missed"
@@ -97,6 +97,8 @@ class ValueTrigger(_Base):
 
     def on_value(self, value: Any, now: datetime) -> list:
         """The value arrived (or was read at load, when it is the baseline)."""
+        if isinstance(value, Unreadable):  # the device was disabled or in an error state: unknown, whatever the op
+            return [Signal(UNKNOWN, self.base_fired_by(), f"{self.label()} update ignored: {value.reason}")]
         if not self.usable(value):
             return [Signal(UNKNOWN, self.base_fired_by(),
                            f"{self.label()} reported {safe_repr(value)}, which is not a number; ignored")]
