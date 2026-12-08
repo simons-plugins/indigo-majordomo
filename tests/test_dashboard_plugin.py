@@ -550,3 +550,16 @@ def test_a_run_waiting_in_a_delay_at_shutdown_is_shown_as_cut_short_after_the_re
     rows = data(tmp_path)["recent"]
     assert [(r["outcome"], r["kind"], r["text"]) for r in rows] == [
         ("interrupted", "attention", "cut short: Majordomo stopped during this run")]
+
+
+def test_a_cut_short_row_shows_the_steps_that_had_run(indigo, tmp_path, steady):
+    rule = dict(timed_rule(), then=[{"delay": "30s"}, {"log": "a"}, {"delay": "10m"}, {"log": "b"}])
+    p = started(indigo, tmp_path, steady, files={"t": rule})
+    advance(p, steady, 1, 70)  # fired at 12:01
+    advance(p, steady, 5, 8)  # on past 12:01:30: the first delay and "a" are done, the long delay is waiting
+    p.shutdown()
+    steady.move(60)
+    p2 = restart(indigo, tmp_path, steady)
+    advance(p2, steady, 3)
+    row = [r for r in data(tmp_path)["recent"] if r["outcome"] == "interrupted"][0]
+    assert [s["status"] for s in row["steps"]] == ["ok", "ok", "not_run", "not_run"]

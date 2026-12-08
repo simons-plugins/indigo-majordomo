@@ -23,8 +23,7 @@ import shutil
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
-from automation_devices import RUN_OUTCOMES
-from dashboard import (FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, aware, compact_trace, merge_pair,
+from dashboard import (ACTED_OUTCOMES, FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, aware, compact_trace, merge_pair,
                        same_group)
 from engine_trace import LIVE_OUTCOMES
 from engine_triggers import TIME_GRACE
@@ -131,10 +130,10 @@ def _tidy_facts(facts: dict, now: datetime) -> None:
     for fact in facts.values():
         if "fired" in fact:
             fact["fired"] = _good_times(fact["fired"], MAX_FIRED)
-        if "occurrences" in fact:
-            fact["occurrences"] = _good_occurrences(fact["occurrences"], MAX_OCCURRENCES)
-        else:
-            fact["occurrences"] = []
+        raw = fact.get("occurrences")
+        fact["occurrences"] = _good_occurrences(raw, MAX_OCCURRENCES)
+        if not isinstance(raw, list) or len(_good_occurrences(raw, len(raw))) != len(raw):
+            # none, or not all in the current shape (an earlier build): the time-window fallback covers the gap
             fact.setdefault("legacy_before", aware(now))
         if "legacy_before" in fact and not _good_times([fact["legacy_before"]], 1):
             del fact["legacy_before"]
@@ -274,7 +273,7 @@ class RunHistory:
         fact = self._fact(auto_id, record["first_when"])
         fact["total"] += 1
         mark = {"when": record["last_when"], "outcome": record["outcome"]}
-        if record["outcome"] in RUN_OUTCOMES:
+        if record["outcome"] in ACTED_OUTCOMES:
             fact["acted"] = mark
         if record["outcome"] == "conditions_false":
             fact["checked"] = {"when": record["last_when"]}
@@ -307,10 +306,8 @@ class RunHistory:
             for trace in traces:
                 if trace.outcome is None:
                     continue
-                entry = self._open_by_trace.get(id(trace))
-                if entry is not None and trace.outcome in LIVE_OUTCOMES and entry[1]["was"] != trace.outcome:
-                    entry[1]["was"] = trace.outcome  # queued became running
-                    self.dirty = True
+                if trace.outcome in LIVE_OUTCOMES and id(trace) in self._open_by_trace:
+                    self._refresh_open(self._open_by_trace[id(trace)][1], auto_id, name, trace, spec_text, aware_of)
                 if id(trace) in self._noticed:
                     continue
                 self._noticed[id(trace)] = trace
@@ -339,6 +336,20 @@ class RunHistory:
         self.open_runs.append(entry)
         self._open_by_trace[id(trace)] = (trace, entry)
         self.dirty = self.urgent = True
+
+    def _refresh_open(self, entry: dict, auto_id: str, name: str, trace, spec_text, aware_of) -> None:
+        """Bring a listed open run up to date with the live trace (its state, what its conditions said and which
+        steps have run), so a run cut short shows how far it got. A change rides the normal save; the shutdown save
+        carries the latest. Never raises."""
+        try:
+            now = compact_trace(trace.to_dict(), name, self._spec(auto_id, spec_text), None)
+        except Exception:  # an odd trace keeps what was listed
+            return
+        latest = {"was": trace.outcome, "conditions": now["conditions"], "steps": now["steps"],
+                  "step_count": now["step_count"]}
+        if any(entry.get(k) != v for k, v in latest.items()):
+            entry.update(latest)
+            self.dirty = True
 
     def _close(self, trace) -> None:
         item = self._open_by_trace.pop(id(trace), None)
@@ -435,7 +446,7 @@ class RunHistory:
         try:
             seed = timedelta(0) <= trace.when - naive <= TIME_GRACE  # a report made at a load, not a late notice
             seen = _aware_time(self._observed[auto_id])
-            if seed and due >= seen:
+            if seed and due > seen:
                 return "loaded"
         except (KeyError, ValueError, TypeError):
             pass  # not seen by this run of the plugin, or a trace of an odd shape: what the facts say
@@ -485,6 +496,11 @@ class RunHistory:
             del self._seen[key]
         for key in set(self._noticed) - live:
             del self._noticed[key]
+        for key, (_trace, entry) in list(self._open_by_trace.items()):
+            if key not in live and entry["rule_id"] in loaded_ids:  # its rule is loaded and its ring lost the trace
+                self._open_by_trace.pop(key)
+                self.open_runs[:] = [e for e in self.open_runs if e is not entry]
+                self.dirty = self.urgent = True
         for auto_id in set(self._specs) - loaded_ids:
             del self._specs[auto_id]
 

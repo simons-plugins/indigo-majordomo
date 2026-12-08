@@ -1264,7 +1264,8 @@ def test_a_run_that_was_running_at_shutdown_is_recorded_as_cut_short_at_the_next
     row = rows_of(h)[0]
     assert row["outcome"] == "interrupted" and row["kind"] == "attention"
     assert row["text"] == "cut short: Majordomo stopped during this run"
-    assert h.facts["r"]["failed"]["outcome"] == "interrupted" and h.facts["r"]["total"] == 1
+    assert h.facts["r"]["failed"] is None and h.facts["r"]["total"] == 1  # an ordinary restart is not a failure
+    assert h.facts["r"]["acted"]["outcome"] == "interrupted"  # as for "abandoned": it started, and did not finish
     assert json.loads(path.read_text())["open_runs"] == []  # cleared once recorded (saved by the restart session)
 
 
@@ -1328,6 +1329,16 @@ def test_a_plugin_still_starting_when_the_time_passed_says_stopped(tmp_path):
     h.observe(["r"], at_utc(2026, 12, 7, 12, 1, 5))  # ... and the rule was loaded at 12:01:05
     h.ingest_all([("r", "R", [missed(due=due, loaded=datetime(2026, 12, 7, 12, 1, 5))], None)], aware_for)
     assert missed_rows(h)[0]["text"] == "due 12:01 while Majordomo was stopped or stalled; no run is recorded"
+
+
+def test_a_rule_loaded_in_the_same_second_as_the_due_time_is_stopped_not_changed(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.load(at_utc(2026, 12, 7, 12, 0, 40))
+    h.observe(["r"], at_utc(2026, 12, 7, 12, 0, 30, 400000))  # seen in the due second (12:00:30)
+    h.facts["r"]["since"] = "2026-12-07T11:00:00+00:00"
+    h.began = "2026-12-07T11:00:00+00:00"
+    h.ingest_all([("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 0, 31))], None)], aware_for)
+    assert "stopped or stalled" in missed_rows(h)[0]["text"]
 
 
 def test_a_rule_already_observed_at_the_due_time_is_loaded_or_changed(tmp_path):
@@ -1396,3 +1407,109 @@ def test_noting_a_due_time_makes_the_history_due_for_a_prompt_save(tmp_path):
     h.dirty = h.urgent = False
     h._note_occurrence("r", DUE.isoformat(), "2026-12-07T12:00:30+00:00")
     assert h.dirty and h.urgent
+
+
+# -- third review ------------------------------------------------------------------------------------------------------
+
+
+def _fresh(tmp_path, now=at_utc(2026, 12, 7, 11, 0)):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.load(now)
+    h.observe(["r"], now)
+    return h
+
+
+def test_an_open_run_keeps_the_latest_steps_it_was_seen_with(tmp_path):
+    h = _fresh(tmp_path)
+    live = device_run(0, 40, outcome="running")
+    h.ingest_all([("r", "R", [live], None)], aware_for)
+    assert [x["status"] for x in h.open_runs[0]["steps"]] == ["not_run", "not_run"]
+    live.steps[0]["status"] = "ok"
+    h.dirty = h.urgent = False
+    h.ingest_all([("r", "R", [live], None)], aware_for)
+    assert [x["status"] for x in h.open_runs[0]["steps"]] == ["ok", "not_run"] and h.dirty and not h.urgent
+    h.dirty = False
+    h.ingest_all([("r", "R", [live], None)], aware_for)  # nothing changed: nothing to save
+    assert not h.dirty
+    assert h.open_runs[0]["outcome"] == "interrupted" and h.open_runs[0]["was"] == "running"
+    assert h.open_runs[0]["detail"] == ""
+
+
+def test_listing_and_closing_an_open_run_each_make_a_prompt_save_due(tmp_path):
+    h = _fresh(tmp_path)
+    h.ingest_all([("r", "R", [device_run(0, 10, outcome="conditions_false")], None)], aware_for)
+    live = device_run(0, 40, outcome="running")
+    h.urgent = False
+    h.ingest_all([("r", "R", [live], None)], aware_for)
+    assert h.urgent
+    live.outcome = "conditions_false"  # merges into the record before it: only closing the open run makes it urgent
+    h.urgent = False
+    h.ingest_all([("r", "R", [live], None)], aware_for)
+    assert len(h.records) == 1 and h.records[0]["count"] == 2 and h.urgent
+
+
+def test_a_cut_short_row_sits_at_the_time_it_started_not_at_the_end(tmp_path):
+    path = tmp_path / "h.json"
+    later = device_run(5, 0, outcome="conditions_false")
+    session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [device_run(0, 40, outcome="running"), later], None)])
+    h, _ = session(path, at_utc(2026, 12, 7, 12, 10))
+    assert [r["outcome"] for r in h.records] == ["interrupted", "conditions_false"]
+
+
+def test_an_odd_trace_does_not_raise_out_of_ingest_and_is_still_listed(tmp_path):
+    h = _fresh(tmp_path)
+    odd = device_run(0, 40, outcome="running")
+
+    def boom():
+        raise RuntimeError("odd")
+
+    odd.to_dict = boom
+    h.ingest_all([("r", "R", [odd], None)], aware_for)
+    assert [(e["rule_id"], e["rule_name"], e["was"]) for e in h.open_runs] == [("r", "R", "running")]
+    h.save(at_utc(2026, 12, 7, 12, 1))
+    assert RunHistory(str(tmp_path / "h.json")).load(at_utc(2026, 12, 7, 12, 6)) == ""
+
+
+def test_the_same_due_time_noted_twice_is_kept_once(tmp_path):
+    h = _fresh(tmp_path)
+    h.ingest_all([("r", "R", [fired(), fired(outcome="ran", when=DUE + timedelta(seconds=5))], None)], aware_for)
+    assert len(h.facts["r"]["occurrences"]) == 1
+
+
+def test_a_due_time_is_noted_even_when_the_aware_clock_cannot_convert_it(tmp_path):
+    path = tmp_path / "h.json"
+    first = _fresh(tmp_path)
+
+    def aware_of(when):
+        if when.second == 30:
+            raise OverflowError("no")
+        return aware_for(when)
+
+    first.ingest_all([("r", "R", [fired(when=DUE + timedelta(seconds=1))], None)], aware_of)
+    assert len(first.facts["r"]["occurrences"]) == 1
+    first.save(at_utc(2026, 12, 7, 12, 5))
+    h = restart_after(path, [("r", "R", [missed(loaded=datetime(2026, 12, 7, 12, 6))], None)])
+    assert not missed_rows(h)
+
+
+def test_an_open_run_whose_trace_left_the_engine_unseen_is_closed_but_only_if_its_rule_is_loaded(tmp_path):
+    h = _fresh(tmp_path)
+    live = device_run(0, 40, outcome="running")
+    h.ingest_all([("r", "R", [live], None)], aware_for)
+    h.forget_except(set(), set())  # the rule is briefly not in the loaded set: nothing is concluded
+    assert len(h.open_runs) == 1
+    h.forget_except({id(live)}, {"r"})  # still in its ring
+    assert len(h.open_runs) == 1
+    h.urgent = False
+    h.forget_except(set(), {"r"})  # the rule is loaded and its ring no longer holds the trace
+    assert h.open_runs == [] and not h._open_by_trace and h.urgent
+
+
+def test_occurrences_in_the_intermediate_build_shape_make_the_file_legacy(tmp_path):
+    path = tmp_path / "h.json"
+    path.write_text(good_file(rules={"r": {"acted": None, "checked": None, "failed": None, "total": 0,
+                                           "since": "2026-12-07T10:00:00+00:00",
+                                           "occurrences": ["2026-12-07T12:00:30+00:00"]}}))
+    h = RunHistory(str(path))
+    assert h.load(at_utc(2026, 12, 7, 12, 3)) == ""
+    assert h.facts["r"]["occurrences"] == [] and h.facts["r"]["legacy_before"] == "2026-12-07T12:03:00+00:00"

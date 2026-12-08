@@ -35,7 +35,8 @@ STATUSES = ("on", "off", "waiting", "problem", "disabled")
 NOT_RUNNING_ORDER = {"problem": 0, "waiting": 1, "off": 2, "disabled": 3}
 VERDICTS = ("true", "false", "unknown")
 
-FAILED_OUTCOMES = ("failed", "engine_error", "tripped", "interrupted")
+FAILED_OUTCOMES = ("failed", "engine_error", "tripped")
+ACTED_OUTCOMES = RUN_OUTCOMES + ("interrupted",)  # a run that started: "interrupted" is treated like "abandoned"
 KIND_OF = {"ran": "ran", "conditions_false": "nothing", "failed": "failed", "engine_error": "failed",
            "tripped": "failed"}  # every other outcome is "attention"
 OUTCOME_WORDS = {
@@ -323,7 +324,7 @@ def facts_from_records(records: list) -> dict:
                                                  "since": ""})
         f["total"] += record["count"]
         mark = {"when": record["last_when"], "outcome": record["outcome"]}
-        if record["outcome"] in RUN_OUTCOMES:
+        if record["outcome"] in ACTED_OUTCOMES:
             f["acted"] = mark
         if record["outcome"] == "conditions_false":
             f["checked"] = {"when": record["last_when"]}
