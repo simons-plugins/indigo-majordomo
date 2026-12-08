@@ -23,8 +23,8 @@ import shutil
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
-from dashboard import (ACTED_OUTCOMES, FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, aware, compact_trace, merge_pair,
-                       same_group)
+from dashboard import (ACTED_OUTCOMES, FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, aware, compact_trace,
+                       merge_pair, same_group)
 from engine_trace import LIVE_OUTCOMES
 from engine_triggers import TIME_GRACE
 

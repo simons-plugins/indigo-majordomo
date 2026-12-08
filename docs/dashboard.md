@@ -71,8 +71,8 @@ One column on a phone, the same page wider on a desktop.
   A run that was still going when the plugin stopped is not lost. Every run is listed in the history file as open the
   first time it is seen (running or queued) and removed once it is seen finished; the engine keeps nothing across a
   restart, so a run left open in the file at the next start was cut short. It becomes a row with a warning: **"cut
-  short: Majordomo stopped during this run"**, or **"never started: Majordomo stopped while it was queued"**. The row shows the
-  steps that had run when the plugin last saw the run. It is not a failure of the rule: like a run that was stopped
+  short: Majordomo stopped during this run"**, or **"never started: Majordomo stopped while it was
+  queued"**. The row shows the steps that had run when the plugin last saw the run. It is not a failure of the rule: like a run that was stopped
   part-way, it sets the rule's last line ("Last ran 12:01 · ✗", at the time the run started) and not its "Last
   failure", and it is never merged with another row. After a crash (not a clean stop), a run that finished in the last
   few seconds before it can still show as cut short, because the saved list was not yet updated.
