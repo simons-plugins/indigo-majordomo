@@ -193,8 +193,11 @@ before installing 2026.9.0:
 2. Delete the `"enabled"` line from every spec file in the automations folder.
 3. Install 2026.9.0.
 
-What to expect: removing the line is a change of text, so under the "Changed automations" setting a rule that controls
-devices is switched off and waits to be switched on again; switch it on from its device when you are ready.
+What to expect: removing the line is a change of text, so the "Changed automations" setting decides what happens to a
+rule that was on. Under the default (switch off only if they now control devices), a rule that controls devices is
+switched off and waits to be switched on again, and a rule that only logs, notifies or delays stays on. Under "keep their
+state" every rule stays as it was; under "switch off" every rule that was on waits. A rule you switched off in step 1
+stays off. Switch a waiting rule on from its device when you are ready.
 
 Kept versions ([ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md)) saved before 2026.9.0 hold the
 text as it was loaded, so they contain the `enabled` line. A version restored as it stands will not load until the line is
