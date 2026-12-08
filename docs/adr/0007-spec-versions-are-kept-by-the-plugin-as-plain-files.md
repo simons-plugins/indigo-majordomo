@@ -73,13 +73,20 @@ How it fails, honestly:
 * A version file that cannot be read, is not valid JSON, has the wrong shape or is of a newer format is **never deleted
   for that reason**, never counted out of the next number, and never silently skipped: it is listed as unreadable with
   why, in the `versions` action's reply.
+* A text longer than 256 K characters is refused by `save`, before anything is written, because nothing limits the size
+  of a spec file and a version that is too large to be read back could not be compared, so every reload would save
+  another copy that could never be pruned. The limit is chosen so that a saved envelope (at most 12 bytes per
+  character once escaped) always fits under the reader's own cap of 4 MiB. This can never succeed on a retry, so it is
+  not retried: it is reported as a problem that says the rule runs but no version of it is kept, and it clears when a
+  later text of that rule is saved. Such a rule has no history.
 * The automation id is used as a path component, so the module refuses any id that does not fully match the spec id
   pattern before it touches the disk.
 
 The read side is a new read-only agent action, `versions` (id, and optionally a version number to get that version's
-text). It works for a rule that is not loaded, because restoring a deleted rule is the point of keeping versions. Unlike
-the other actions it does not read the snapshot. It reads the version files directly, through the module's read-only
-functions, on the action's thread. That is consistent with CONTRIBUTING's rule that an action never calls the engine or
+text). It works for a rule that is not loaded, because restoring a deleted rule is the point of keeping versions. Like
+the other actions it uses the snapshot, for the readiness check, whether the rule is loaded, the text that is loaded
+and the plugin's current problems, and it reads the version files directly, through the module's read-only functions,
+on the action's thread. So it fails with the usual "still loading" reply during startup, even for a deleted rule. That is consistent with CONTRIBUTING's rule that an action never calls the engine or
 the store: it calls neither, makes no Indigo call, and reads a few small files that the loop writes atomically, so it
 sees a whole file or none. Only the loop ever writes. An id with no versions that is not loaded is a failed call, not an
 empty list, and a loaded rule with no version yet says why in the reply.
@@ -94,6 +101,7 @@ empty list, and a loaded rule with no version yet says why in the reply.
 * Bad, because history is bounded at 20 and kept on the same machine as the rules, so it is not a backup.
 * Bad, because a version that could not be saved is lost if the rule changes again before the retry works, or if the
   plugin stops first. The problem message and the `versions` reply say so while it is pending.
+* Bad, because a rule whose text is over the limit has no kept versions at all, and says so only as a problem.
 * Bad, because the `versions` action reads the disk on Indigo's callback thread, which the other read actions avoid. The
   reads are small and bounded (at most 20 readable files, each under the size cap).
 

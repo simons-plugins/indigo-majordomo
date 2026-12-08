@@ -340,12 +340,12 @@ An id that is not loaded and has no kept versions is `ok: false`, never an empty
 | `snapshotAt`, `startedAt`, `stale` | as in `get` |
 | `id`, `loaded` | the id, and whether an automation with it is loaded now |
 | `count`, `versions` | the kept, readable versions, newest first: `number`, `savedAt` (with a UTC offset), `source` (`file` today; `apply` and `rollback` when those actions exist), `reason` (one line, often empty), `size` (bytes of spec text) and `current` (true for the newest version whose text is the loaded one) |
-| `currentNumber` | the `number` that is `current`, or 0 when none is (not loaded, or the loaded text is not saved yet) |
+| `currentNumber` | the `number` that is `current`, or 0 when none is: the rule is not loaded, or the loaded text is not among the readable versions (it is newer and not saved yet, or it may be one of the unreadable files; `note` says which is known) |
 | `unreadableCount`, `unreadable` | version files that could not be read, each `file` and `reason`. They are never deleted or pruned, so they are reported, not hidden |
-| `note` | empty, or what to know: the automation is not loaded, or no version has been saved yet and why (a save that failed is retried every 5 seconds and shows here, and in `list` under `problems`) |
+| `note` | empty, or what to know: the automation is not loaded, or no version has been saved yet and why, or a newer text was not kept (a save that failed is retried every 5 seconds and shows here, and in `list` under `problems`), or old versions could not be removed |
 | `number`, `specJson` | with the `number` prop: that number and the version's spec text, as in `get`; otherwise 0 and empty |
 
-A loaded automation with no version yet is `ok: true` with `count` 0 and a `note`; it is not a sign that it never
+An automation whose snapshot entry could not be read just now is `ok: false` (try again), as in `get`. A loaded automation with no version yet is `ok: true` with `count` 0 and a `note`; it is not a sign that it never
 changed. A `number` that is not kept is `ok: false` and names the numbers that are.
 
 ```json

@@ -250,14 +250,15 @@ Every time a new text of a rule loads, the plugin keeps a copy, so a file edited
 last 20 per rule and removes older ones; numbers keep rising and are not reused. A text identical to the newest kept
 version saves nothing, so a restart or a touch of the file adds none. The versions of a deleted rule stay, so it can be
 restored; they accumulate until you remove the folder. Each file is plain JSON with the time saved, where it came from
-(`file` for an edit found in the automations folder) and the spec text. The `versions` action reads them
+(`file` for an edit found in the automations folder) and the spec text. A text over 256 K characters is not kept: the
+rule runs, no version of it is saved, and a problem says so until a smaller text of it is saved. The `versions` action reads them
 ([agent-actions.md](agent-actions.md#versions)); the plugin never uses git. See
 [ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md).
 
 If a version cannot be saved, the rule still loads and runs. The failure is a persistent problem (`spec versions:<id>`)
 that says what went wrong, and the plugin tries again every 5 seconds. Only the latest unsaved text of a rule is held:
 if the rule changes again before the retry works, the text in between is not kept, and if the plugin stops first, the
-pending one is lost. A version file that cannot be read is never deleted; the `versions` action lists it as unreadable.
+pending one is lost (the log says which rules, at shutdown). A version file that cannot be read is never deleted; the `versions` action lists it as unreadable.
 
 ## Persistent problems
 
