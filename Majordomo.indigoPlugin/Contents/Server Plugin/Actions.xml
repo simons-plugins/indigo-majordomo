@@ -21,7 +21,7 @@
         <CallbackMethod>action_list</CallbackMethod>
         <ConfigUI>
             <Field id="list_help" type="label">
-                <Label>Returns every loaded automation (id, name, enabled, file, tripped, last problem, last trace), the files that failed to load with their problems, ignored files and the plugin's current problems. Takes no props. Read-only. Answers from a snapshot at most about a second old; snapshotAt says when, and stale is true if the plugin's loop has stopped refreshing it.</Label>
+                <Label>Returns every loaded automation (id, name, file, tripped, last problem, last trace), the files that failed to load with their problems, ignored files and the plugin's current problems. Takes no props. Read-only. Answers from a snapshot at most about a second old; snapshotAt says when, and stale is true if the plugin's loop has stopped refreshing it.</Label>
             </Field>
         </ConfigUI>
     </Action>

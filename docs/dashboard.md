@@ -46,7 +46,7 @@ One column on a phone, the same page wider on a desktop.
   same outcome are one row ("ran 12 times", with the first and last time). A row that only checked its conditions and
   found them false is greyed: "checked, did nothing". "Show earlier" lists more.
   The engine reports a time trigger as "missed" when its due time had passed before the rule was loaded: at startup,
-  and also when the rule is added, edited or changed from `enabled: false` to true while the plugin runs (switching a
+  and also when the rule is added, or edited while the plugin runs (switching a
   rule on again does not). It cannot know whether the rule already ran. The dashboard judges it from the saved run
   history, once, when it is recorded, and keeps that wording:
   - the history shows that due time was handled: no row at all, the existing row tells the story. Each firing by a time
@@ -78,13 +78,12 @@ One column on a phone, the same page wider on a desktop.
   few seconds before it can still show as cut short, because the saved list was not yet updated.
   The time is the Indigo server's clock. Each missed time is its own row (never merged), and a missed row does not count
   as a run or a check, so a rule's last line ignores it.
-- **Rules**: those that are not running first (problem, waiting, off, disabled), then those that are running, the one
+- **Rules**: those that are not running first (problem, waiting, off), then those that are running, the one
   that ran most recently first. Each ends with a last line: "Last ran 16:00 today · ✓" (or ✗), or, for a rule that has
   only been checked, "Checked 17:38 today · did nothing", or, for one that has never acted, "Has not run since <when it
   was first seen>". These do not depend on the capped history (see below). Tap a rule for its full plain-English
   description, its last failure, its last few runs ("Earlier runs are no longer kept." when the history holds fewer than
-  the rule has had) and its spec file as loaded. Status is shown by word as well as colour: on, off, waiting, problem,
-  disabled.
+  the rule has had) and its spec file as loaded. Status is shown by word as well as colour: on, off, waiting, problem.
 
 If the plugin wrote `running: false`, the page says "Majordomo is not running; this is how things stood at HH:MM". If the
 data is more than about a minute old without that, it says "Majordomo has not updated this page since HH:MM. It may be
@@ -123,7 +122,7 @@ ids are always values, never keys. Times are text with a UTC offset.
 | `plugin_version` | the plugin's version |
 | `starting` | true until the first scan of the automations folder has finished: the list may be incomplete |
 | `headline` | the count line |
-| `counts` | `total`, `on`, `off`, `waiting`, `problem`, `disabled` |
+| `counts` | `total`, `on`, `off`, `waiting`, `problem` |
 | `attention` | banner rows: `kind` (`waiting`, `problem` or `plugin`), `count`, `text`, `rule_id` (the rule to jump to, empty for `plugin`) |
 | `history_lost` | null, or `since` and `message` when the run history could not be read (shown for a week) |
 | `plugin_problems` | the plugin's current problems: `key`, `message`, `since` |
