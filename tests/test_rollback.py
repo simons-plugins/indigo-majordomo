@@ -361,7 +361,7 @@ def test_apply_keeps_its_own_wording_for_the_same_refusals(loaded, indigo, never
     assert structural["notChecked"][0]["reason"].endswith("fix them and call apply again")
 
 
-# == more refusals, each with nothing written ============================================================================
+# == more refusals, each with nothing written ===========================================================
 
 
 def test_rollback_over_an_unloaded_hand_edit_says_the_edit_had_no_version(loaded, indigo, clock):

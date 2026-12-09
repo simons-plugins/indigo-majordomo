@@ -666,8 +666,9 @@ class AgentActions:
         if checked:
             not_checked = _skipped_by_design(data) + device_policy.not_inspected(data)
         else:
+            again = next_step or f"fix them and call {action} again"
             not_checked = [{"path": ROOT, "reason": "no reference was checked, because the spec has problems that "
-                                                    "stop the check; " + (next_step or f"fix them and call {action} again")}]
+                                                    "stop the check; " + again}]
         if problems:
             raise CallError(f"nothing was written: the spec has {len(problems)} problem"
                             f"{'s' if len(problems) != 1 else ''}; " + (next_step or
