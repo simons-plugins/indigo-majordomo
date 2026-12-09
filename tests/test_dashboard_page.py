@@ -169,3 +169,21 @@ def test_the_page_keeps_focus_scroll_and_skips_an_unchanged_render_and_notices_a
     assert "if (!force && now === signature) return;" in html and "stripTime" in html
     assert "document.activeElement" in html and "window.scrollTo(0, scroll)" in html and "preventScroll: true" in html
     assert "if (key === noticeKey) return;" in html  # a notice is only rebuilt when its words change
+
+
+def test_an_empty_run_list_is_not_called_never_ran_when_the_totals_say_it_did(html):
+    assert html.count("noRunsText(rule)") == 3  # the definition and the two empty states
+    assert "function noRunsText" in html
+    text = html[html.index("function noRunsText"):html.index("function recentSection")]
+    assert "rule.runs_total > 0" in text and "It has not run since Majordomo began tracking it." in text
+    assert "No runs are kept for this rule now (it has fired " in text and "the last run was " in text
+    assert "rule.runs_note" in html  # the retention note is kept
+
+
+def test_a_refresh_that_shows_the_new_status_answers_a_press_even_while_it_is_in_flight(html):
+    settle = html[html.index("function settlePending"):html.index("function pendingLine")]
+    assert 'p.phase === "sending"' in settle and "rule.status !== p.from" in settle
+    send = html[html.index("function sendSwitch"):html.index("function settlePending")]
+    assert 'pending[rule.id] !== p || p.phase === "other"' in send  # an answered press ignores the late reply
+    # the 15 second deadline is only cleared by settle(), which runs after the reply body has been read
+    assert send.count("clearTimeout(timer)") == 1 and "function settle" in send.split("clearTimeout(timer)")[0]

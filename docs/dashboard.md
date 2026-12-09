@@ -52,7 +52,9 @@ reload keeps it and back and forward work.
     the diff. It compares the loaded rule with the version that last ran, when the history knows it (runs record the
     version they used, from this build on), else with the previous kept version (the plugin does not record which
     version was last switched on, and the page says so), else, for a brand-new rule, shows the whole rule as new. Values
-    of plugin action settings are hidden in the diff, as in the spec;
+    of plugin action settings are hidden in the diff, as in the spec; when only those values changed the page says that a
+    plugin action's settings changed (and in which step) and points to the `get` agent action, and it says "no change to
+    the rule itself" only for a change in layout alone;
   - the **lead sentence**: one generated sentence saying when the rule acts and what it does, built only from the
     rule's own starts, conditions and steps, never from its description;
   - the **Author's note**, the rule's own `description` text, kept apart and labelled "Written by the rule's author. The plugin

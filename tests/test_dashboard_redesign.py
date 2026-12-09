@@ -596,3 +596,90 @@ def test_a_failing_listing_is_logged_once_when_the_number_of_a_version_cannot_be
     for _ in range(3):
         assert versions.number_for("r", "x") is None
     assert len(said) == 1 and "disk trouble" in said[0] and "'r'" in said[0]
+
+
+# -- a change only in hidden plugin action settings is not "no change" -----------------------------------------------
+
+
+def action_spec(**props):
+    return spec_of(then=[{"log": "first"}, {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": props}}])
+
+
+def test_a_change_only_in_hidden_settings_says_so_and_names_the_step_without_the_values_in_the_history(tmp_path):
+    store, versions = make_versions(tmp_path)
+    keep(store, action_spec(token="hunter2"), 1)
+    keep(store, action_spec(token="swordfish"), 2)
+    top = rule_of(build([entry(action_spec(token="swordfish"))], versions=versions), "r")["history"]["versions"][0]
+    assert top["diff"] == [] and "only its layout" not in top["diff_note"]
+    assert "A plugin action's settings changed (step 2)" in top["diff_note"]
+    assert "hidden here" in top["diff_note"] and "`get` agent action" in top["diff_note"]
+    assert "hunter2" not in json.dumps(top) and "swordfish" not in json.dumps(top)
+
+
+def test_a_change_only_in_hidden_settings_says_so_in_what_changed_for_a_waiting_rule(tmp_path):
+    store, versions = make_versions(tmp_path)
+    keep(store, action_spec(token="hunter2"), 1)
+    current = action_spec(token="swordfish")
+    keep(store, current, 2)
+    change = rule_of(build([entry(current, "waiting")], versions=versions), "r")["pending_change"]
+    assert change["kind"] == "previous" and change["diff"] == []
+    assert "A plugin action's settings changed (step 2)" in change["note"] and "only its layout" not in change["note"]
+    assert "hunter2" not in json.dumps(change) and "swordfish" not in json.dumps(change)
+
+
+def test_hidden_settings_changing_beside_a_visible_change_is_still_said(tmp_path):
+    store, versions = make_versions(tmp_path)
+    keep(store, action_spec(token="hunter2"), 1)
+    keep(store, spec_of(name="Renamed", then=action_spec(token="swordfish")["then"]), 2)
+    top = rule_of(build([entry(spec_of())], versions=versions), "r")["history"]["versions"][0]
+    assert top["diff"] and "A plugin action's settings changed (step 2)" in top["diff_note"]
+    assert "hunter2" not in json.dumps(top) and "swordfish" not in json.dumps(top)
+
+
+def test_two_steps_with_changed_hidden_settings_are_both_named(tmp_path):
+    def two(a, b):
+        act = lambda v: {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"k": v}}}
+        return spec_of(then=[act(a), {"log": "x"}, act(b)])
+
+    store, versions = make_versions(tmp_path)
+    keep(store, two("a1", "b1"), 1)
+    keep(store, two("a2", "b2"), 2)
+    note = rule_of(build([entry(two("a2", "b2"))], versions=versions), "r")["history"]["versions"][0]["diff_note"]
+    assert "(steps 1 and 3)" in note
+
+
+def test_a_true_layout_only_change_keeps_the_layout_message(tmp_path):
+    store, versions = make_versions(tmp_path)
+    keep(store, spec_of(), 1)
+    keep(store, spec_of(), 2, text=json.dumps(spec_of()))  # the same rule, written without indentation
+    top = rule_of(build([entry(spec_of())], versions=versions), "r")["history"]["versions"][0]
+    assert top["diff"] == [] and "only its layout in the file" in top["diff_note"]
+
+
+# -- a rule whose runs fell out of the capped history ------------------------------------------------------------------
+
+
+def test_a_rule_with_a_last_run_but_no_runs_kept_carries_the_totals_that_say_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_history, "MAX_STORED", 2)
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.observe(["a", "b"], NOW)
+    h.ingest_all([("a", "A", [trace("a", "ran", 0)], None)], aware_for)
+    for minute in range(1, 6):
+        h.ingest_all([("b", "B", [trace("b", "ran", minute)], None)], aware_for)
+        h.ingest_all([("a" if minute % 2 else "b", "X", [], None)], aware_for)
+    h.records[:] = [r for r in h.records if r["rule_id"] == "b"]
+    rule = rule_of(build([entry(spec_of("a", "A")), entry(spec_of("b", "B"))], records=h.records, facts=h.facts), "a")
+    assert rule["runs"] == [] and rule["runs_total"] == 1 and rule["runs_kept"] == 0
+    assert rule["last_run"] is not None and "no longer kept" in rule["runs_note"]
+
+
+def test_a_run_seen_going_keeps_its_version_when_the_rule_is_removed_and_ingested_with_no_text(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    live = trace(outcome="running")
+    h.ingest_all([("r", "R", [live], json.dumps(spec_of()))], aware_for, version_of=lambda rid, text: 3)
+    live.outcome = "abandoned"
+    h.ingest("r", "R", [live], None, aware_for)  # what the plugin does for a removed rule: no text, no lookup
+    assert [r["spec_version"] for r in h.records] == [3]
+    never_seen = trace(minute=5)
+    h.ingest("r", "R", [never_seen], None, aware_for)
+    assert "spec_version" not in h.records[-1]

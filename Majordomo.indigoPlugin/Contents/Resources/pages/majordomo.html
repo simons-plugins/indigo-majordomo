@@ -461,7 +461,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     if (controller) options.signal = controller.signal;
     function settle(phase, error) {
       clearTimeout(timer);
-      if (pending[rule.id] !== p) return;
+      if (pending[rule.id] !== p || p.phase === "other") return;   // already answered by the data
       p.phase = phase;
       p.error = error || "";
       p.sentAt = Date.now();
@@ -497,7 +497,8 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     Object.keys(pending).forEach(function (id) {
       var p = pending[id], rule = ruleById(id);
       if (!rule) { delete pending[id]; return; }
-      if ((p.phase === "sent" || p.phase === "timeout" || p.phase === "unclear") && rule.status !== p.from) {
+      // A refresh that already shows a new status answers the press, even while the request is still in flight.
+      if ((p.phase === "sending" || p.phase === "sent" || p.phase === "timeout" || p.phase === "unclear") && rule.status !== p.from) {
         if (rule.status !== p.to) p.phase = "other"; else delete pending[id];
       } else if (p.phase === "failed" && rule.status !== p.from) {
         delete pending[id];
@@ -739,12 +740,19 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     return row.count > 1 ? whenShort(row.first_when) + " to " + whenShort(row.when) : whenShort(row.when);
   }
 
+  // An empty list of runs is not always "never ran": other rules can fill the capped history. The totals say which.
+  function noRunsText(rule) {
+    if (!(rule.runs_total > 0)) return "It has not run since Majordomo began tracking it.";
+    return "No runs are kept for this rule now (it has fired " + plural(rule.runs_total, "time", "times") +
+      " since Majordomo began tracking it" + (rule.last_run ? "; the last run was " + whenLong(rule.last_run.when) : "") + ").";
+  }
+
   function recentSection(rule) {
     var sec = el("section", "sec");
     sec.appendChild(el("h2", "h", "Recent runs"));
     var runs = rule.runs || [];
     if (!runs.length) {
-      sec.appendChild(el("p", "empty", "It has not run since Majordomo began tracking it."));
+      sec.appendChild(el("p", "empty", noRunsText(rule)));
       if (rule.runs_note) sec.appendChild(el("p", "hint", rule.runs_note));
       return sec;
     }
@@ -780,7 +788,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   function runsView(rule) {
     var runs = rule.runs || [], out = el("div");
     if (!runs.length) {
-      out.appendChild(el("p", "empty", "No runs yet. It has not fired since Majordomo began tracking it."));
+      out.appendChild(el("p", "empty", noRunsText(rule)));
     } else {
       out.appendChild(el("h2", "h", "Runs, newest first (" + runs.length + ")"));
       var ul = el("ul", "list");

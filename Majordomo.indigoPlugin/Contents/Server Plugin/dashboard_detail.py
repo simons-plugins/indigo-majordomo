@@ -95,6 +95,38 @@ def diff_lines(old: Optional[list], new: list) -> tuple:
     return kept, max(0, len(lines) - len(kept))
 
 
+def _hidden_steps(old_text: str, new_text: str) -> list:
+    """The 1-based numbers of the steps whose plugin action settings differ between two texts, compared on the real
+    values (the diff shows them hidden, so it cannot say). Empty when either text is not a spec, or none differ."""
+    try:
+        old, new = json.loads(old_text), json.loads(new_text)
+        old_steps, new_steps = old.get("then"), new.get("then")
+    except (ValueError, AttributeError):
+        return []
+    if not isinstance(old_steps, list) or not isinstance(new_steps, list):
+        return []
+
+    def props(step):
+        action = step.get("plugin_action") if isinstance(step, dict) else None
+        return action.get("props") if isinstance(action, dict) else None
+
+    return [i + 1 for i in range(min(len(old_steps), len(new_steps))) if props(old_steps[i]) != props(new_steps[i])]
+
+
+def _hidden_note(steps: list) -> str:
+    where = "" if not steps else f" (step {steps[0]})" if len(steps) == 1 else \
+        f" (steps {', '.join(str(n) for n in steps[:-1])} and {steps[-1]})"
+    return (f"A plugin action's settings changed{where}. Their values are hidden here, as they are in the rule "
+            "shown; read them with the `get` agent action.")
+
+
+def _same_rule(old_text: str, new_text: str) -> bool:
+    try:
+        return json.loads(old_text) == json.loads(new_text)
+    except ValueError:
+        return False
+
+
 def _diff_block(old_text: Optional[str], new_text: str, against: int) -> dict:
     """The diff fields of one version: `old_text` is None for the first version (a whole rule as new)."""
     new = pretty_lines(new_text)
@@ -105,10 +137,16 @@ def _diff_block(old_text: Optional[str], new_text: str, against: int) -> dict:
         return {"diff": [], "diff_capped": 0,
                 "diff_note": f"Version {against} is not JSON, so no changes are shown against it."}
     lines, capped = diff_lines(old, new)
-    note = f"{capped} more line{'s' if capped != 1 else ''} not shown." if capped else ""
-    if old_text is not None and not lines:
-        note = "No change to the rule itself (only its layout in the file)."
-    return {"diff": lines, "diff_capped": capped, "diff_note": note}
+    notes = [f"{capped} more line{'s' if capped != 1 else ''} not shown."] if capped else []
+    if old_text is not None:
+        hidden = _hidden_steps(old_text, new_text)
+        if hidden:  # the diff cannot show it, and it is a change to what the rule does
+            notes.append(_hidden_note(hidden))
+        elif not lines and _same_rule(old_text, new_text):
+            notes.append("No change to the rule itself (only its layout in the file).")
+        elif not lines:
+            notes.append("The texts differ, but no changed line can be shown here.")
+    return {"diff": lines, "diff_capped": capped, "diff_note": " ".join(notes)}
 
 
 # -- kept versions ---------------------------------------------------------------------------------------------------
