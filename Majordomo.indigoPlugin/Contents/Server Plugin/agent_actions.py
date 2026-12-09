@@ -217,13 +217,18 @@ class AppliedTexts:
             return sorted(self._items)
 
 
-def _file_text(path: str):
-    """The text of a spec file as the store reads it (UTF-8, universal newlines), or None when it cannot be read."""
+def _file_state(path: str, expected: str) -> str:
+    """What is on disk at `path` compared with `expected`: `missing`, `unreadable`, `same` or `different`. The text is
+    read as the store reads it (UTF-8, universal newlines) but at most len(expected) + 1 characters, so a huge file is
+    never read whole (this runs while the file lock is held): one that is longer than `expected` is `different`."""
     try:
         with open(path, encoding="utf-8") as handle:
-            return handle.read()
+            head = handle.read(len(expected) + 1)
+    except FileNotFoundError:
+        return "missing"
     except (OSError, UnicodeDecodeError):
-        return None
+        return "unreadable"
+    return "same" if head == expected else "different"
 
 
 def _write_atomic(folder: str, name: str, text: str) -> None:
@@ -658,13 +663,8 @@ class AgentActions:
                 raise CallError(f"automation {auto_id!r} is loaded from {entry.file}, not {name}, so apply does not "
                                 "know which file to replace; nothing was written. Fix the file name by hand")
         failed_names = {f.file for f in snap.failed_files}
-        # a file that is on disk and has not loaded: failing, waiting to be processed (a hand edit over a loaded rule
-        # too), or seen by nobody yet. Replacing it is allowed (an agent must be able to repair its own failed apply),
-        # but no version of its text was ever kept, and the reply says so.
-        overwrites = name in failed_names or name in snap.pending_files or \
-            (entry is None and os.path.isfile(os.path.join(snap.folder, name)))
         keep = {"id": auto_id, "file": name, "replaced": entry is not None, "valid": True, "referencesChecked": True,
-                "problemCount": 0, "problems": [], "notChecked": not_checked, "overwroteUnloaded": overwrites}
+                "problemCount": 0, "problems": [], "notChecked": not_checked}
         if not os.path.isdir(snap.folder):
             raise CallError(f"the automations folder {snap.folder} does not exist, so nothing was written. The "
                             "plugin creates it again on its next scan; call apply again after a few seconds")
@@ -672,14 +672,25 @@ class AgentActions:
         same_as_loaded = entry is not None and entry.spec_text == text  # the loop will not load it again
         with self._files:
             # The snapshot is up to a second old, so it cannot say what is on disk now (an apply a moment ago may have
-            # changed it). The no-op needs the file itself to hold this text, read the way the store reads it.
-            if same_as_loaded and name not in snap.pending_files and name not in failed_names \
-                    and _file_text(path) == text:
-                return dict(keep, written=False,
+            # changed it). What is on disk is read here, under the lock, at most len(text) + 1 characters of it.
+            disk = _file_state(path, text)
+            if same_as_loaded and name not in snap.pending_files and name not in failed_names and disk == "same":
+                return dict(keep, written=False, overwroteUnloaded=False,
                             note="The text is identical to the loaded text of this automation, and the file on disk "
                                  "holds it, so nothing was written and nothing reloads.")
+            # What the write displaces: a file that is there and is not the loaded text (failing, waiting to be
+            # processed, a hand edit, or an earlier apply that has not loaded). No version of it was ever kept.
+            if disk == "missing":
+                overwrites = False
+            elif entry is not None and disk in ("same", "different"):
+                overwrites = _file_state(path, entry.spec_text) != "same"
+            else:  # unreadable, or a file on disk with no rule loaded from it
+                overwrites = True
+            keep["overwroteUnloaded"] = overwrites
             # A claim only when the loop will load this text; if it is the loaded text nothing will, so an earlier
             # claim (for a text now being written over) is dropped. Either way the earlier claim comes back on failure.
+            # (Staging a claim for the loaded text too would linger: the store skips a file whose text is the loaded
+            # one, and the claim would label a later hand edit that returned to that text. Not done.)
             previous = self._applied.forget(auto_id) if same_as_loaded else \
                 self._applied.expect(auto_id, text, reason)
             try:
@@ -699,9 +710,12 @@ class AgentActions:
                          "on: the plugin's settings for new and changed automations decide whether it starts on, "
                          "off or waiting, and a person switches it on from its Indigo device. Call list or get in "
                          f"about 10 seconds: the rule is in automations with its switch, or {name} is in "
-                         "failedFiles with the problems that stopped it loading. If the new file does not load, the "
-                         "version of this rule that was running stops, so a file in failedFiles after an apply "
-                         f"means the rule is not running.{extra}")
+                         "failedFiles with the problems that stopped it loading. If the new file is read but does not "
+                         "load (it is invalid, names a device that is gone, repeats another rule's id, or a lookup "
+                         "failed), the version of this rule that was running stops: the rule is not running while "
+                         "its file is in failedFiles. If the file cannot be read at all, the version already loaded "
+                         "keeps running and the file is still listed in failedFiles, so look for the rule in "
+                         f"automations.{extra}")
 
     def _delete(self, props) -> dict:
         """Remove a spec file and nothing else: kept versions stay, and the rule's device stays and shows problem."""

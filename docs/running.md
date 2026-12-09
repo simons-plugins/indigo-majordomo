@@ -272,7 +272,9 @@ commas, spaces or semicolons. A setting left empty is empty; one never saved tak
 
 What it cannot do: it cannot look inside an action group, or at a device id carried in another plugin's action props, or
 at what an action that names no device controls, so a spec with such a step is accepted and the reply's `notChecked`
-says the policy did not look. A **virtual device that stands in for a lock** (a device group, a masquerade device) has no
+says the policy did not look. These limits are warnings, not waivers: the spec is still validated, and a refusal still
+applies (an action of a denied plugin is refused even with no device named, and an action with props is refused if its
+explicit device is denied). A **virtual device that stands in for a lock** (a device group, a masquerade device) has no
 lock subtype or flag and is not caught: list its id under Denied device ids. An alarm panel is protected only if its plugin
 or its device ids are listed. It is
 not applied to a file you put in the automations folder yourself, or when a rule runs, so changing a setting does not stop

@@ -646,6 +646,7 @@ def test_an_ordinary_apply_does_not_claim_to_have_overwritten_anything(loaded, i
 def test_the_note_says_that_a_file_that_fails_to_load_stops_the_version_that_was_running(loaded, indigo):
     note = assert_envelope(call(loaded, indigo, "apply", spec=rule()), True)["note"]
     assert "stops" in note and "not running" in note and "failedFiles" in note
+    assert "cannot be read" in note and "keeps running" in note  # split by cause: unreadable does not stop it
 
 
 def test_identical_text_is_written_when_the_file_on_disk_is_failing(loaded, indigo, clock):
@@ -803,6 +804,8 @@ def test_a_revert_straight_after_an_apply_is_written_and_not_called_identical(lo
     # the loop has not scanned: the snapshot still shows the original loaded and the changed file not even pending
     reply = assert_envelope(call(loaded, indigo, "apply", spec=original, reason="revert"), True)
     assert reply["written"] is True and read(loaded, "a.json") == original
+    assert reply["overwroteUnloaded"] is True  # the file it replaced held the changed text, which never loaded
+    assert "had not loaded" in reply["note"] and "no version of its previous text was kept" in reply["note"]
     assert loaded._applied.pending() == []  # the original is the loaded text, so nothing will load it: no claim
     settle(loaded, clock)
     assert call(loaded, indigo, "get", id="a")["specJson"] == original
@@ -876,3 +879,136 @@ def test_a_newer_claim_is_not_taken_by_an_older_load_in_the_loop(loaded, indigo,
     loaded._spec_loaded(json.loads(first), first, clock())  # the loop finishes loading an older text
     loaded._spec_loaded(json.loads(second), second, clock())
     assert [(n, s, r) for n, s, r, _t in kept(loaded, "a")][-2:] == [(2, "file", ""), (3, "apply", "newer")]
+
+
+# == review round: bounded read, what the write displaced, the label race, and which failures stop a rule ===============
+
+
+class Spy:
+    """A read-mode file handle that fails on a read of the whole file, and records how much each read asked for."""
+
+    reads: list = []
+
+    def __init__(self, handle):
+        self._handle = handle
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._handle.close()
+
+    def read(self, size=-1):
+        Spy.reads.append(size)
+        assert size is not None and size >= 0, "the whole file was read"
+        return self._handle.read(size)
+
+
+def spy_on_reads(monkeypatch):
+    Spy.reads = []
+    real = open
+
+    def spy_open(path, mode="r", *args, **kwargs):
+        handle = real(path, mode, *args, **kwargs)
+        return Spy(handle) if mode == "r" else handle
+
+    monkeypatch.setattr(agent_actions, "open", spy_open, raising=False)
+    return Spy.reads
+
+
+def test_a_huge_file_on_disk_is_not_read_whole_to_decide_the_text_is_identical(loaded, indigo, monkeypatch):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    huge = json.dumps(variable_spec("a", then=[{"log": "x" * 5_000_000}]))
+    with open(os.path.join(folder(loaded), "a.json"), "w", encoding="utf-8") as handle:
+        handle.write(huge)  # a hand edit the loop has not seen yet
+    reads = spy_on_reads(monkeypatch)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=original), True)
+    assert reply["written"] is True and read(loaded, "a.json") == original
+    assert reads and max(reads) <= 2 * len(original) + 2  # never more than the text's length plus one, per file read
+
+
+def test_a_file_that_is_exactly_the_text_is_still_a_no_op_with_the_bounded_read(loaded, indigo, monkeypatch):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    reads = spy_on_reads(monkeypatch)
+    assert assert_envelope(call(loaded, indigo, "apply", spec=original), True)["written"] is False
+    assert reads and all(0 <= r <= len(original) + 1 for r in reads)
+
+
+def test_a_file_that_is_the_text_plus_more_is_not_the_same(loaded, indigo):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    with open(os.path.join(folder(loaded), "a.json"), "a", encoding="utf-8") as handle:
+        handle.write(" ")
+    assert assert_envelope(call(loaded, indigo, "apply", spec=original), True)["written"] is True
+
+
+# -- what the write displaced --------------------------------------------------------------------------------------
+
+
+def test_overwroteUnloaded_is_false_when_there_was_no_file(loaded, indigo):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    assert_envelope(call(loaded, indigo, "delete", id="a"), True)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=original), True)
+    assert reply["written"] is True and reply["overwroteUnloaded"] is False
+    assert "had not loaded" not in reply["note"]
+
+
+def test_overwroteUnloaded_is_false_when_the_file_on_disk_held_the_loaded_text(loaded, indigo):
+    changed = json.dumps(variable_spec("a", then=[{"log": "B"}]))
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=changed), True)
+    assert reply["replaced"] is True and reply["overwroteUnloaded"] is False
+
+
+def test_overwroteUnloaded_is_true_for_an_unreadable_file_the_loop_has_not_seen_yet(loaded, indigo):
+    with open(os.path.join(folder(loaded), "a.json"), "wb") as handle:
+        handle.write(b"\xff\xfe not text")
+    original_changed = json.dumps(variable_spec("a", then=[{"log": "B"}]))
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=original_changed), True)
+    assert reply["overwroteUnloaded"] is True
+
+
+# -- why a revert over an unloaded change stages no claim ----------------------------------------------------------------
+
+
+def test_the_store_does_not_load_or_version_a_file_whose_text_is_the_loaded_text(loaded, indigo, clock):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    versions = kept(loaded, "a")
+    path = os.path.join(folder(loaded), "a.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(original)  # rewritten with the loaded text: a new mtime, the same text
+    settle(loaded, clock)
+    assert kept(loaded, "a") == versions  # no load, no version: a claim staged for this text would never be used
+
+
+def test_a_claim_that_nothing_uses_up_would_label_a_later_hand_edit_as_the_agents(loaded, indigo, clock):
+    """Why `apply` stages no claim when it writes the loaded text back: the store skips a file whose text is the
+    loaded one, so the claim would linger, and a later hand edit that happens to return to that text would be saved as
+    an `apply` version with the agent's reason. Not staging it leaves, at worst, a version of an agent's write labelled
+    `file`, which is the documented limit."""
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    loaded._applied.expect("a", original, "stale claim")  # what staging it would leave behind
+    write_spec(loaded, "a", variable_spec("a", then=[{"log": "by hand"}]))
+    settle(loaded, clock)
+    write_spec(loaded, "a", json.loads(original))  # a person puts the original text back
+    settle(loaded, clock)
+    assert [(n, s, r) for n, s, r, _t in kept(loaded, "a")][-1] == (3, "apply", "stale claim")  # the mislabel
+
+
+# -- which failures stop the running version ------------------------------------------------------------------------------
+
+
+def test_a_replacement_that_is_read_but_does_not_load_stops_the_running_rule(loaded, indigo, clock):
+    write_spec(loaded, "a", {"id": "a"})  # invalid
+    settle(loaded, clock)
+    assert "a" not in [x["id"] for x in call(loaded, indigo, "list")["automations"]]
+    assert "a.json" in [f["file"] for f in call(loaded, indigo, "list")["failedFiles"]]
+
+
+def test_a_replacement_that_cannot_be_read_leaves_the_running_version_running_and_the_file_listed(loaded, indigo,
+                                                                                                  clock):
+    with open(os.path.join(folder(loaded), "a.json"), "wb") as handle:
+        handle.write(b"\xff\xfe not text")
+    settle(loaded, clock)
+    listed = call(loaded, indigo, "list")
+    assert "a" in [x["id"] for x in listed["automations"]]  # still loaded and running
+    failed = next(f for f in listed["failedFiles"] if f["file"] == "a.json")
+    assert failed["problems"][0]["kind"] == "unreadable" and "keeps running" in failed["problems"][0]["message"]

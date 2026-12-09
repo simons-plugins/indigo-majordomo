@@ -420,9 +420,14 @@ A refusal:
  "...": "every other key empty"}
 ```
 
-**If the new file does not load, the version of the rule that was running stops.** The plugin does not keep running an
-old version its author believes was replaced, so a file in `failedFiles` after an `apply` means the rule is not
-running. Apply again with a corrected spec (it may replace the failing file; see `overwroteUnloaded`).
+**If the new file does not load, what happens to the running version depends on why.** If the plugin reads the file
+but it does not load (it is invalid, names a device that is gone, repeats another rule's id, a reference lookup failed,
+or the engine refused it), the version of the rule that was running **stops**: the plugin does not keep running an old
+version its author believes was replaced. A file in `failedFiles` with such a problem means the rule is not running. If
+the file **cannot be read** at all (unreadable: bad encoding, permissions), the version already loaded **keeps running**
+and the file is still listed in `failedFiles`; and a file that is still changing is not processed, so the loaded version
+is unchanged. So after an `apply`, check that the rule is in `automations`, not only that `failedFiles` is empty. Apply
+again with a corrected spec (it may replace the failing file; see `overwroteUnloaded`).
 
 Both `apply` and `delete` refuse, and change nothing, when the snapshot they read is stale (the loop has stopped
 refreshing it) or not ready.

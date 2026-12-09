@@ -78,10 +78,10 @@ read is a failed lookup, never "not set". Each device is looked up once per call
 **What cannot be covered, and is said.**
 
 * An **action group** step runs steps this plugin cannot see, so it may control a denied device. It is allowed, and the
-  `apply` reply says so in `notChecked` (path `then[i].action_group`). The same is true of a device id inside another
-  plugin's action `props`, and of what an action step that names no device controls: every such step of a plugin that is
-  not denied is allowed and gets a `notChecked` entry (path `then[i].plugin_action`) saying the policy does not know what
-  it controls.
+  `apply` reply says so in `notChecked` (path `then[i].action_group`). Plugin action steps of a plugin that is not
+  denied are allowed with a `notChecked` entry of one of two kinds: a step that names a device and has non-empty `props`
+  gets path `then[i].plugin_action.props` (the device is checked; a device id inside the props is not), and a step that
+  names no device, with or without `props`, gets path `then[i].plugin_action` (the policy does not know what it controls).
 * A **virtual device that stands in for a lock** (a device group, a masquerade device) has no lock `subType` and carries
   no `IsLockSubType` or `MCPMustConfirm`, so it is not caught. List its id under Denied device ids.
 * **Files edited by hand** in the automations folder are the owner's and are not policy-checked. The owner can write
@@ -125,9 +125,21 @@ written or deleted and the reply says why. The policy settings are read once per
 **A file on disk that has not loaded.** If `<id>.json` is failing, waiting to be processed (a hand edit over a loaded rule
 too) or not yet seen, `apply` replaces it: an agent must be able to repair its own failed apply. It says so with
 `overwroteUnloaded` and a sentence in `note`, because no version of the replaced text was ever kept. `replaced` still
-means only that a loaded rule had this id. If the new file then fails to load, the version of the rule that was running
-stops (the store removes a rule whose file no longer loads, rather than run an old version its author believes was
-replaced), so a file in `failedFiles` after an `apply` means the rule is not running; the reply's `note` says so.
+means only that a loaded rule had this id; the flag is worked out from the file on disk, read under the write lock (at
+most the text's length plus one character of it), so it is true when the write replaced a file that was not the loaded
+text, including a changed text from an `apply` a moment earlier that never loaded, and false when there was no file or it
+held the loaded text. What happens if the new file then fails to load depends on why. If the store reads the file but it
+does not load (invalid, a device gone, a duplicate id, a failed reference lookup, an engine refusal), the version of the
+rule that was running stops (the store removes a rule whose file no longer loads, rather than run an old version its
+author believes was replaced), so such a file in `failedFiles` means the rule is not running. If the file cannot be read
+at all, the version already loaded keeps running and the file is still listed; a file still changing is not processed.
+The reply's `note` says both.
+
+**A known label limit.** When `apply` writes the loaded text back over a changed file that has not loaded, it stages no
+claim, so if the loop has meanwhile loaded the changed text (the snapshot was stale by a moment), the reload of the
+original is saved as `file`, not `apply`. The store skips a file whose text is the loaded text, so a claim staged in the
+common case would never be used up and would label a later hand edit that returned to that text as the agent's; that
+is the worse error, so it is not staged.
 
 **Who saves the version.** ADR-0007 says only the loop writes version files, and the loop saves a version when a new text
 loads. `apply` runs on another thread and must not change that. Before it writes, it records the text and the reason in a
