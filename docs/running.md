@@ -20,7 +20,8 @@ names starting with a dot, are ignored.
 One thread does everything. The Indigo callbacks (`deviceUpdated`, `variableUpdated`) only check whether a
 watched state or variable changed and put the change on a queue. The plugin's loop is the only code that
 calls the engine, the spec store and Indigo commands. (The agent actions run on another thread and read a snapshot
-the loop publishes; see [agent-actions.md](agent-actions.md).) Every pass (five a second) it takes the time once,
+the loop publishes; see [agent-actions.md](agent-actions.md). Only `apply` and `delete` write, and each writes or
+removes one spec file in the automations folder: the loop then picks the file up like any other and loads it.) Every pass (five a second) it takes the time once,
 hands the queued changes to the engine, ticks the engine once a second, rescans the folder every 5 seconds,
 writes log lines and updates `status.json`. One Indigo device update that changes several watched states is
 one event, so an automation runs at most once for it. If more than 5000 changes are waiting, the oldest are
@@ -160,6 +161,9 @@ device's). Only values that changed are written, a failed write is retried, and 
 | Changed automations | switch off only if they now control devices / keep their state / switch off | switch off only if they now control devices |
 | Setting a variable | counts as controlling devices / does not count | counts |
 | Device name prefix | free text, blank for none | `Rule: ` |
+| Denied device ids | device ids, separated by commas | none |
+| Denied plugin ids | plugin ids, separated by commas | `com.racarter.indigoplugin.texecom` (the Texecom Elite alarm panel plugin) |
+| Exempt device ids | device ids, separated by commas (does not lift a denied plugin's actions) | none |
 
 A rule **controls devices** when it has any step other than `log`, `notify` or `delay` (device steps, action groups and
 other plugins' actions always count; a variable write counts per the third setting). **Changed** means the file was
@@ -245,6 +249,41 @@ folder is listed before any name is recorded: a listing that fails is tried agai
   the devices whose spec file is **absent**, only after the first complete scan, and never one whose spec is present but
   failing or still loading.
 
+### The device policy
+
+When an AI agent applies a spec (the `apply` action), the plugin refuses it if a step controls a denied device. Steps
+checked: a device step (`turn`, `brightness`, a setpoint) and the `device` of another plugin's action. A device is
+denied when:
+
+* Indigo's own per-device flag `MCPMustConfirm` is set on it;
+* it is a lock (its `subType` is Lock, or its plugin sets `IsLockSubType`);
+* it is a garage or door controller: its `subType` is "Garage Controller" or "Door Controller" (Indigo's documentation
+  says its own gate covers these but not how it tells; this is the `subType` text it documents for them, so a controller
+  whose plugin leaves `subType` empty is not caught: list it by id);
+* its plugin id is in **Denied plugin ids** (Indigo has no device type for an alarm panel, so list the plugin). An
+  action of such a plugin is refused too, whether or not the step names a device, and **Exempt device ids** does not lift
+  that: an exemption is for one device, and the action may not be about it;
+* its id is in **Denied device ids**.
+
+A device in **Exempt device ids** is allowed whatever else applies; only you can set that. A device that cannot be read
+(Indigo is failing, or a property cannot be read) is refused, and the reply names the failure: unknown is not allowed. A
+setting that is not a list of ids refuses every apply until it is fixed, rather than being ignored. Entries are separated by
+commas, spaces or semicolons. A setting left empty is empty; one never saved takes its default.
+
+What it cannot do: it cannot look inside an action group, or at a device id carried in another plugin's action props, or
+at what an action that names no device controls, so a spec with such a step is accepted and the reply's `notChecked`
+says the policy did not look. These limits are warnings, not waivers: the spec is still validated, and a refusal still
+applies (an action of a denied plugin is refused even with no device named, and an action with props is refused if its
+explicit device is denied). A **virtual device that stands in for a lock** (a device group, a masquerade device) has no
+lock subtype or flag and is not caught: list its id under Denied device ids. An alarm panel is protected only if its plugin
+or its device ids are listed. It is
+not applied to a file you put in the automations folder yourself, or when a rule runs, so changing a setting does not stop
+a rule that was already applied.
+
+So treat the list as a backstop. If your home has devices or action groups that Indigo does not mark as sensitive, nothing
+here or in Indigo's own confirmation gate can know what they do: read a rule as written before you switch it on. The
+decision is [ADR-0009](adr/0009-device-policy-at-the-apply-boundary.md).
+
 ### What a rule cannot do to the gate
 
 A rule may not switch a Majordomo automation device, its own or another's, with a `turn`, `brightness` or setpoint step, or
@@ -273,7 +312,7 @@ Every time a new text of a rule loads, the plugin keeps a copy, so a file edited
 last 20 per rule and removes older ones; numbers keep rising and are not reused. A text identical to the newest kept
 version saves nothing, so a restart or a touch of the file adds none. The versions of a deleted rule stay, so it can be
 restored; they accumulate until you remove the folder. Each file is plain JSON with the time saved, where it came from
-(`file` for an edit found in the automations folder) and the spec text. A text over 256 K characters is not kept: the
+(`file` for an edit found in the automations folder, `apply` for one an agent saved, with the reason it gave) and the spec text. A text over 256 K characters is not kept: the
 rule runs, no version of it is saved, and a problem says so until a smaller text of it is saved. The `versions` action reads them
 ([agent-actions.md](agent-actions.md#versions)); the plugin never uses git. See
 [ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md).
@@ -359,10 +398,10 @@ restart. See [dashboard.md](dashboard.md).
 
 ## Not built yet
 
-- Actions an AI agent can call to write, delete or roll back an automation (the read-only ones, including the
-  `explain` dry run and `versions`, exist: see [agent-actions.md](agent-actions.md)).
+- An action an AI agent can call to roll back an automation (the others, `apply`, `delete`, the `explain` dry run
+  and `versions`, exist: see [agent-actions.md](agent-actions.md)).
 - A hard approval gate (a code the agent cannot read); the device switch is a soft gate.
-- The device safety policy (a deny list for locks, doors, alarms).
+- Checking the device policy when a rule runs, or for an action group's contents.
 - Notify routes other than `log`.
 - Persistence of engine state: a restart re-reads baselines, and `for` timers start again. (The dashboard's run history is kept across restarts; the engine's own traces are not.)
 - Checking that a plugin action id exists (only the plugin is checked).

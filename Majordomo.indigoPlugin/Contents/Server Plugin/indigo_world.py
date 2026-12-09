@@ -14,6 +14,7 @@ place to go. There is no policy here.
 from datetime import date, datetime
 from typing import Any, Tuple
 
+from device_policy import DeviceFacts, is_set
 from engine_world import CannotRead, device_unreadable
 from reference_validation import DeviceInfo, LookupFailed, ReferenceNotFound, Unsupported
 
@@ -286,3 +287,44 @@ class IndigoResolver:
     def check_notify_route(self, route: str) -> None:
         if route != LOG_ROUTE:
             raise ReferenceNotFound(f"no notify route {route!r}; only {LOG_ROUTE!r} exists in this version")
+
+
+class IndigoPolicyReader:
+    """What the device policy needs to know about a device (`device_policy.DeviceFacts`). It has no way to change
+    anything. `device_facts` raises `ReferenceNotFound` for "no such device" and `LookupFailed` for anything else, and
+    a property that cannot be read is a failure, never "not set"."""
+
+    MUST_CONFIRM = "MCPMustConfirm"
+    LOCK = "IsLockSubType"
+
+    def __init__(self, indigo):
+        self._indigo = indigo
+
+    def device_facts(self, device_id: int) -> DeviceFacts:
+        try:
+            dev = _fetch(self._indigo.devices, device_id, "device")
+        except _Missing as exc:
+            raise ReferenceNotFound(str(exc)) from None
+        except _Broke as exc:
+            raise LookupFailed(str(exc)) from None
+        try:
+            spaces = self._property_spaces(dev)
+            return DeviceFacts(device_id, str(dev.name), str(dev.pluginId or ""),
+                               str(getattr(dev, "subType", "") or ""),
+                               any(is_set(space.get(self.MUST_CONFIRM)) for space in spaces),
+                               any(is_set(space.get(self.LOCK)) for space in spaces))
+        except Exception as exc:
+            raise LookupFailed(f"reading device {device_id} failed ({_what(exc)})") from exc
+
+    @staticmethod
+    def _property_spaces(dev) -> list:
+        """Every documented place a device property can live: the plugin's own, the shared ones, and each plugin's
+        entry in globalProps. The docs say `MCPMustConfirm` is a plugin property set in the Web Server's advanced
+        configuration but not in which of these, so all are read: the safe mistake is to find it twice."""
+        spaces = [dev.pluginProps, dev.sharedProps]
+        glob = dev.globalProps
+        for key in glob:
+            inner = glob[key]
+            if hasattr(inner, "get"):
+                spaces.append(inner)
+        return spaces

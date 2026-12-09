@@ -5,7 +5,7 @@
 ## Project Identity
 
 - **Name**: Majordomo
-- **Type**: Indigo plugin (milestone M2, first slice: the engine runs specs from a folder, and seven read-only agent actions (`spec_reference`, `list`, `get`, `traces`, `validate`, `explain`, `versions`) answer from a snapshot (`versions` reads the kept spec versions, ADR-0007); a read-only dashboard page in Web Assets is fed by a data file the plugin writes (ADR-0006, `docs/dashboard.md`); each automation is an Indigo relay device whose on/off is a soft approval gate, ADR-0004; no writing actions, hard approval or safety policy yet)
+- **Type**: Indigo plugin (milestone M2, first slice: the engine runs specs from a folder, seven read-only agent actions (`spec_reference`, `list`, `get`, `traces`, `validate`, `explain`, `versions`) answer from a snapshot (`versions` reads the kept spec versions, ADR-0007), and two write actions, `apply` and `delete`, write or remove one spec file, with a minimal device deny list enforced inside `apply` only (ADR-0009); a read-only dashboard page in Web Assets is fed by a data file the plugin writes (ADR-0006, `docs/dashboard.md`); each automation is an Indigo relay device whose on/off is a soft approval gate, ADR-0004; no `rollback` and no hard approval gate yet)
 - **Shortcut**: `majordomo`
 - **Plugin id**: `com.simons-plugins.indigo-majordomo`
 - **GitHub**: [simons-plugins/indigo-majordomo](https://github.com/simons-plugins/indigo-majordomo) (public, MIT). No release workflow until M1 works.

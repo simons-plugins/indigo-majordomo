@@ -1,10 +1,11 @@
-# Agent actions (read-only)
+# Agent actions
 
-Seven plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
-before it writes one, dry-run an automation, and see the earlier versions the plugin has kept of it. None of them
-writes a file, changes an automation or commands a device. They are the first slice of PRD milestone M2; `apply`,
-`delete` and `rollback` are not built yet. There is no `enable` action and none is planned: a rule is
-switched on and off through its Indigo device, which is its only switch.
+Nine plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
+before it writes one, dry-run an automation, see the earlier versions the plugin has kept of it, and save or delete
+one. Seven are read-only. Only `apply` and `delete` write, and each writes or removes one spec file in the automations
+folder (nothing else); none commands a device. `rollback` is not built yet. There is no `enable` action and none is
+planned: a rule is switched on and off through its Indigo device, which is its only switch, and `apply` never switches
+a rule on.
 
 ## Calling them
 
@@ -192,7 +193,8 @@ A lookup that fails is a problem of kind `lookup_failed`, never a pass: it says 
 exists. If the reference checker itself fails in an unexpected way the reply is `valid: false` with a
 `lookup_failed` problem, not an error and not a pass. JSON that does not parse is `ok: false` (fix the text and
 call again). `validate` loads nothing, saves nothing and commands nothing. It does not check that the id is
-unused by a different file, so use `replaces` and `list` before saving.
+unused by a different file, so use `replaces` and `list` before saving. It does not apply the device policy: `valid` says
+a spec is well formed, not that `apply` would take it (see [`apply`](#apply)).
 
 A spec with a plugin action, valid, with what it did not check:
 
@@ -341,7 +343,7 @@ An id that is not loaded and has no kept versions is `ok: false`, never an empty
 |---|---|
 | `snapshotAt`, `startedAt`, `stale` | as in `get` |
 | `id`, `loaded` | the id, and whether an automation with it is loaded now |
-| `count`, `versions` | the kept, readable versions, newest first: `number`, `savedAt` (with a UTC offset), `source` (`file` today; `apply` and `rollback` when those actions exist), `reason` (one line, often empty), `size` (bytes of spec text) and `current` (true for the newest version whose text is the loaded one) |
+| `count`, `versions` | the kept, readable versions, newest first: `number`, `savedAt` (with a UTC offset), `source` (`file` for an edit found in the folder, `apply` for one an agent saved; `rollback` when that exists), `reason` (one line, often empty), `size` (bytes of spec text) and `current` (true for the newest version whose text is the loaded one) |
 | `currentNumber` | the `number` that is `current`, or 0 when none is: the rule is not loaded, or the loaded text is not among the readable versions (it is newer and not saved yet, or it may be one of the unreadable files; `note` says which is known) |
 | `unreadableCount`, `unreadable` | version files that could not be read, each `file` and `reason`. They are never deleted or pruned, so they are reported, not hidden |
 | `note` | empty, or what to know: the automation is not loaded, or no version has been saved yet and why, or a newer text was not kept (a save that failed is retried every 5 seconds and shows here, and in `list` under `problems`), or old versions could not be removed |
@@ -358,6 +360,103 @@ changed. A `number` that is not kept is `ok: false` and names the numbers that a
  "unreadableCount": 0, "unreadable": [], "note": "", "number": 0, "specJson": ""}
 ```
 
+## `apply`
+
+Saves an automation. Props: `spec` (required: the whole spec as JSON text, one string, at most 256 KB) and `reason`
+(optional: one line of at most 200 characters, kept with the saved version). It runs, in this order:
+
+1. Every check `validate` makes, by the same code: the structure, then every device, variable, action group, plugin and
+   notify route the spec names, including that names match.
+2. The device policy ([ADR-0009](adr/0009-device-policy-at-the-apply-boundary.md), [running.md](running.md#the-device-policy)):
+   the spec is refused if a step runs an action of a denied plugin (whether or not it names a device, and whatever the
+   exempt list says), or controls a lock, a garage or door controller, a device flagged `MCPMustConfirm`, a device
+   of a denied plugin (the Texecom alarm plugin by default) or a denied device id, unless that id is exempted in the
+   plugin's settings. A device that cannot be read is refused, never allowed. The policy is checked here and nowhere else:
+   `validate` does not apply it, and a file put in the folder by hand is not checked.
+3. Only if both pass, the file is written: a temporary file beside it, then `os.replace`. A rule that already exists is
+   written to its own file; a new one to `<id>.json`. Only that file changes, so only that automation reloads, through
+   the same scan and checks as a hand edit. The version the loop then keeps is marked `source: apply` with the reason.
+
+If anything fails, nothing is written, the reply is `ok: false` and says what to fix, and `problems` has the same shape
+as in `validate` (`path`, `kind`, `message`). A policy refusal has kind `policy_denied` (a device that is denied: the
+message names the device and each reason) or `policy_unreadable` (a device the policy could not check). A call that
+cannot be answered at all (JSON that does not parse, a policy setting that cannot be read, a plugin that has not loaded
+its files yet, a folder that is gone, a file that could not be written) is `ok: false` and says why and that nothing was
+written or changed.
+
+**It does not switch the rule on.** The plugin's settings for new and changed automations decide whether the rule
+starts on, off or waiting ([ADR-0004](adr/0004-each-automation-is-an-indigo-device-with-a-soft-gate.md)), and a person
+switches it on from its Indigo device. Because the loop loads the file a few seconds after the write, the reply cannot
+say whether it loaded or what its switch will be: `switch` is always empty, and `note` says it is not known yet. Call
+`list` or `get` after about 10 seconds: the rule is in `automations` with its `switch`, or its file is in `failedFiles`
+with the problems that stopped it.
+
+Keys, after `ok` and `error` (always all present):
+
+| Key | Meaning |
+|---|---|
+| `id`, `file` | the automation id and the file name, `<id>.json` |
+| `written` | true when the file was written. False when nothing was written: a failure, or the text was identical to what is loaded and the file on disk, read just now, holds exactly that text (the snapshot is not trusted for this: a revert straight after another apply is written), which `note` says |
+| `replaced` | an automation with this id was loaded, so its file was replaced |
+| `overwroteUnloaded` | the file `<id>.json` was on disk and had not loaded (failing, waiting to be processed, or a hand edit over a loaded rule) and was replaced. No version of that text was kept; `note` says so. Allowed, so that an agent can repair its own failed apply |
+| `valid`, `referencesChecked`, `problemCount`, `problems` | as in `validate`, plus the policy problems |
+| `notChecked` | as in `validate`, plus what the policy could not look at: an action group step (path `then[i].action_group`: its contents cannot be inspected, so it may control a denied device); every action step of another plugin that names no device (path `then[i].plugin_action`: the policy does not know what it controls); and the props of one that names a device (a device id inside them is not inspected) |
+| `switch` | always empty: not known when the reply is made |
+| `note` | what happened and what to do next |
+
+```json
+{"ok": true, "error": "", "id": "porch", "file": "porch.json", "written": true, "replaced": false, "valid": true,
+ "referencesChecked": true, "problemCount": 0, "problems": [], "notChecked": [], "switch": "",
+ "note": "porch.json is written. The plugin loads it on its next scans, in about 5 to 10 seconds, so this reply cannot say yet whether it loaded or what its switch will be: ..."}
+```
+
+A refusal:
+
+```json
+{"ok": false, "error": "nothing was written: the spec has 1 problem; fix them (validate gives the structure and reference problems for a spec) and call apply again",
+ "id": "porch", "file": "", "written": false, "valid": false, "problemCount": 1,
+ "problems": [{"path": "then[0].device", "kind": "policy_denied",
+               "message": "device 'Back door' (id 6) may not be controlled by an applied automation: it is a lock (its subType is Lock, or its plugin set IsLockSubType). To allow it, add its id to 'Exempt device ids' in the plugin's settings (a person decides that, not the automation)"}],
+ "...": "every other key empty"}
+```
+
+**If the new file does not load, what happens to the running version depends on why.** If the plugin reads the file
+but it does not load (it is invalid, names a device that is gone, repeats another rule's id, a reference lookup failed,
+or the engine refused it), the version of the rule that was running **stops**: the plugin does not keep running an old
+version its author believes was replaced. A file in `failedFiles` with such a problem means the rule is not running. If
+the file **cannot be read** at all (unreadable: bad encoding, permissions), the version already loaded **keeps running**
+and the file is still listed in `failedFiles`; and a file that is still changing is not processed, so the loaded version
+is unchanged. So after an `apply`, check that the rule is in `automations`, not only that `failedFiles` is empty. Apply
+again with a corrected spec (it may replace the failing file; see `overwroteUnloaded`).
+
+Both `apply` and `delete` refuse, and change nothing, when the snapshot they read is stale (the loop has stopped
+refreshing it) or not ready.
+
+Known limits, said here because the policy is a deny list over what the plugin can see: it cannot look inside an action
+group, at a device id carried in another plugin's action props, or at what a device-less plugin action controls; a
+virtual device that stands in for a lock (a device group, a masquerade device) has no lock subtype or flag, so list its
+id under Denied device ids; an alarm panel is protected only by its plugin id or device id being listed; a garage or door controller is recognised by its
+`subType` text ("Garage Controller", "Door Controller"), because Indigo does not document how its own gate tells; and it
+is not applied when a rule runs.
+
+A failure after the file is written is not in this reply, which has already returned: a file that the plugin then
+refuses to load (a device deleted in between, say) is in `list` under `failedFiles`, and a version that cannot be saved
+is a problem `spec versions:<id>` that the plugin retries (the rule still loads and runs).
+
+## `delete`
+
+Prop `id` (required): an automation id from `list`, or the id of a spec file that did not load. Removes the spec
+file the rule was loaded from and nothing else (it first checks that the file is inside the automations folder). The kept versions stay (`versions` still lists them), and the rule's Indigo device stays and shows
+`problem`, exactly as when a person deletes the file, until a person runs the plugin's menu item Remove Devices of Deleted
+Automations. The rule stops within a few seconds. An id that is not loaded and has no file is `ok: false` and lists the
+loaded ids, never a success; so is a file that could not be removed, or one that was already gone. Keys: `id`, `file`,
+`deleted`, `loaded` (the rule was running, not only a file that did not load) and `note`.
+
+```json
+{"ok": true, "error": "", "id": "porch", "file": "porch.json", "deleted": true, "loaded": true,
+ "note": "porch.json is deleted and nothing else was changed. ..."}
+```
+
 ## Threads
 
 Action callbacks run on a thread other than the plugin's loop. The rule in [running.md](running.md#threads) is
@@ -367,7 +466,14 @@ loop makes when a file loads. A `validate` call runs on Indigo's callback thread
 share, so device and variable updates (`deviceUpdated`, `variableUpdated`) wait behind it until it returns. It is
 bounded (at most 256 KB of spec, each distinct lookup once), and its lookups are quick.
 
-`versions` is the one action that reads the disk: it lists and reads the kept version files directly. It calls neither
+`apply` and `delete` change the disk, but only the spec file: they never call the engine or the store, make no Indigo
+command, and write no version. They read the snapshot (for the folder, and whether the rule is loaded and from which
+file), run the same pure validators and resolver as `validate`, and the device policy's lookups, which read a device's
+properties through a reader that has no way to command anything. They hold a lock, so two calls do not interleave. Before
+`apply` writes, it records the text and reason in a small thread-safe holder; the loop reads it when it loads the file, to
+mark the version as coming from `apply`, and matches by id and exact text so a hand edit is never labelled as an agent's.
+
+`versions` is the one read-only action that reads the disk: it lists and reads the kept version files directly. It calls neither
 the engine nor the store and makes no Indigo call. Only the loop writes those files, and it writes each whole and
 moves it into place atomically, so a read sees a complete file or none. It is a handful of small files.
 

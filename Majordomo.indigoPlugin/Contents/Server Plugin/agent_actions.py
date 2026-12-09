@@ -1,9 +1,11 @@
-"""The read-only actions an AI agent calls through another plugin's `executeAction` (docs/agent-actions.md).
+"""The actions an AI agent calls through another plugin's `executeAction` (docs/agent-actions.md).
 
 No `indigo` import. Threading: these run on an Indigo callback thread, never on the loop. They read ONE immutable
-`Snapshot` (`get_snapshot()`), and never touch the engine or the spec store. `validate` is the one action that
-does more: it calls the pure validators and the resolver, which hold no state of their own, and loads or saves
-nothing.
+`Snapshot` (`get_snapshot()`), and never touch the engine or the spec store. `validate` does more: it calls the pure
+validators and the resolver, which hold no state of their own, and loads or saves nothing. `apply` and `delete` are
+the two that write: they write or remove a spec FILE in the automations folder (an atomic write, under a lock) and
+nothing else. The loop notices the file, loads it, saves its version and makes its device, as it does for a file a
+person edits; `AppliedTexts` is how the loop learns that a version came from `apply` and why (ADR-0009).
 
 Return values. Indigo turns an action's return value into XML, so a dict key that is not a valid XML name (an
 automation id such as "123", say) makes the CALLER hang for about five minutes. So:
@@ -19,14 +21,16 @@ all always present.
 import json
 import os
 import re
+import threading
 from datetime import datetime
 from typing import Callable, Optional
 
+import device_policy
 from describe import summarise
 from engine import TRACE_LIMIT
 from explain import ExplainWorld, NOTHING_ASSUMED, explain, live_values_used, parse_assume, parse_at
-from reference_validation import LOOKUP_FAILED, check_references
-from spec_validation import ROOT, Problem, validate_spec_text
+from reference_validation import LOOKUP_FAILED, NOT_FOUND, check_references
+from spec_validation import ID_RE, ROOT, Problem, validate_spec_text
 from spec_versions import VersionError
 
 SPEC_REFERENCE_FILE = "spec-reference.md"
@@ -36,6 +40,7 @@ MAX_LIMIT_CHARS = 3
 STALE_AFTER_SECONDS = 30.0  # the loop publishes at least once a second; much older means the loop is stuck
 MAX_IDS_LISTED = 20
 MAX_VERSION_NUMBER_CHARS = 9
+MAX_REASON_CHARS = 200
 
 _KEY = re.compile(r"[A-Za-z]+")
 _XML_BAD = re.compile("[^\t\n\r\x20-퟿-�\U00010000-\U0010ffff]")
@@ -61,6 +66,9 @@ _EMPTY = {
     "versions": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "loaded": False, "currentNumber": 0,
                  "count": 0, "versions": [], "unreadableCount": 0, "unreadable": [], "note": "", "number": 0,
                  "specJson": ""},
+    "apply": {"id": "", "file": "", "written": False, "replaced": False, "valid": False, "referencesChecked": False,
+              "problemCount": 0, "problems": [], "notChecked": [], "switch": "", "overwroteUnloaded": False, "note": ""},
+    "delete": {"id": "", "file": "", "deleted": False, "loaded": False, "note": ""},
 }
 
 
@@ -153,10 +161,103 @@ def _summary(entry) -> dict:
             "lastProblem": _outcome(entry.last_problem), "lastTrace": _outcome(entry.last_trace)}
 
 
+class AppliedTexts:
+    """The texts `apply` has written that the loop has not yet loaded, with the reason each came with.
+
+    `apply` runs on another thread and must not save a version (only the loop does). It records here, BEFORE it
+    writes the file, which text it is about to write; the loop asks `take` when it loads a spec and, if the text is
+    exactly the one `apply` wrote, saves the version as coming from `apply` with the reason. Matching is by id and
+    exact text (line endings aside), so a file a person edited afterwards is a `file` version, never an `apply` one.
+    One entry per id: the latest. It is used up only by a load of its own text, or by `forget` (a `delete`, or an apply
+    that writes the loaded text back so that nothing will load it). A load of any other text leaves it, so an older
+    load in flight cannot take a newer claim's label. What that can leave is a claim for a text that never loads (the
+    file was overwritten first); the next `expect` replaces it, `forget` removes it, and it labels a load only if exactly
+    that text is loaded later.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._items: dict = {}  # automation id -> (text, reason)
+
+    @staticmethod
+    def _same(text: str) -> str:
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+
+    def expect(self, auto_id: str, text: str, reason: str):
+        """Record it; returns what it replaced, for `restore` if the write then fails."""
+        with self._lock:
+            previous = self._items.get(auto_id)
+            self._items[auto_id] = (self._same(text), reason)
+            return previous
+
+    def restore(self, auto_id: str, previous) -> None:
+        with self._lock:
+            if previous is None:
+                self._items.pop(auto_id, None)
+            else:
+                self._items[auto_id] = previous
+
+    def forget(self, auto_id: str):
+        """Drop the claim; returns it, for `restore` if what the caller was doing then fails."""
+        with self._lock:
+            return self._items.pop(auto_id, None)
+
+    def take(self, auto_id: str, text: str):
+        """(source, reason) when `text` is the one `apply` wrote for this id, and the claim is used up; else None, and
+        the claim stays."""
+        with self._lock:
+            item = self._items.get(auto_id)
+            if item is None or item[0] != self._same(text):
+                return None
+            del self._items[auto_id]
+            return "apply", item[1]
+
+    def pending(self) -> list:
+        with self._lock:
+            return sorted(self._items)
+
+
+def _file_state(path: str, expected: str) -> str:
+    """What is on disk at `path` compared with `expected`: `missing`, `unreadable`, `same` or `different`. The text is
+    read as the store reads it (UTF-8, universal newlines) but at most len(expected) + 1 characters, so a huge file is
+    never read whole (this runs while the file lock is held): one that is longer than `expected` is `different`."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            head = handle.read(len(expected) + 1)
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, UnicodeDecodeError):
+        return "unreadable"
+    return "same" if head == expected else "different"
+
+
+def _write_atomic(folder: str, name: str, text: str) -> None:
+    """Write `text` as `folder/name`: a temporary file beside it (its name starts with a dot, so the scan ignores it),
+    then `os.replace`. A failure at any point leaves the old file as it was and no temporary file behind."""
+    temp = os.path.join(folder, "." + name + ".tmp")
+    try:
+        with open(temp, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, os.path.join(folder, name))
+    except BaseException:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        raise
+
+
 class AgentActions:
     def __init__(self, get_snapshot: Callable, resolver, spec_reference: tuple, mono: Callable, logger,
                  plugin_version: str, clock: Optional[Callable] = None, reader_factory: Optional[Callable] = None,
-                 versions=None):
+                 versions=None, applied: Optional[AppliedTexts] = None, policy_settings: Optional[Callable] = None,
+                 policy_reader=None):
+        self._applied = applied if applied is not None else AppliedTexts()
+        self._policy_settings = policy_settings  # () -> device_policy.PolicySettings; raises PolicySettingsError
+        self._policy_reader = policy_reader  # .device_facts(device_id) -> device_policy.DeviceFacts
+        self._files = threading.Lock()  # one apply or delete at a time
         self._clock = clock or datetime.now  # naive local wall time
         self._reader_factory = reader_factory  # a new read-only world per explain call; None: explain is refused
         self._version = plugin_version
@@ -483,6 +584,178 @@ class AgentActions:
             except VersionError as exc:
                 raise CallError(str(exc)) from None
         return payload
+
+    # -- the two actions that write a file -----------------------------------------------------------------------
+
+    @staticmethod
+    def _reason(props) -> str:
+        reason = AgentActions._optional(props, "reason", "one line saying why, kept with the version")
+        if reason is None:
+            return ""
+        reason = reason.strip()
+        broken = "\n" in reason or "\r" in reason
+        if broken or len(reason) > MAX_REASON_CHARS:
+            raise CallError(f"prop 'reason' must be one line of at most {MAX_REASON_CHARS} characters, got "
+                            f"{len(reason)} characters" + (" with a line break" if broken else ""))
+        return reason
+
+    def _policy_ready(self) -> None:
+        if self._policy_settings is None or self._policy_reader is None:
+            raise CallError("this plugin has no device policy set up, so it will not apply a spec (see the Indigo "
+                            "event log); nothing was written")
+
+    def _policy_problems(self, data: dict, problems: list, settings) -> list:
+        skip = set()
+        for p in problems:  # a device already reported as missing or unreadable is not reported twice
+            if p.kind in (NOT_FOUND, LOOKUP_FAILED):
+                skip.update((p.path, p.path + ".device"))
+        return device_policy.check_spec(data, self._policy_reader.device_facts, settings, skip)
+
+    def _fresh_snapshot(self, did: str):
+        """The snapshot, or a failed call: not ready, or stale (the loop has stopped refreshing it, so what is loaded
+        and where is not known). `did` is what was not done."""
+        try:
+            snap, meta = self._snapshot()
+        except CallError as exc:
+            raise CallError(f"{exc}; {did}") from None
+        if meta["stale"]:
+            raise CallError(f"the plugin's snapshot of what is loaded is stale (older than "
+                            f"{STALE_AFTER_SECONDS:.0f} seconds), so its loop may have stopped and this call cannot "
+                            f"know which file holds the rule; {did}. See the Indigo event log, and call again when "
+                            "list is no longer stale")
+        return snap
+
+    def _apply(self, props) -> dict:
+        """Check the spec exactly as validate does, then the device policy; only if both pass, write the file."""
+        text = self._text(props, "spec", "the whole automation spec as JSON text")
+        reason = self._reason(props)
+        self._policy_ready()
+        try:  # read once, here: a setting that cannot be read stops the call before anything else is looked at
+            settings = self._policy_settings()
+        except device_policy.PolicySettingsError as exc:
+            raise CallError(f"{exc}; nothing was written") from None
+        data, problems = self._structure(text, "apply")
+        checked = False
+        if not problems:
+            problems, checked = self._reference_problems(data)
+            problems = problems + self._policy_problems(data, problems, settings)
+        if checked:
+            not_checked = _skipped_by_design(data) + device_policy.not_inspected(data)
+        else:
+            not_checked = [{"path": ROOT, "reason": "no reference was checked, because the spec has problems that "
+                                                    "stop the check; fix them and call apply again"}]
+        if problems:
+            raise CallError(f"nothing was written: the spec has {len(problems)} problem"
+                            f"{'s' if len(problems) != 1 else ''}; fix them (validate gives the structure and "
+                            "reference problems for a spec) and call apply again",
+                            {"valid": False, "referencesChecked": checked, "problemCount": len(problems),
+                             "problems": [_problem(p) for p in problems], "notChecked": not_checked,
+                             "id": data.get("id", "") if isinstance(data, dict) and isinstance(data.get("id"), str)
+                             else ""})
+        snap = self._fresh_snapshot("nothing was written")
+        auto_id, name = data["id"], f"{data['id']}.json"
+        entry = next((e for e in snap.entries if e.id == auto_id), None)
+        if entry is not None:
+            if entry.error:
+                raise CallError(f"automation {auto_id!r} {entry.error}; nothing was written. Try again in a few "
+                                "seconds")
+            if entry.file != name:
+                raise CallError(f"automation {auto_id!r} is loaded from {entry.file}, not {name}, so apply does not "
+                                "know which file to replace; nothing was written. Fix the file name by hand")
+        failed_names = {f.file for f in snap.failed_files}
+        keep = {"id": auto_id, "file": name, "replaced": entry is not None, "valid": True, "referencesChecked": True,
+                "problemCount": 0, "problems": [], "notChecked": not_checked}
+        if not os.path.isdir(snap.folder):
+            raise CallError(f"the automations folder {snap.folder} does not exist, so nothing was written. The "
+                            "plugin creates it again on its next scan; call apply again after a few seconds")
+        path = os.path.join(snap.folder, name)
+        same_as_loaded = entry is not None and entry.spec_text == text  # the loop will not load it again
+        with self._files:
+            # The snapshot is up to a second old, so it cannot say what is on disk now (an apply a moment ago may have
+            # changed it). What is on disk is read here, under the lock, at most len(text) + 1 characters of it.
+            disk = _file_state(path, text)
+            if same_as_loaded and name not in snap.pending_files and name not in failed_names and disk == "same":
+                return dict(keep, written=False, overwroteUnloaded=False,
+                            note="The text is identical to the loaded text of this automation, and the file on disk "
+                                 "holds it, so nothing was written and nothing reloads.")
+            # What the write displaces: a file that is there and is not the loaded text (failing, waiting to be
+            # processed, a hand edit, or an earlier apply that has not loaded). No version of it was ever kept.
+            if disk == "missing":
+                overwrites = False
+            elif entry is not None and disk in ("same", "different"):
+                overwrites = _file_state(path, entry.spec_text) != "same"
+            else:  # unreadable, or a file on disk with no rule loaded from it
+                overwrites = True
+            keep["overwroteUnloaded"] = overwrites
+            # A claim only when the loop will load this text; if it is the loaded text nothing will, so an earlier
+            # claim (for a text now being written over) is dropped. Either way the earlier claim comes back on failure.
+            # (Staging a claim for the loaded text too would linger: the store skips a file whose text is the loaded
+            # one, and the claim would label a later hand edit that returned to that text. Not done.)
+            previous = self._applied.forget(auto_id) if same_as_loaded else \
+                self._applied.expect(auto_id, text, reason)
+            try:
+                _write_atomic(snap.folder, name, text)
+            except BaseException as exc:  # whatever went wrong, the claim goes back as it was
+                self._applied.restore(auto_id, previous)
+                if isinstance(exc, OSError):
+                    raise CallError(f"could not write {name} ({type(exc).__name__}: {exc}); nothing was changed: the "
+                                    "automation's file is as it was") from None
+                raise
+        extra = (f" A file {name} that had not loaded (it was failing, or waiting to be processed) was replaced, and "
+                 "no version of its previous text was kept." if overwrites else "")
+        return dict(keep, written=True, switch="",
+                    note=f"{name} is written. The plugin loads it on its next scans, in about 5 to 10 seconds, so "
+                         "this reply cannot say yet whether it loaded or what its switch will be: switch is empty "
+                         "because it is not known yet, not because there is none. apply does not switch the rule "
+                         "on: the plugin's settings for new and changed automations decide whether it starts on, "
+                         "off or waiting, and a person switches it on from its Indigo device. Call list or get in "
+                         f"about 10 seconds: the rule is in automations with its switch, or {name} is in "
+                         "failedFiles with the problems that stopped it loading. If the new file is read but does not "
+                         "load (it is invalid, names a device that is gone, repeats another rule's id, or a lookup "
+                         "failed), the version of this rule that was running stops: the rule is not running while "
+                         "its file is in failedFiles. If the file cannot be read at all, the version already loaded "
+                         "keeps running and the file is still listed in failedFiles, so look for the rule in "
+                         f"automations.{extra}")
+
+    def _delete(self, props) -> dict:
+        """Remove a spec file and nothing else: kept versions stay, and the rule's device stays and shows problem."""
+        auto_id = self._text(props, "id", "the automation id, as listed by the list action")
+        if not ID_RE.fullmatch(auto_id):
+            raise CallError(f"{auto_id!r} is not a valid automation id (lower-case letters and digits, single dashes "
+                            "between words); pass an id from the list action")
+        snap = self._fresh_snapshot("nothing was deleted")
+        if not os.path.isdir(snap.folder):
+            raise CallError(f"the automations folder {snap.folder} does not exist, so nothing was deleted; the "
+                            "plugin creates it again on its next scan")
+        entry = next((e for e in snap.entries if e.id == auto_id), None)
+        name = entry.file if entry is not None else f"{auto_id}.json"
+        path = os.path.join(snap.folder, name)
+        if os.path.realpath(os.path.dirname(path)) != os.path.realpath(snap.folder):
+            raise CallError(f"{name!r} is not inside the automations folder {snap.folder}, so nothing was deleted")
+        if entry is None and not os.path.isfile(path):
+            ids = [e.id for e in snap.entries]
+            more = f" and {len(ids) - MAX_IDS_LISTED} more" if len(ids) > MAX_IDS_LISTED else ""
+            raise CallError(f"no automation with id {auto_id!r}: it is not loaded and there is no file {name} in the "
+                            f"automations folder, so nothing was deleted. Loaded ids: "
+                            f"{', '.join(ids[:MAX_IDS_LISTED]) + more or '(none)'}. Call the list action for the "
+                            "current ids")
+        with self._files:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                raise CallError(f"the file {name} is already gone (someone else removed it just now), so this call "
+                                "deleted nothing") from None
+            except OSError as exc:
+                raise CallError(f"could not delete {name} ({type(exc).__name__}: {exc}); the file is still there") \
+                    from None
+            self._applied.forget(auto_id)
+        return {"id": auto_id, "file": name, "deleted": True, "loaded": entry is not None,
+                "note": f"{name} is deleted and nothing else was changed. The rule stops within a few seconds. Its "
+                        "kept versions stay (the versions action lists them), and its Indigo device stays and shows "
+                        "problem until a person runs the plugin's menu item Remove Devices of Deleted Automations."
+                        + ("" if entry is not None else " It was not loaded (its file did not load), so no rule "
+                                                        "stopped.")}
+
 
 
 class _Once:

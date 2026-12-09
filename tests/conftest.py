@@ -146,11 +146,36 @@ COMMANDS = {
 
 
 class Device:
-    """Documented base properties used here: id, name, states, enabled, errorState, supportsOnState."""
+    """Documented base properties used here: id, name, states, enabled, errorState, supportsOnState, and for the
+    device policy pluginId, subType, pluginProps, sharedProps and globalProps (scripting/reference/devices/
+    base-class.md; subType is in dictionary.md). A test sets them as plain attributes, or `props` (the plugin's own
+    properties), `shared` and `global_props` (a dict of plugin id -> properties). `.broken` names an attribute whose
+    read raises, as a server whose lookup is failing might."""
+
+    pluginId = ""
+    subType = ""
 
     def __init__(self, dev_id, name, states, supports_on_state=False):
         self.id, self.name, self.states = dev_id, name, states
         self.enabled, self.errorState, self.supportsOnState = True, "", supports_on_state
+        self.props, self.shared, self.global_props, self.broken = {}, {}, {}, {}
+
+    def _guarded(self, name, value):
+        if name in self.broken:
+            raise self.broken[name]
+        return FakeDict(value)
+
+    @property
+    def pluginProps(self):
+        return self._guarded("pluginProps", self.props)
+
+    @property
+    def sharedProps(self):
+        return self._guarded("sharedProps", self.shared)
+
+    @property
+    def globalProps(self):
+        return self._guarded("globalProps", {k: dict(v) for k, v in self.global_props.items()})
 
 
 # The subclass pages (scripting/reference/device-subclasses/*.md) do not say that a dimmer is a relay, so these are

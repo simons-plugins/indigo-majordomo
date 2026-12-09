@@ -14,8 +14,10 @@ assistant. The assistant writes it down as a standing order. Majordomo checks th
 order makes sense, carries it out, and keeps a record of every time it acted.
 
 **Status: early preview, for test users.** It runs real automations today. An
-assistant can read, check, dry-run and explain them, and see their earlier versions,
-but cannot yet save one by itself. See [what works today](#what-works-today) and [what is coming](#what-is-coming).
+assistant can read, check, dry-run and explain them, see their earlier versions, and
+save or delete one, but cannot yet roll one back. A saved automation that controls devices waits for you to
+switch it on, and an automation that controls a lock, a garage or door controller or a listed alarm
+panel is refused. See [what works today](#what-works-today) and [what is coming](#what-is-coming).
 
 ## Why it exists
 
@@ -79,7 +81,7 @@ readable so that you can check what it wrote.
 - run an action group, or any other plugin's action
 - wait, write to the Indigo event log, and notify (to the event log for now)
 
-**An assistant can ask it** (seven read-only requests)
+**An assistant can ask it** (seven read-only requests, and two that write)
 
 | Request | What it gets back |
 |---|---|
@@ -90,6 +92,8 @@ readable so that you can check what it wrote.
 | Validate a file | Every problem at once, each with its location and how to fix it |
 | Explain (dry run) | "What would this do now, at 23:00, or if this sensor read 5?", with nothing executed |
 | Versions | The last 20 saved versions of an automation, even a deleted one, and the text of any of them |
+| Apply a file | Checks it like Validate, then refuses it if a step would control a lock, a garage or door controller, a device Indigo asks you to confirm, or an alarm panel you listed. Only if it passes, writes the file; it never switches the rule on |
+| Delete a file | Removes the automation's file and nothing else: the saved versions stay, and its device shows "problem" until you remove it |
 
 **A read-only page shows it all**
 
@@ -122,12 +126,23 @@ readable so that you can check what it wrote.
   cannot tell your tap from an assistant's request. See
   [the decision record](docs/adr/0004-each-automation-is-an-indigo-device-with-a-soft-gate.md).
 
+**It keeps an assistant away from the dangerous devices**
+
+- When an assistant saves an automation, a step that controls a lock, a garage or door controller, a device that has
+  Indigo's "must confirm" flag, a device of a plugin you list (the Texecom alarm plugin is listed by default) or a
+  device id you list is refused, with the device and the reason, and so is any action of a plugin you list. A device it
+  cannot read is refused too.
+- You can widen or narrow the list in the plugin's settings. It cannot see inside an action group, so one that
+  controls such a device is not caught (the reply says so), nor is a device that stands in for a lock (a device group
+  or masquerade device: list its id), nor an alarm panel whose plugin you have not listed, and a file you put in the folder
+  by hand is not checked. It is a backstop: read a rule as written before you switch it on.
+  See [the decision record](docs/adr/0009-device-policy-at-the-apply-boundary.md).
+
 ## What is coming
 
 In this order:
 
-1. **Saving from the assistant**: create, change, delete and roll back, so an
-   assistant can author an automation end to end.
+1. **Rolling back from the assistant**: restore any kept version through the same checks as a save.
 2. **More notification routes**, and a stricter approval option for sensitive setups.
 
 Not planned: a visual rule editor, and creating or editing Indigo's own triggers
@@ -153,12 +168,12 @@ You need Indigo with plugin API 3.6 or later. It is developed and tested on Indi
 5. Open the dashboard at `http(s)://<your Indigo server>/static/pages/majordomo.html`
    (Indigo's web server asks you to sign in). The plugin installs the page itself.
 
-**With an assistant.** The seven requests above are ordinary Indigo plugin actions, so
+**With an assistant.** The requests above are ordinary Indigo plugin actions, so
 any MCP server that can run a plugin's actions can reach them.
 [Indigo MCP Lite](https://github.com/simons-plugins/indigo-mcp-lite) does. A good
 first prompt is: *"Read Majordomo's spec reference, then write an automation that
-does X, validate it and explain it."* Until saving is built, you (or an assistant
-that can write files on the Indigo Mac) put the finished file in the folder.
+does X, validate it and explain it, then apply it."* Apply writes the file and the plugin loads it a few
+seconds later; the assistant checks with List that it did. You can still put a file in the folder yourself.
 
 **While it is a preview**
 

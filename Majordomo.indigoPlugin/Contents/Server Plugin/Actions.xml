@@ -1,10 +1,11 @@
 <?xml version="1.0"?>
-<!-- Read-only actions for other plugins and AI agents (docs/agent-actions.md). All are uiPath="hidden", so they
+<!-- Actions for other plugins and AI agents (docs/agent-actions.md). All are uiPath="hidden", so they
      do not appear in the Mac client's action menus; they are called with
      indigo.server.getPlugin(plugin_id).executeAction(action_id, props=..., waitUntilDone=True). The label field
-     in each ConfigUI is the text an agent reads through a tool such as list_plugin_actions. None of these actions
-     writes a file, changes an automation or commands a device (`versions` reads the kept copies of the specs the
-     plugin itself writes). Every reply is a dict with `ok` and `error`. -->
+     in each ConfigUI is the text an agent reads through a tool such as list_plugin_actions. Only `apply` and
+     `delete` write: each writes or removes one spec file in the automations folder (ADR-0009), and neither commands
+     a device or switches a rule on (`versions` reads the kept copies of the specs the plugin itself writes). Every
+     reply is a dict with `ok` and `error`. -->
 <Actions>
     <Action id="spec_reference" uiPath="hidden">
         <Name>Spec Reference (for agents)</Name>
@@ -105,4 +106,34 @@
             </Field>
         </ConfigUI>
     </Action>
+
+    <Action id="apply" uiPath="hidden">
+        <Name>Apply Automation (for agents)</Name>
+        <CallbackMethod>action_apply</CallbackMethod>
+        <ConfigUI>
+            <Field id="spec" type="textfield">
+                <Label>Spec (JSON text):</Label>
+            </Field>
+            <Field id="reason" type="textfield">
+                <Label>Reason:</Label>
+            </Field>
+            <Field id="apply_help" type="label">
+                <Label>WRITES a file. Props: spec (required: the whole automation spec as JSON text, one string); reason (optional, one line of at most 200 characters, kept with the saved version). It checks the spec exactly as validate does (structure, then every device, variable and action group it names), then the device policy: it refuses a spec whose steps control a lock, a garage or door controller, a device Indigo flags MCPMustConfirm, a device of a denied plugin or any action of one (alarm panels; the Texecom plugin by default), a denied device id, and any device it cannot read. If anything fails it writes nothing and returns ok false with the problems, in the same shape as validate. If it passes it writes the file atomically (an existing automation's own file, or a new one named by the id), and only that automation reloads. It does NOT switch the rule on: the plugin's settings for new and changed automations decide whether it starts on, off or waiting, and a person switches it on from its Indigo device. The reply cannot say yet whether the file loaded or what its switch is: call list or get in about 10 seconds. If the new file is read but does not load (invalid, a device gone, a duplicate id, a failed lookup), the version that was running stops, so such a file in failedFiles means the rule is not running; if the file cannot be read at all, the version already loaded keeps running and the file is still listed, so look for the rule in list's automations. It refuses when the plugin's snapshot is stale. notChecked warns about what the policy could not inspect: an action group's contents, a device id inside another plugin's action props, and what an action with no device controls (a denied plugin's actions are refused regardless). Separately, and with no warning, the policy does not recognise a device that stands in for a lock (a device group, a masquerade device): the owner can deny such a device by listing its id under Denied device ids. A file edited by hand is not policy-checked. The list is a backstop: the owner reads a rule before switching it on.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="delete" uiPath="hidden">
+        <Name>Delete Automation File (for agents)</Name>
+        <CallbackMethod>action_delete</CallbackMethod>
+        <ConfigUI>
+            <Field id="id" type="textfield">
+                <Label>Automation id:</Label>
+            </Field>
+            <Field id="delete_help" type="label">
+                <Label>WRITES (removes a file). Prop id (required): an automation id from the list action, or the id of a spec file that did not load. It deletes that spec file and nothing else: the kept versions stay (the versions action lists them), and the rule's Indigo device stays and shows problem until a person runs the plugin's menu item Remove Devices of Deleted Automations. An id that is not loaded and has no file is a failed call, not a success.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
 </Actions>
+
