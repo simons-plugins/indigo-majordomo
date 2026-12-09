@@ -370,12 +370,14 @@ def test_every_reply_is_one_object_with_the_same_keys_whether_it_succeeds_or_fai
 # -- the declaration ---------------------------------------------------------------------------------------------
 
 
-def test_actions_xml_declares_the_seven_hidden_actions_with_their_callbacks_and_help():
+def test_actions_xml_declares_the_nine_hidden_actions_with_their_callbacks_and_help():
     tree = ET.parse(os.path.join(BUNDLE, "Actions.xml"))
     actions = {a.get("id"): a for a in tree.getroot().findall("Action")}
-    assert set(actions) == {"spec_reference", "list", "get", "traces", "validate", "explain", "versions"}
+    assert set(actions) == {"spec_reference", "list", "get", "traces", "validate", "explain", "versions", "apply",
+                            "delete"}
     declared = {"get": {"id"}, "traces": {"id", "limit"}, "validate": {"spec"},
-                "explain": {"id", "spec", "at", "assume"}, "versions": {"id", "number"}}
+                "explain": {"id", "spec", "at", "assume"}, "versions": {"id", "number"}, "apply": {"spec", "reason"},
+                "delete": {"id"}}
     for action_id, el in actions.items():
         assert el.get("uiPath") == "hidden"  # the documented reserved value
         assert el.findtext("Name").strip()

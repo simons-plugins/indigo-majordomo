@@ -6,8 +6,11 @@ against the watched set and put what changed on a queue; the loop drains the que
 rescans the spec folder every 5 seconds, writes trace lines and keeps `status.json`. There is no lock.
 
 The agent actions (`agent_actions.py`) run on another thread. They never call the engine or the store: the loop
-publishes an immutable `Snapshot` by replacing `_snapshot` whole (like `_watch`), and the actions read that. The one
-exception is `versions`, which reads the kept-version files (`spec_versions.py`, written only by the loop, atomically).
+publishes an immutable `Snapshot` by replacing `_snapshot` whole (like `_watch`), and the actions read that. Two
+exceptions touch the disk: `versions` reads the kept-version files (`spec_versions.py`, written only by the loop,
+atomically), and `apply` and `delete` write or remove a spec file in the automations folder. Neither saves a version
+or touches the engine: `apply` records what it wrote in `_applied`, the loop loads the file like any other and reads
+`_applied` to mark the version as coming from `apply`.
 """
 
 import itertools
@@ -22,14 +25,15 @@ try:
 except ImportError:  # pragma: no cover - only true outside the Indigo host
     pass
 
-from agent_actions import AgentActions, fail_reply, read_spec_reference
+from agent_actions import AgentActions, AppliedTexts, fail_reply, read_spec_reference
 from agent_snapshot import TraceTexts, build_snapshot
 from automation_devices import DEVICE_TYPE, LEDGER_FILE, DeviceManager, Settings
 from dashboard import build_dashboard, skeleton
 from dashboard_files import DashboardFiles
 from engine import Engine
 from engine_world import Unreadable, device_unreadable
-from indigo_world import IndigoReader, IndigoResolver, IndigoWorld
+from device_policy import parse_settings as parse_policy
+from indigo_world import IndigoPolicyReader, IndigoReader, IndigoResolver, IndigoWorld
 from problems import Problems
 from run_history import HISTORY_FILE, RunHistory
 from spec_store import SpecStore
@@ -111,6 +115,7 @@ class Plugin(indigo.PluginBase):
         self._devices = None  # automation_devices.DeviceManager, set in startup
         self._next_devices = None
         self._agent = None  # AgentActions, set in startup
+        self._applied = AppliedTexts()  # what `apply` wrote and the loop has not loaded yet (shared with the actions)
         self._history = None  # run_history.RunHistory (the dashboard's "Recently"), set in startup
         self._dash = None  # dashboard_files.DashboardFiles, set in startup
         self._next_dashboard = self._next_page = self._next_history_save = None  # monotonic deadlines
@@ -150,7 +155,9 @@ class Plugin(indigo.PluginBase):
             self.problems.failed("spec reference", reference[1], now)
         self._agent = AgentActions(lambda: self._snapshot, resolver, reference, lambda: self._mono(), self.logger,
                                    self.pluginVersion, clock=lambda: self._clock(),
-                                   reader_factory=lambda: IndigoReader(indigo), versions=self._versions)
+                                   reader_factory=lambda: IndigoReader(indigo), versions=self._versions,
+                                   applied=self._applied, policy_settings=lambda: parse_policy(self.pluginPrefs),
+                                   policy_reader=IndigoPolicyReader(indigo))
         self._start_dashboard(now)
         indigo.devices.subscribeToChanges()
         indigo.variables.subscribeToChanges()
@@ -204,7 +211,8 @@ class Plugin(indigo.PluginBase):
         """The store loaded a rule: keep a version of its text, and record the rule and make its device. Each is
         independent: a failure in one never stops the other (the version side never raises; a failure of the device
         side is raised afterwards, for the store to report as before)."""
-        self._keep_version(spec["id"], text, now, "file", "")
+        source, reason = self._applied.take(spec["id"], text) or ("file", "")
+        self._keep_version(spec["id"], text, now, source, reason)
         self._devices.accept(spec, text, now)
 
     def _keep_version(self, auto_id, text, now, source, reason=""):
@@ -544,6 +552,12 @@ class Plugin(indigo.PluginBase):
 
     def action_versions(self, action, dev=None, callerWaitingForResult=None):
         return self._agent_run("versions", action)
+
+    def action_apply(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("apply", action)
+
+    def action_delete(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("delete", action)
 
     # -- status file -------------------------------------------------------------
 
