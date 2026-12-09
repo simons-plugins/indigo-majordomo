@@ -96,12 +96,14 @@ readable so that you can check what it wrote.
 | Roll back | Takes a saved version, including one of a deleted automation, and puts it through the same checks as Apply (a device that is gone, or one the safety list now refuses, stops it). It never switches the rule on |
 | Delete a file | Removes the automation's file and nothing else: the saved versions stay, and its device shows "problem" until you remove it |
 
-**A read-only page shows it all**
+**A page shows it all, and has one switch**
 
-- Your rules in plain English, with what is waiting for you, and what ran recently and why: what set each run off, each
-  condition's verdict, what each step did. Open it at
-  `http(s)://<your Indigo server>/static/pages/majordomo.html`. It has no controls, and the plugin installs it for you.
-  See [the dashboard](docs/dashboard.md).
+- Your rules in plain English, with what is waiting for you and exactly what changed in it, the other rules that use the
+  same devices, each rule's saved versions with a diff, and what ran recently and why. Open it at
+  `http(s)://<your Indigo server>/static/pages/majordomo.html`; the plugin installs it for you.
+- The page has exactly one control: it can switch a rule's own Indigo device on or off, the same switch you have in any
+  Indigo client (switching on asks you to confirm). It cannot edit, delete, apply or roll back anything.
+  See [the dashboard](docs/dashboard.md) and [ADR-0010](docs/adr/0010-the-dashboard-may-switch-a-rules-device.md).
 
 **It is careful**
 

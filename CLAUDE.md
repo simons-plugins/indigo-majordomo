@@ -5,7 +5,7 @@
 ## Project Identity
 
 - **Name**: Majordomo
-- **Type**: Indigo plugin (milestone M2, first slice: the engine runs specs from a folder, seven read-only agent actions (`spec_reference`, `list`, `get`, `traces`, `validate`, `explain`, `versions`) answer from a snapshot (`versions` reads the kept spec versions, ADR-0007), and three write actions, `apply`, `delete` and `rollback`, write or remove one spec file, with a minimal device deny list enforced inside the shared apply path (ADR-0009; `rollback` restores a kept version through that same path, ADR-0007); a read-only dashboard page in Web Assets is fed by a data file the plugin writes (ADR-0006, `docs/dashboard.md`); each automation is an Indigo relay device whose on/off is a soft approval gate, ADR-0004; no hard approval gate yet)
+- **Type**: Indigo plugin (milestone M2, first slice: the engine runs specs from a folder, seven read-only agent actions (`spec_reference`, `list`, `get`, `traces`, `validate`, `explain`, `versions`) answer from a snapshot (`versions` reads the kept spec versions, ADR-0007), and three write actions, `apply`, `delete` and `rollback`, write or remove one spec file, with a minimal device deny list enforced inside the shared apply path (ADR-0009; `rollback` restores a kept version through that same path, ADR-0007); a dashboard page in Web Assets is fed by a data file the plugin writes and has one control, switching a rule's Indigo device on or off through Indigo's own API (ADR-0006, ADR-0010, `docs/dashboard.md`); each automation is an Indigo relay device whose on/off is a soft approval gate, ADR-0004; no hard approval gate yet)
 - **Shortcut**: `majordomo`
 - **Plugin id**: `com.simons-plugins.indigo-majordomo`
 - **GitHub**: [simons-plugins/indigo-majordomo](https://github.com/simons-plugins/indigo-majordomo) (public, MIT). Every merge to `main` whose `PluginVersion` has no tag yet publishes a GitHub release with the bundle zip (`.github/workflows/create-release.yml`).
@@ -30,6 +30,8 @@ contributor needs must be in the repo, not in the workspace or in memory:
 - A design change needs an ADR in `docs/adr/` in the same PR. Never edit an
   Accepted ADR; supersede it. If a request contradicts an Accepted ADR, stop
   and surface the conflict.
+- The dashboard page may do one thing besides read: switch a rule's own Indigo device on or off (this repo's ADR-0010). Do not add
+  an edit, delete, apply or rollback control, a plugin HTTP handler or a second data file read to it without a new ADR.
 - Follow `CONTRIBUTING.md`. If you learn a rule a contributor would need,
   put it there, not only here.
 - Public docs must stand alone: no references to private notes, the home

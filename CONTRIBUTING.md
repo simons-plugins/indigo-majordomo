@@ -76,6 +76,9 @@ produced when the code could not do its job.
 **Safety**
 - Every path that creates or changes an automation goes through the single
   validate-and-apply boundary. Safety checks live there, never only in a caller.
+- The dashboard page may switch a rule's own Indigo device on or off and nothing else (ADR-0010). It never edits,
+  deletes, applies or rolls back, never shows a switch as done before a data refresh shows it, and puts every piece of
+  data on screen as text. Anything more needs an ADR.
 - A change that widens what an automation may control (locks, doors, alarm,
   heating) needs its own issue and review.
 

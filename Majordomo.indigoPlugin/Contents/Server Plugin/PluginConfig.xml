@@ -45,7 +45,7 @@
         <Description>Install and update the dashboard page</Description>
     </Field>
     <Field id="manageDashboardHelp" type="label" fontSize="small" fontColor="darkgray">
-        <Label>A read-only page showing your rules and what they did recently. Open it at http(s)://&lt;your Indigo server&gt;/static/pages/majordomo.html (Indigo's web server asks you to sign in). Unticked, the plugin does not copy or touch the page; a copy already installed is left alone. The data the page reads is written either way.</Label>
+        <Label>A page showing your rules, what changed in them and what they did recently, with a switch for each rule's Indigo device. Open it at http(s)://&lt;your Indigo server&gt;/static/pages/majordomo.html (Indigo's web server asks you to sign in). Unticked, the plugin does not copy or touch the page; a copy already installed is left alone. The data the page reads is written either way.</Label>
     </Field>
     <Field id="policyDeniedDevices" type="textfield" defaultValue="">
         <Label>Denied device ids:</Label>

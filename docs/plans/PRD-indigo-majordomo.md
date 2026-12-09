@@ -204,11 +204,13 @@ Protect do. Shows: automations and their state, recent traces, pending
 approvals with a readable summary and a diff against the previous version.
 Any handler behind it must return immediately; nothing slow runs in an IWS request.
 
-**Status: the read-only part is built** (ADR-0006, `docs/dashboard.md`): a static page in Web Assets fed by a data file
+**Status: built** (ADR-0006, ADR-0010, `docs/dashboard.md`): a static page in Web Assets fed by a data file
 the plugin writes on its worker loop, with no handler behind it. It shows each rule's state and plain-English summary,
 what is waiting to be switched on, and recent runs with their detail, and keeps the run history across restarts.
-Approval is the device switch of §7 (ADR-0004); the page shows it. Pending approvals with a diff against the previous
-version wait for the write actions (M4).
+Approval is the device switch of §7 (ADR-0004), and the page carries it: a rule waiting to be switched on shows what
+changed (against the version that last ran, else the previous version, else the whole rule as new) with a confirmed
+"Approve and switch on" under it. That is the page's one control, sent to Indigo's own API (ADR-0010); it is still a
+soft gate, and an agent can switch the device itself.
 
 ## 12. Milestones
 
@@ -217,7 +219,7 @@ version wait for the write actions (M4).
   `then`, validation, traces. Specs edited by hand.
 - **M2** Agent surface (§9), explain, versions, rollback. The read-only actions and the dry run are built.
 - **M2b** Each automation as an Indigo device, with start-mode settings and a plain-English summary (§7, ADR-0004).
-- **M3** A read-only dashboard (§11). Built.
+- **M3** A dashboard (§11), read-only at first, then with the one switch of ADR-0010. Built.
 - **M4** Write actions (`apply`, `delete`, `versions`, `rollback`), validated at one boundary. All four are built;
   `rollback` goes through the same validate-and-apply code as `apply`, policy included (ADR-0007).
 - **M4a** The device policy at the apply boundary (§8), pulled forward from M5 to ship with `apply` (ADR-0009). Built.
