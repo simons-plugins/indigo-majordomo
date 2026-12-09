@@ -112,7 +112,10 @@ before the policy changed, runs as written. Changing a setting does not unload a
 which the scan ignores) and moves it into place with `os.replace`, under a lock so that two calls do not interleave. A
 rule that already exists is written to its own file, `<id>.json`; a new rule to the same name. A rule loaded from a file
 not named for its id is refused (it could not load anyway: the id must equal the file name). Text identical to what is
-loaded, with no edit waiting on disk and the file not failing, writes nothing and says so. Only that file changes, so only
+loaded, with the file not failing and the file on disk, read at that moment under the write lock, holding exactly that
+text, writes nothing and says so; the snapshot is up to a second old and is not trusted for what is on disk, so a revert
+straight after another `apply` is written. A claim (see below) is used up only by a load of its own text, and writing the
+loaded text back drops the claim of the text it replaces. Only that file changes, so only
 that automation reloads, through the same scan and the same checks as a hand edit; the loop, not the action, loads it.
 
 `apply` and `delete` both refuse when the plugin's snapshot is stale (the loop has stopped refreshing it, using the same

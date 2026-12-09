@@ -396,7 +396,7 @@ Keys, after `ok` and `error` (always all present):
 | Key | Meaning |
 |---|---|
 | `id`, `file` | the automation id and the file name, `<id>.json` |
-| `written` | true when the file was written. False when nothing was written: a failure, or the text was identical to what is loaded (and no edit was waiting on disk), which `note` says |
+| `written` | true when the file was written. False when nothing was written: a failure, or the text was identical to what is loaded and the file on disk, read just now, holds exactly that text (the snapshot is not trusted for this: a revert straight after another apply is written), which `note` says |
 | `replaced` | an automation with this id was loaded, so its file was replaced |
 | `overwroteUnloaded` | the file `<id>.json` was on disk and had not loaded (failing, waiting to be processed, or a hand edit over a loaded rule) and was replaced. No version of that text was kept; `note` says so. Allowed, so that an agent can repair its own failed apply |
 | `valid`, `referencesChecked`, `problemCount`, `problems` | as in `validate`, plus the policy problems |
