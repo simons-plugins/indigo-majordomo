@@ -49,6 +49,9 @@ VIEW_SWITCH = {"waiting-demo": "waiting", "garage-heater": "off", "hall-night-li
                "coffee-tank-low": "on", "xmas-trees-on": "on"}
 
 
+DEVICE_IDS = {rule_id: 901 + index for index, rule_id in enumerate(SPECS)}  # each rule's invented Indigo device
+
+
 def _earlier(rule_id, **changes):
     return dict(SPECS[rule_id], **changes)
 
@@ -154,7 +157,7 @@ def _build(now: datetime) -> dict:
         entries.append(Entry(id=rule_id, name=spec["name"], file=f"{rule_id}.json",
                              spec_text=json.dumps(spec), switch=VIEW_SWITCH[rule_id], summary_line=summarise(spec),
                              loaded_at="2026-12-05T09:00:00+00:00"))
-        view[rule_id] = {"switch": VIEW_SWITCH[rule_id], "deviceId": 900 + len(view), "summary": summarise(spec), "problem": ""}
+        view[rule_id] = {"switch": VIEW_SWITCH[rule_id], "deviceId": DEVICE_IDS[rule_id], "summary": summarise(spec), "problem": ""}
     view["folder-demo"] = {"switch": "problem", "deviceId": 2, "summary": "", "problem": "Its file is missing"}
     snapshot = Snapshot(built_at="", started_at="", built_mono=0.0, plugin_version="2026.7.0", folder="", folder_error="",
                         dropped_events=0, entries=tuple(entries), failed_files=(), ignored_files=(), problems=(),
@@ -182,6 +185,27 @@ def main() -> None:
                 return
             self.send_response(200)
             self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            """A stand-in for Indigo's command API, for trying the page's switch: it switches the rule whose device
+            id is sent, so the next data shows the new status."""
+            path = self.path.split("?")[0]
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                command = json.loads(self.rfile.read(length))
+                rule = next(r for r, d in DEVICE_IDS.items() if d == command["objectId"])
+                VIEW_SWITCH[rule] = {"indigo.device.turnOn": "on", "indigo.device.turnOff": "off"}[command["message"]]
+                status, body = 200, b"{}"
+                print(f"command {command['message']} on device {command['objectId']} ({rule})", flush=True)
+            except (ValueError, KeyError, StopIteration, TypeError):
+                status, body = 400, b'{"error": "not a command this preview understands"}'
+            if path != "/v2/api/command":
+                status, body = 404, b""
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
