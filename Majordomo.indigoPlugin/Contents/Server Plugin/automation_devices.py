@@ -454,7 +454,7 @@ class DeviceManager:
         name = spec["name"]
         changed = bool(rule is not None and rule.hash and rule.hash != new_hash)
         changed_log = (f"automation {name!r} ({auto_id}) was changed and is switched off: " + (
-            "it now controls devices" if settings.change == "auto" else "setting: when an automation is changed")
+            "the changed rule controls devices or runs actions" if settings.change == "auto" else "setting: when an automation is changed")
             + "; switch its device on to let it run")
         if not self.ready:  # the devices or the ledger are not known: switched off, and decided when they are
             decision.update(device=D_UNKNOWN, undecided=True, effective=False)

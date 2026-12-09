@@ -326,6 +326,17 @@ def test_a_changed_automation_follows_setting_two(indigo, tmp_path, clock, caplo
     assert bool(ran(p, "r")) is (expected == "on")
 
 
+def test_the_changed_and_switched_off_log_says_the_changed_rule_controls_devices_not_that_it_now_does(
+        indigo, tmp_path, clock, caplog):
+    caplog.set_level("INFO")
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    add(p, clock, "r", device_rule("r"))
+    line = next(r.getMessage() for r in caplog.records if "was changed and is switched off" in r.getMessage())
+    assert "the changed rule controls devices or runs actions" in line
+    assert " now " not in line
+
+
 def test_an_identical_text_touch_is_not_a_change_and_neither_is_a_restart(indigo, tmp_path, clock):
     p = start(indigo, tmp_path, clock, {"startMode": "on", "changeMode": "off"})
     add(p, clock, "r", device_rule("r"))
