@@ -70,6 +70,7 @@ _EMPTY = {
               "problemCount": 0, "problems": [], "notChecked": [], "switch": "", "overwroteUnloaded": False, "note": ""},
     "delete": {"id": "", "file": "", "deleted": False, "loaded": False, "note": ""},
 }
+_EMPTY["rollback"] = dict(_EMPTY["apply"], fromNumber=0)
 
 
 class CallError(Exception):
@@ -167,12 +168,13 @@ def _lf(text: str) -> str:
 
 
 class AppliedTexts:
-    """The texts `apply` has written that the loop has not yet loaded, with the reason each came with.
+    """The texts `apply` or `rollback` has written that the loop has not yet loaded, with the source (`apply` or
+    `rollback`) and the reason each came with.
 
     `apply` runs on another thread and must not save a version (only the loop does). It records here, BEFORE it
     writes the file, which text it is about to write; the loop asks `take` when it loads a spec and, if the text is
-    exactly the one `apply` wrote, saves the version as coming from `apply` with the reason. Matching is by id and
-    exact text (line endings aside), so a file a person edited afterwards is a `file` version, never an `apply` one.
+    exactly the one `apply` wrote, saves the version as coming from `apply` (or `rollback`) with the reason. Matching
+    is by id and exact text (line endings aside), so a file a person edited afterwards is a `file` version, never an `apply` one.
     One entry per id: the latest. It is used up only by a load of its own text, or by `forget` (a `delete`, or an apply
     that writes the loaded text back so that nothing will load it). A load of any other text leaves it, so an older
     load in flight cannot take a newer claim's label. What that can leave is a claim for a text that never loads (the
@@ -182,17 +184,17 @@ class AppliedTexts:
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._items: dict = {}  # automation id -> (text, reason)
+        self._items: dict = {}  # automation id -> (text, reason, source)
 
     @staticmethod
     def _same(text: str) -> str:
         return _lf(text)
 
-    def expect(self, auto_id: str, text: str, reason: str):
+    def expect(self, auto_id: str, text: str, reason: str, source: str = "apply"):
         """Record it; returns what it replaced, for `restore` if the write then fails."""
         with self._lock:
             previous = self._items.get(auto_id)
-            self._items[auto_id] = (self._same(text), reason)
+            self._items[auto_id] = (self._same(text), reason, source)
             return previous
 
     def restore(self, auto_id: str, previous) -> None:
@@ -208,14 +210,14 @@ class AppliedTexts:
             return self._items.pop(auto_id, None)
 
     def take(self, auto_id: str, text: str):
-        """(source, reason) when `text` is the one `apply` wrote for this id, and the claim is used up; else None, and
-        the claim stays."""
+        """(source, reason) when `text` is the one `apply` or `rollback` wrote for this id, and the claim is used up;
+        else None, and the claim stays."""
         with self._lock:
             item = self._items.get(auto_id)
             if item is None or item[0] != self._same(text):
                 return None
             del self._items[auto_id]
-            return "apply", item[1]
+            return item[2], item[1]
 
     def pending(self) -> list:
         with self._lock:
@@ -633,15 +635,22 @@ class AgentActions:
         return snap
 
     def _apply(self, props) -> dict:
-        """Check the spec exactly as validate does, then the device policy; only if both pass, write the file."""
         text = self._text(props, "spec", "the whole automation spec as JSON text")
-        reason = self._reason(props)
+        return self._write_spec("apply", text, self._reason(props), "apply")
+
+    def _write_spec(self, action: str, text: str, reason: str, source: str, must_be_id: str = "") -> dict:
+        """The one write path, for `apply` and `rollback`: check the spec exactly as validate does, then the device
+        policy; only if both pass, write the file. `source` and `reason` label the version the loop saves when it
+        loads the text. `must_be_id`, when given, refuses a spec whose id is another (a rollback writes one file)."""
         self._policy_ready()
         try:  # read once, here: a setting that cannot be read stops the call before anything else is looked at
             settings = self._policy_settings()
         except device_policy.PolicySettingsError as exc:
             raise CallError(f"{exc}; nothing was written") from None
-        data, problems = self._structure(text, "apply")
+        data, problems = self._structure(text, action)
+        if must_be_id and isinstance(data, dict) and isinstance(data.get("id"), str) and data["id"] != must_be_id:
+            raise CallError(f"the text holds a spec whose id is {data['id']!r}, not {must_be_id!r}, so {action} "
+                            "refused it; nothing was written")
         checked = False
         if not problems:
             problems, checked = self._reference_problems(data)
@@ -650,11 +659,11 @@ class AgentActions:
             not_checked = _skipped_by_design(data) + device_policy.not_inspected(data)
         else:
             not_checked = [{"path": ROOT, "reason": "no reference was checked, because the spec has problems that "
-                                                    "stop the check; fix them and call apply again"}]
+                                                    f"stop the check; fix them and call {action} again"}]
         if problems:
             raise CallError(f"nothing was written: the spec has {len(problems)} problem"
                             f"{'s' if len(problems) != 1 else ''}; fix them (validate gives the structure and "
-                            "reference problems for a spec) and call apply again",
+                            f"reference problems for a spec) and call {action} again",
                             {"valid": False, "referencesChecked": checked, "problemCount": len(problems),
                              "problems": [_problem(p) for p in problems], "notChecked": not_checked,
                              "id": data.get("id", "") if isinstance(data, dict) and isinstance(data.get("id"), str)
@@ -667,14 +676,14 @@ class AgentActions:
                 raise CallError(f"automation {auto_id!r} {entry.error}; nothing was written. Try again in a few "
                                 "seconds")
             if entry.file != name:
-                raise CallError(f"automation {auto_id!r} is loaded from {entry.file}, not {name}, so apply does not "
+                raise CallError(f"automation {auto_id!r} is loaded from {entry.file}, not {name}, so {action} does not "
                                 "know which file to replace; nothing was written. Fix the file name by hand")
         failed_names = {f.file for f in snap.failed_files}
         keep = {"id": auto_id, "file": name, "replaced": entry is not None, "valid": True, "referencesChecked": True,
                 "problemCount": 0, "problems": [], "notChecked": not_checked}
         if not os.path.isdir(snap.folder):
             raise CallError(f"the automations folder {snap.folder} does not exist, so nothing was written. The "
-                            "plugin creates it again on its next scan; call apply again after a few seconds")
+                            f"plugin creates it again on its next scan; call {action} again after a few seconds")
         path = os.path.join(snap.folder, name)
         # The loop will not load it again. Line endings are normalised, as the store reads them, so a CRLF copy of
         # the loaded text is the same text. What is WRITTEN is the caller's text as given, line endings included.
@@ -701,7 +710,7 @@ class AgentActions:
             # (Staging a claim for the loaded text too would linger: the store skips a file whose text is the loaded
             # one, and the claim would label a later hand edit that returned to that text. Not done.)
             previous = self._applied.forget(auto_id) if same_as_loaded else \
-                self._applied.expect(auto_id, text, reason)
+                self._applied.expect(auto_id, text, reason, source)
             try:
                 _write_atomic(snap.folder, name, text)
             except BaseException as exc:  # whatever went wrong, the claim goes back as it was
@@ -715,7 +724,7 @@ class AgentActions:
         return dict(keep, written=True, switch="",
                     note=f"{name} is written. The plugin loads it on its next scans, in about 5 to 10 seconds, so "
                          "this reply cannot say yet whether it loaded or what its switch will be: switch is empty "
-                         "because it is not known yet, not because there is none. apply does not switch the rule "
+                         f"because it is not known yet, not because there is none. {action} does not switch the rule "
                          "on: the plugin's settings for new and changed automations decide whether it starts on, "
                          "off or waiting, and a person switches it on from its Indigo device. Call list or get in "
                          f"about 10 seconds: the rule is in automations with its switch, or {name} is in "
@@ -725,6 +734,44 @@ class AgentActions:
                          "its file is in failedFiles. If the file cannot be read at all, the version already loaded "
                          "keeps running and the file is still listed in failedFiles, so look for the rule in "
                          f"automations.{extra}")
+
+    def _rollback(self, props) -> dict:
+        """Put the text of a kept version through exactly what `apply` does (`_write_spec`): the same checks, the same
+        device policy, the same stale-snapshot refusal, the same atomic write, the same identical-text no-op. Nothing
+        here writes a file or decides anything about the rule's switch."""
+        auto_id = self._text(props, "id", "the automation id, as listed by the list action, or of a deleted automation")
+        if not ID_RE.fullmatch(auto_id):
+            raise CallError(f"{auto_id!r} is not a valid automation id (lower-case letters and digits, single dashes "
+                            "between words); pass an id from the list action, or the id of a deleted automation")
+        number = self._version_number(props)
+        if not number:
+            raise CallError("missing prop 'number' (the version to restore, a version number from the list the "
+                            "versions action gives). Pass it in the props of the executeAction call")
+        reason = self._reason(props)
+        if self._kept is None:
+            raise CallError("the kept versions are not available: the plugin did not set them up (see the Indigo "
+                            "event log); nothing was written")
+        try:
+            listing = self._kept.list(auto_id)
+        except VersionError as exc:
+            raise CallError(f"{exc}; nothing was written. This is not an empty list of versions") from None
+        version = next((v for v in listing.versions if v.number == number), None)
+        if version is None:
+            have = ", ".join(str(v.number) for v in listing.versions)
+            bad = ", ".join(u.file for u in listing.unreadable)
+            raise CallError(f"automation {auto_id!r} has no readable version {number}, so nothing was written. "
+                            + (f"The readable versions are {have}" if have else "It has no readable version")
+                            + (f"; these version files cannot be read: {bad} (the versions action says why)" if bad
+                               else "") + ". Call the versions action for the list")
+        why = f"rollback to version {number}" + (f": {reason}" if reason else "")
+        try:
+            result = self._write_spec("rollback", version.text, why, "rollback", must_be_id=auto_id)
+        except CallError as exc:
+            exc.extra.setdefault("fromNumber", number)
+            exc.extra.setdefault("id", auto_id)
+            raise
+        return dict(result, fromNumber=number,
+                    note=f"The text of version {number} was put through the same checks as apply. {result['note']}")
 
     def _delete(self, props) -> dict:
         """Remove a spec file and nothing else: kept versions stay, and the rule's device stays and shows problem."""

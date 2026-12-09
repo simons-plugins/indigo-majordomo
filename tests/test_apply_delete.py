@@ -935,11 +935,11 @@ def test_a_claim_left_for_a_text_that_never_loads_is_replaced_forgotten_or_resto
     applied.expect("a", "B", "rb")
     assert applied.take("a", "A") is None
     previous = applied.expect("a", "C", "rc")  # a newer apply replaces it, and returns it for a restore
-    assert previous == ("B", "rb") and applied.take("a", "B") is None
+    assert previous == ("B", "rb", "apply") and applied.take("a", "B") is None
     applied.restore("a", previous)
     assert applied.take("a", "B") == ("apply", "rb")
     applied.expect("a", "D", "rd")
-    assert applied.forget("a") == ("D", "rd") and applied.pending() == [] and applied.forget("a") is None
+    assert applied.forget("a") == ("D", "rd", "apply") and applied.pending() == [] and applied.forget("a") is None
 
 
 def test_a_newer_claim_is_not_taken_by_an_older_load_in_the_loop(loaded, indigo, clock, monkeypatch):

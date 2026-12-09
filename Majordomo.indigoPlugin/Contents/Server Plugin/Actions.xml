@@ -123,6 +123,25 @@
         </ConfigUI>
     </Action>
 
+    <Action id="rollback" uiPath="hidden">
+        <Name>Roll Back Automation to a Kept Version (for agents)</Name>
+        <CallbackMethod>action_rollback</CallbackMethod>
+        <ConfigUI>
+            <Field id="id" type="textfield">
+                <Label>Automation id:</Label>
+            </Field>
+            <Field id="number" type="textfield">
+                <Label>Version number:</Label>
+            </Field>
+            <Field id="reason" type="textfield">
+                <Label>Reason:</Label>
+            </Field>
+            <Field id="rollback_help" type="label">
+                <Label>WRITES a file. Props: id (required: a loaded automation, or the id of a deleted one, which this restores); number (required: a version number from the versions action); reason (optional, one line of at most 200 characters, kept with the saved version after "rollback to version N"). It takes the text of that kept version and puts it through exactly what apply does: the structure and reference checks, the device policy (a lock, garage or door controller, flagged device or denied plugin is refused), the stale-snapshot refusal and the atomic write. If the old text no longer passes (a device it names is gone, or the policy now refuses it) nothing is written and ok is false with the problems, in the same shape as apply. A version number that does not exist or cannot be read is a failed call that says which numbers exist. Text identical to the loaded text writes nothing. Like apply it does NOT switch the rule on: the plugin's settings for changed automations decide whether it comes back on, off or waiting. The version saved when the text loads has source rollback. The reply has apply's keys plus fromNumber, the version this call tried to restore (0 when the call failed before a readable version was found).</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
     <Action id="delete" uiPath="hidden">
         <Name>Delete Automation File (for agents)</Name>
         <CallbackMethod>action_delete</CallbackMethod>
