@@ -174,7 +174,8 @@ class AppliedTexts:
     `apply` runs on another thread and must not save a version (only the loop does). It records here, BEFORE it
     writes the file, which text it is about to write; the loop asks `take` when it loads a spec and, if the text is
     exactly the one `apply` wrote, saves the version as coming from `apply` (or `rollback`) with the reason. Matching
-    is by id and exact text (line endings aside), so a file a person edited afterwards is a `file` version, never an `apply` one.
+    is by id and exact text (line endings aside), so a file a person edited afterwards is a `file` version, never an
+    `apply` one.
     One entry per id: the latest. It is used up only by a load of its own text, or by `forget` (a `delete`, or an apply
     that writes the loaded text back so that nothing will load it). A load of any other text leaves it, so an older
     load in flight cannot take a newer claim's label. What that can leave is a claim for a text that never loads (the
