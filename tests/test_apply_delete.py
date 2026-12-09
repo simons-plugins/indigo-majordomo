@@ -366,7 +366,7 @@ def test_the_loop_finds_a_spec_from_apply_by_its_exact_text_not_by_its_id(loaded
     write_spec(loaded, "a", variable_spec("a", then=[{"log": "by hand"}]))  # overwrites it before it was loaded
     settle(loaded, clock)
     assert [(n, s, r) for n, s, r, _t in kept(loaded, "a")][-1] == (2, "file", "")
-    assert not loaded._applied.pending()
+    assert loaded._applied.pending() == ["a"]  # a claim for a text that never loaded stays until replaced or forgotten
 
 
 def test_two_applies_before_the_first_loads_keep_only_the_last_with_its_own_reason(loaded, indigo, clock):
@@ -791,3 +791,88 @@ def test_delete_with_the_folder_gone_says_so_and_not_that_someone_else_removed_t
     shutil.rmtree(folder(loaded))
     reply = assert_envelope(call(loaded, indigo, "delete", id="a"), False)
     assert "folder" in reply["error"] and "someone else" not in reply["error"] and reply["deleted"] is False
+
+
+# == the identical-text no-op trusts the disk, not the snapshot =========================================================
+
+
+def test_a_revert_straight_after_an_apply_is_written_and_not_called_identical(loaded, indigo, clock):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    changed = json.dumps(variable_spec("a", then=[{"log": "B"}]))
+    assert_envelope(call(loaded, indigo, "apply", spec=changed, reason="change"), True)
+    # the loop has not scanned: the snapshot still shows the original loaded and the changed file not even pending
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=original, reason="revert"), True)
+    assert reply["written"] is True and read(loaded, "a.json") == original
+    assert loaded._applied.pending() == []  # the original is the loaded text, so nothing will load it: no claim
+    settle(loaded, clock)
+    assert call(loaded, indigo, "get", id="a")["specJson"] == original
+    assert kept(loaded, "a") == [(1, "file", "", original)]
+
+
+def test_a_failed_revert_puts_back_the_claim_of_the_apply_before_it(loaded, indigo, clock, monkeypatch):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    changed = json.dumps(variable_spec("a", then=[{"log": "B"}]))
+    assert_envelope(call(loaded, indigo, "apply", spec=changed, reason="change"), True)
+    with monkeypatch.context() as m:
+        failing_replace(m)
+        assert_envelope(call(loaded, indigo, "apply", spec=original), False)
+    settle(loaded, clock)
+    assert [(n, s, r) for n, s, r, _t in kept(loaded, "a")][-1] == (2, "apply", "change")
+
+
+def test_applying_the_loaded_text_again_straight_after_deleting_the_file_writes_it(loaded, indigo, clock):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    assert_envelope(call(loaded, indigo, "delete", id="a"), True)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=original), True)
+    assert reply["written"] is True and read(loaded, "a.json") == original
+    settle(loaded, clock)
+    assert "a" in [x["id"] for x in call(loaded, indigo, "list")["automations"]]
+
+
+def test_a_file_on_disk_that_cannot_be_read_is_written_over_not_called_identical(loaded, indigo):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    with open(os.path.join(folder(loaded), "a.json"), "wb") as handle:
+        handle.write(b"\xff\xfe not text")  # not yet seen by the loop
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=original), True)
+    assert reply["written"] is True and read(loaded, "a.json") == original
+
+
+def test_identical_text_with_the_same_file_on_disk_is_still_a_no_op(loaded, indigo):
+    original = call(loaded, indigo, "get", id="a")["specJson"]
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=original), True)
+    assert reply["written"] is False and "identical" in reply["note"]
+
+
+# == a claim is used up only by its own text ==========================================================================
+
+
+def test_a_load_of_another_text_does_not_use_up_a_claim():
+    applied = agent_actions.AppliedTexts()
+    applied.expect("a", "B", "why B")
+    assert applied.take("a", "A") is None
+    assert applied.pending() == ["a"]  # still there: an older in-flight load of A must not take B's label
+    assert applied.take("a", "B") == ("apply", "why B")
+    assert applied.pending() == []
+    assert applied.take("a", "B") is None  # used once
+
+
+def test_a_claim_left_for_a_text_that_never_loads_is_replaced_forgotten_or_restored_normally():
+    applied = agent_actions.AppliedTexts()
+    applied.expect("a", "B", "rb")
+    assert applied.take("a", "A") is None
+    previous = applied.expect("a", "C", "rc")  # a newer apply replaces it, and returns it for a restore
+    assert previous == ("B", "rb") and applied.take("a", "B") is None
+    applied.restore("a", previous)
+    assert applied.take("a", "B") == ("apply", "rb")
+    applied.expect("a", "D", "rd")
+    assert applied.forget("a") == ("D", "rd") and applied.pending() == [] and applied.forget("a") is None
+
+
+def test_a_newer_claim_is_not_taken_by_an_older_load_in_the_loop(loaded, indigo, clock, monkeypatch):
+    monkeypatch.setattr(loaded._devices, "accept", lambda *args: None)  # only the version step is under test
+    first = json.dumps(variable_spec("a", then=[{"log": "one"}]))
+    second = json.dumps(variable_spec("a", then=[{"log": "two"}]))
+    loaded._applied.expect("a", second, "newer")
+    loaded._spec_loaded(json.loads(first), first, clock())  # the loop finishes loading an older text
+    loaded._spec_loaded(json.loads(second), second, clock())
+    assert [(n, s, r) for n, s, r, _t in kept(loaded, "a")][-2:] == [(2, "file", ""), (3, "apply", "newer")]

@@ -168,7 +168,11 @@ class AppliedTexts:
     writes the file, which text it is about to write; the loop asks `take` when it loads a spec and, if the text is
     exactly the one `apply` wrote, saves the version as coming from `apply` with the reason. Matching is by id and
     exact text (line endings aside), so a file a person edited afterwards is a `file` version, never an `apply` one.
-    One entry per id: the latest. Loading any text of an id, or deleting it, uses the entry up.
+    One entry per id: the latest. It is used up only by a load of its own text, or by `forget` (a `delete`, or an apply
+    that writes the loaded text back so that nothing will load it). A load of any other text leaves it, so an older
+    load in flight cannot take a newer claim's label. What that can leave is a claim for a text that never loads (the
+    file was overwritten first); the next `expect` replaces it, `forget` removes it, and it labels a load only if exactly
+    that text is loaded later.
     """
 
     def __init__(self):
@@ -193,21 +197,33 @@ class AppliedTexts:
             else:
                 self._items[auto_id] = previous
 
-    def forget(self, auto_id: str) -> None:
+    def forget(self, auto_id: str):
+        """Drop the claim; returns it, for `restore` if what the caller was doing then fails."""
         with self._lock:
-            self._items.pop(auto_id, None)
+            return self._items.pop(auto_id, None)
 
     def take(self, auto_id: str, text: str):
-        """(source, reason) when `text` is the one `apply` wrote for this id, else None. Always uses the entry up."""
+        """(source, reason) when `text` is the one `apply` wrote for this id, and the claim is used up; else None, and
+        the claim stays."""
         with self._lock:
-            item = self._items.pop(auto_id, None)
-        if item is not None and item[0] == self._same(text):
+            item = self._items.get(auto_id)
+            if item is None or item[0] != self._same(text):
+                return None
+            del self._items[auto_id]
             return "apply", item[1]
-        return None
 
     def pending(self) -> list:
         with self._lock:
             return sorted(self._items)
+
+
+def _file_text(path: str):
+    """The text of a spec file as the store reads it (UTF-8, universal newlines), or None when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _write_atomic(folder: str, name: str, text: str) -> None:
@@ -649,22 +665,27 @@ class AgentActions:
             (entry is None and os.path.isfile(os.path.join(snap.folder, name)))
         keep = {"id": auto_id, "file": name, "replaced": entry is not None, "valid": True, "referencesChecked": True,
                 "problemCount": 0, "problems": [], "notChecked": not_checked, "overwroteUnloaded": overwrites}
-        if entry is not None and entry.spec_text == text and name not in snap.pending_files \
-                and name not in failed_names:
-            return dict(keep, written=False,
-                        note="The text is identical to the loaded text of this automation, so nothing was written "
-                             "and nothing reloads.")
         if not os.path.isdir(snap.folder):
             raise CallError(f"the automations folder {snap.folder} does not exist, so nothing was written. The "
                             "plugin creates it again on its next scan; call apply again after a few seconds")
-        claim = entry is None or entry.spec_text != text  # identical to what is loaded: the loop will not load it again
+        path = os.path.join(snap.folder, name)
+        same_as_loaded = entry is not None and entry.spec_text == text  # the loop will not load it again
         with self._files:
-            previous = self._applied.expect(auto_id, text, reason) if claim else None
+            # The snapshot is up to a second old, so it cannot say what is on disk now (an apply a moment ago may have
+            # changed it). The no-op needs the file itself to hold this text, read the way the store reads it.
+            if same_as_loaded and name not in snap.pending_files and name not in failed_names \
+                    and _file_text(path) == text:
+                return dict(keep, written=False,
+                            note="The text is identical to the loaded text of this automation, and the file on disk "
+                                 "holds it, so nothing was written and nothing reloads.")
+            # A claim only when the loop will load this text; if it is the loaded text nothing will, so an earlier
+            # claim (for a text now being written over) is dropped. Either way the earlier claim comes back on failure.
+            previous = self._applied.forget(auto_id) if same_as_loaded else \
+                self._applied.expect(auto_id, text, reason)
             try:
                 _write_atomic(snap.folder, name, text)
-            except BaseException as exc:  # whatever went wrong, the claim goes back as it was (only if one was made)
-                if claim:
-                    self._applied.restore(auto_id, previous)
+            except BaseException as exc:  # whatever went wrong, the claim goes back as it was
+                self._applied.restore(auto_id, previous)
                 if isinstance(exc, OSError):
                     raise CallError(f"could not write {name} ({type(exc).__name__}: {exc}); nothing was changed: the "
                                     "automation's file is as it was") from None
