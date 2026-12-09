@@ -461,12 +461,26 @@ aside, writes nothing). A text that no longer validates (a device it names is go
 
 * **A deleted rule is restored**: its kept versions stay, so rolling back to one writes `<id>.json` again (`replaced`
   is false). If that text is the newest kept version, the rule loads again and no new version is saved, because the
-  store never saves a text equal to the newest one.
-* **It never switches the rule on.** The plugin's setting for changed automations decides whether the restored rule
-  comes back on, off or waiting, exactly as after `apply`. `switch` is always empty, for the same reason.
+  store never saves a text equal to the newest one. The same happens when the loaded text was newer than the newest kept
+  version because its own save was failing (a `spec versions:<id>` problem): rolling back to the newest kept version
+  replaces the file, the plugin holds only the latest unsaved text of a rule, so the newer text is dropped and never
+  kept, and no version is saved (the problem clears, because the text now loaded is the newest kept one).
+* **It never switches the rule on, and the setting for changed automations is not always the one that decides.** A
+  rule whose file was gone or failing (a deleted rule restored, say), once the plugin has noticed that, has its switch
+  cleared, so it comes back **waiting** whatever the settings say. A rule that stayed loaded and whose text really
+  changes follows the setting for changed automations (switched off and waiting when the restored rule controls
+  devices or runs actions, under the default; unchanged under "keep"). When the restored text is the one the rule last
+  loaded nothing counts as changed and no setting is consulted. If the rule's Indigo device was removed, it is a new
+  automation and the setting for new automations decides. A person switches it on from its Indigo device, and `switch`
+  is always empty, as for `apply`.
 * **The version it saves** when the restored text loads has `source: rollback` and the reason
   `rollback to version N`, followed by `: ` and the caller's reason when one was given (so it can be a little over 200
-  characters). A file edited by hand before the loop loads the restored text is labelled `file`, as with `apply`.
+  characters). A file edited by hand before the loop loads the restored text is labelled `file`, as with `apply`. No
+  version is saved when the restored text equals the newest kept version (see the first bullet).
+* **A known label limit, as for `apply`.** The snapshot is up to a second old. If a rule was deleted just now, so that
+  the snapshot still lists it with the restored text as its loaded text although the store has already unloaded it, the
+  write stages no claim (nothing would use it up), and the version saved when the rule loads again is labelled `file`,
+  not `rollback`.
 * **Failures that are not refusals of the text** are `ok: false` and name what to do: an id that is not valid; a
   missing, zero or non-numeric `number`; a `number` with no readable version (the message lists the numbers that can be
   read, and the unreadable files); an id with no kept versions; a version file whose text is a spec with another id
