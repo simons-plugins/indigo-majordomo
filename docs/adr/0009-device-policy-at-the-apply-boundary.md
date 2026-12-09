@@ -158,6 +158,10 @@ The id is checked against the id pattern before any path is built.
   device-less plugin action controls, a virtual device standing in for a lock, a garage controller with no `subType`, an
   alarm panel whose plugin is not listed, and anything Indigo does not mark are out of reach, and the reply and these
   docs say so.
+* The policy is therefore a backstop, not a review. Where a home uses devices or action groups that Indigo does not mark
+  (a virtual device for a gate lock, an action group that disarms an alarm), neither this plugin nor Indigo's own MCP
+  gate can know what they do. The owner is responsible for reading a rule as written before switching it on; the rule's
+  text, its kept versions and `explain` exist so that they can.
 * Bad, because a hand-edited file bypasses the policy, by design.
 * Bad, because the policy is not applied when a rule runs: tightening a setting does not stop a rule already applied.
 * Neutral, because the soft gate is still soft. This decision does not make it hard; it stops the worst rules from existing.

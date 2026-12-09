@@ -276,7 +276,11 @@ says the policy did not look. A **virtual device that stands in for a lock** (a 
 lock subtype or flag and is not caught: list its id under Denied device ids. An alarm panel is protected only if its plugin
 or its device ids are listed. It is
 not applied to a file you put in the automations folder yourself, or when a rule runs, so changing a setting does not stop
-a rule that was already applied. The decision is [ADR-0009](adr/0009-device-policy-at-the-apply-boundary.md).
+a rule that was already applied.
+
+So treat the list as a backstop. If your home has devices or action groups that Indigo does not mark as sensitive, nothing
+here or in Indigo's own confirmation gate can know what they do: read a rule as written before you switch it on. The
+decision is [ADR-0009](adr/0009-device-policy-at-the-apply-boundary.md).
 
 ### What a rule cannot do to the gate
 

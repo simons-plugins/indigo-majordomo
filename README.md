@@ -135,7 +135,7 @@ readable so that you can check what it wrote.
 - You can widen or narrow the list in the plugin's settings. It cannot see inside an action group, so one that
   controls such a device is not caught (the reply says so), nor is a device that stands in for a lock (a device group
   or masquerade device: list its id), nor an alarm panel whose plugin you have not listed, and a file you put in the folder
-  by hand is not checked.
+  by hand is not checked. It is a backstop: read a rule as written before you switch it on.
   See [the decision record](docs/adr/0009-device-policy-at-the-apply-boundary.md).
 
 ## What is coming
