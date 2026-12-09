@@ -29,10 +29,17 @@ def assert_bridge_safe(value, where="reply"):
     return value
 
 
-def assert_envelope(reply, ok):
-    """Every reply has `ok` and `error`; an error is never empty, and a success never has one."""
+def assert_envelope(reply, ok, internal=False):
+    """Every reply has `ok` and `error`; an error is never empty, and a success never has one.
+
+    A failed reply must not be an "internal error": that is what the action runner turns a bug (or a test's
+    "this must not be touched" stub raising) into, and it would pass for an honest refusal. A test that really means
+    an internal error says `internal=True`.
+    """
     assert_bridge_safe(reply)
     assert reply["ok"] is ok
     assert isinstance(reply["error"], str)
     assert bool(reply["error"]) is (not ok), reply["error"]
+    if not ok and not internal:
+        assert "internal error" not in reply["error"], reply["error"]
     return reply

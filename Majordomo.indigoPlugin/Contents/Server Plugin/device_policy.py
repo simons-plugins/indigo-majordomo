@@ -3,6 +3,8 @@
 A minimal deny list, enforced by the `apply` agent action only. A spec that is applied is refused when a step
 controls a denied device; a file edited by hand in the automations folder is the owner's and is not checked here.
 
+A plugin action step is refused when its `plugin_id` is in the denied-plugins setting, whether or not it names a device,
+and whatever the exempt list says: an exemption is for one device, and the action may not be about that device.
 A device is denied when any of these holds, unless its id is exempted in the settings:
 - its id is in the denied-devices setting;
 - its owning plugin is in the denied-plugins setting (Indigo has no device type for an alarm panel);
@@ -149,13 +151,27 @@ def _controlled(spec: dict) -> Iterable:
             yield f"then[{i}].plugin_action.device", step["plugin_action"]["device"]
 
 
+def _denied_plugin_actions(spec: dict, settings: PolicySettings) -> list:
+    problems = []
+    for i, step in enumerate(spec.get("then", [])):
+        action = step.get("plugin_action")
+        if action is not None and action["plugin_id"] in settings.denied_plugins:
+            problems.append(Problem(
+                f"then[{i}].plugin_action.plugin_id",
+                f"an action of plugin {action['plugin_id']} may not be run by an applied automation: the plugin is in "
+                "the plugin setting 'Denied plugin ids' (alarm panels, which Indigo has no device type for). This "
+                "holds whether or not the step names a device, and an exempt device id does not lift it, because an "
+                "exemption is for one device and the action may not be about that device", POLICY_DENIED))
+    return problems
+
+
 def check_spec(spec: dict, read_facts: Callable, settings: PolicySettings, skip_paths=frozenset()) -> list:
-    """Problems (kind `policy_denied` or `policy_unreadable`) for every denied or unreadable device a structurally
-    valid spec's steps control; empty when none. `skip_paths` are paths already reported for another reason (a
+    """Problems (kind `policy_denied` or `policy_unreadable`) for every action of a denied plugin and every denied or
+    unreadable device a structurally valid spec's steps control; empty when none. `skip_paths` are paths already reported for another reason (a
     device that does not exist, say), so they are not reported twice. Each device is looked up at most once. An
     exempted device is not looked up at all: the owner named it."""
     seen: dict = {}
-    problems = []
+    problems = _denied_plugin_actions(spec, settings)
     for path, ref in _controlled(spec):
         if path in skip_paths:
             continue
@@ -191,7 +207,7 @@ def check_spec(spec: dict, read_facts: Callable, settings: PolicySettings, skip_
 
 def not_inspected(spec: dict) -> list:
     """What the policy could not look at in a spec, as `notChecked` entries (path, reason): an action group's
-    contents, and the props of another plugin's action, which may name devices."""
+    contents, what a plugin action that names no device controls, and the props of one that does."""
     found = []
     for i, step in enumerate(spec.get("then", [])):
         if "action_group" in step:
@@ -199,6 +215,11 @@ def not_inspected(spec: dict) -> list:
                           "reason": "the device policy was not applied to what this action group does: this plugin "
                                     "cannot inspect the contents of an action group, so it may control a denied "
                                     "device"})
+        elif "plugin_action" in step and "device" not in step["plugin_action"]:
+            found.append({"path": f"then[{i}].plugin_action",
+                          "reason": "the device policy does not know what this action controls: it names no device, "
+                                    "and another plugin's action may act on any device, including one named in its "
+                                    "props. Only an action of a denied plugin is refused"})
         elif "plugin_action" in step and step["plugin_action"].get("props"):
             found.append({"path": f"then[{i}].plugin_action.props",
                           "reason": "the device policy covers the action's device field only; a device id inside "

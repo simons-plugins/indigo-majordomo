@@ -278,7 +278,7 @@ def test_a_setting_that_cannot_be_read_refuses_the_call_before_anything_else(loa
 
 
 def test_the_policy_is_not_consulted_when_the_spec_does_not_even_parse_or_has_structural_problems(loaded, indigo):
-    loaded._agent._policy_reader = Explodes()
+    loaded._agent._policy_reader = Explodes()  # touching it would be an "internal error", which assert_envelope refuses
     assert_envelope(call(loaded, indigo, "apply", spec="{ nope"), False)
     reply = assert_envelope(call(loaded, indigo, "apply", spec=json.dumps({"id": "x", "bogus": 1})), False)
     assert reply["problems"]
@@ -458,11 +458,42 @@ def test_an_unknown_id_is_a_failed_call_that_says_what_is_loaded_and_deletes_not
     assert files(loaded) == before
 
 
-@pytest.mark.parametrize("bad", ["../etc", "a/b", "A", "", "x" * 300, "a.json"])
+def record_removals(monkeypatch):
+    removed = []
+    real = os.remove
+
+    def remove(path, *args, **kwargs):
+        removed.append(str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(agent_actions.os, "remove", remove)
+    return removed
+
+
+def test_an_id_that_is_a_path_never_reaches_the_disk_and_a_file_beside_the_folder_survives(loaded, indigo,
+                                                                                         monkeypatch):
+    victim = os.path.join(os.path.dirname(folder(loaded)), "victim.json")
+    with open(victim, "w") as handle:
+        handle.write("{}")
+    removed = record_removals(monkeypatch)
+    reply = assert_envelope(call(loaded, indigo, "delete", id="../victim"), False)
+    assert "'../victim'" in reply["error"] and "not a valid automation id" in reply["error"]
+    assert os.path.exists(victim) and removed == []
+
+
+@pytest.mark.parametrize("bad", ["A", "a/b", "x" * 300, "a.json", "a b"])
 def test_an_id_that_is_not_a_valid_id_never_reaches_the_disk(loaded, indigo, monkeypatch, bad):
-    monkeypatch.setattr(agent_actions.os, "remove", lambda p: (_ for _ in ()).throw(AssertionError(p)))
-    reply = call(loaded, indigo, "delete", id=bad) if bad else call(loaded, indigo, "delete")
-    assert_envelope(reply, False)
+    removed = record_removals(monkeypatch)
+    reply = assert_envelope(call(loaded, indigo, "delete", id=bad), False)
+    assert removed == [] and "a.json" in files(loaded)
+    if bad != "x" * 300:  # a long id of letters is a valid id: it is simply not there
+        assert repr(bad) in reply["error"]
+
+
+def test_a_missing_id_prop_is_a_failed_call_and_removes_nothing(loaded, indigo, monkeypatch):
+    removed = record_removals(monkeypatch)
+    assert "missing prop 'id'" in assert_envelope(call(loaded, indigo, "delete"), False)["error"]
+    assert removed == []
 
 
 def test_a_file_that_failed_to_load_can_be_deleted_and_the_reply_says_it_was_not_loaded(loaded, indigo, clock):
@@ -513,3 +544,250 @@ def test_the_policy_settings_the_code_reads_are_fields_of_the_config_dialog_with
     assert fields[dp.PREF_DENIED_PLUGINS].get("defaultValue") == ",".join(dp.DEFAULT_DENIED_PLUGINS)
     assert dp.parse_settings({k: f.get("defaultValue") for k, f in fields.items() if f.get("defaultValue") is not None}
                              ) == dp.PolicySettings()
+
+
+# == review fixes ===================================================================================================
+
+TEXECOM = dp.DEFAULT_DENIED_PLUGINS[0]
+
+
+def plugin_action_spec(plugin_id=TEXECOM, device=None, rid="viaplugin", props=None):
+    action = {"plugin_id": plugin_id, "action_id": "pauseConnection"}
+    if device:
+        action["device"] = device
+    if props:
+        action["props"] = props
+    return json.dumps({"id": rid, "name": "V", "when": [{"every": "1h"}], "then": [{"plugin_action": action}]})
+
+
+def install_plugin(indigo, plugin_id):
+    import conftest
+    indigo.server.plugins[plugin_id] = conftest.FakePlugin()
+
+
+def test_an_action_of_a_denied_plugin_is_refused_even_when_it_names_no_device(loaded, indigo):
+    install_plugin(indigo, TEXECOM)
+    before = files(loaded)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=plugin_action_spec()), False)
+    assert_nothing_written(loaded, before)
+    problem = reply["problems"][0]
+    assert problem["kind"] == dp.POLICY_DENIED and problem["path"] == "then[0].plugin_action.plugin_id"
+    assert TEXECOM in problem["message"]
+
+
+def test_an_action_of_a_denied_plugin_is_refused_for_an_exempt_device_too(loaded, indigo):
+    install_plugin(indigo, TEXECOM)
+    loaded.pluginPrefs[dp.PREF_EXEMPT_DEVICES] = "5"
+    reply = assert_envelope(call(loaded, indigo, "apply",
+                                 spec=plugin_action_spec(device={"id": 5, "name": "Lamp"})), False)
+    assert [p["path"] for p in reply["problems"]] == ["then[0].plugin_action.plugin_id"]
+
+
+def test_clearing_the_denied_plugins_setting_allows_that_plugins_actions(loaded, indigo):
+    install_plugin(indigo, TEXECOM)
+    loaded.pluginPrefs[dp.PREF_DENIED_PLUGINS] = ""
+    assert_envelope(call(loaded, indigo, "apply", spec=plugin_action_spec()), True)
+
+
+def test_an_action_that_names_no_device_is_said_to_be_unknown_to_the_policy(loaded, indigo):
+    install_plugin(indigo, "com.example.p")
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=plugin_action_spec("com.example.p")), True)
+    entry = next(n for n in reply["notChecked"] if n["path"] == "then[0].plugin_action")
+    assert "does not know what this action controls" in entry["reason"]
+
+
+# -- a stale snapshot ---------------------------------------------------------------------------------------------
+
+
+def test_apply_and_delete_refuse_to_act_on_a_stale_snapshot(loaded, indigo, clock):
+    before = files(loaded)
+    clock.move(agent_actions.STALE_AFTER_SECONDS + 1)  # the loop is not running: nothing refreshes the snapshot
+    applied = assert_envelope(call(loaded, indigo, "apply", spec=rule()), False)
+    deleted = assert_envelope(call(loaded, indigo, "delete", id="a"), False)
+    assert "nothing was written" in applied["error"] and "stale" in applied["error"].lower()
+    assert "nothing was deleted" in deleted["error"] and "stale" in deleted["error"].lower()
+    assert files(loaded) == before and deleted["deleted"] is False
+
+
+def test_a_fresh_snapshot_is_not_refused(loaded, indigo, clock):
+    clock.move(agent_actions.STALE_AFTER_SECONDS - 1)
+    assert_envelope(call(loaded, indigo, "apply", spec=rule()), True)
+
+
+# -- overwriting a file that had not loaded --------------------------------------------------------------------------
+
+
+def test_replacing_a_file_that_failed_to_load_is_allowed_and_said(loaded, indigo, clock):
+    write_spec(loaded, "porch", {"id": "porch"})  # a failed earlier apply, say
+    settle(loaded, clock)
+    assert "porch.json" in [f["file"] for f in call(loaded, indigo, "list")["failedFiles"]]
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=rule()), True)
+    assert reply["written"] is True and reply["replaced"] is False and reply["overwroteUnloaded"] is True
+    assert "had not loaded" in reply["note"] and "no version" in reply["note"]
+    assert read(loaded, "porch.json") == rule()
+
+
+def test_replacing_a_pending_hand_edit_over_a_loaded_rule_is_said_and_it_is_still_a_replacement(loaded, indigo,
+                                                                                               clock):
+    write_spec(loaded, "a", variable_spec("a", then=[{"log": "by hand"}]))
+    advance(loaded, clock, 5, 1)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=json.dumps(variable_spec("a", then=[{"log": "x"}]))),
+                            True)
+    assert reply["replaced"] is True and reply["overwroteUnloaded"] is True and "had not loaded" in reply["note"]
+
+
+def test_an_ordinary_apply_does_not_claim_to_have_overwritten_anything(loaded, indigo):
+    assert assert_envelope(call(loaded, indigo, "apply", spec=rule()), True)["overwroteUnloaded"] is False
+    text = json.dumps(variable_spec("a", then=[{"log": "x"}]))
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=text), True)
+    assert reply["overwroteUnloaded"] is False and "had not loaded" not in reply["note"]
+
+
+def test_the_note_says_that_a_file_that_fails_to_load_stops_the_version_that_was_running(loaded, indigo):
+    note = assert_envelope(call(loaded, indigo, "apply", spec=rule()), True)["note"]
+    assert "stops" in note and "not running" in note and "failedFiles" in note
+
+
+def test_identical_text_is_written_when_the_file_on_disk_is_failing(loaded, indigo, clock):
+    text = call(loaded, indigo, "get", id="a")["specJson"]
+    with open(os.path.join(folder(loaded), "a.json"), "wb") as handle:
+        handle.write(b"\xff\xfe not text")
+    settle(loaded, clock)
+    assert "a.json" in [f["file"] for f in call(loaded, indigo, "list")["failedFiles"]]
+    assert "a" in [a["id"] for a in call(loaded, indigo, "list")["automations"]]  # still loaded, file now unreadable
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=text), True)
+    assert reply["written"] is True and read(loaded, "a.json") == text
+
+
+# -- the claim that the agent wrote a file -------------------------------------------------------------------------
+
+
+def failing_replace(monkeypatch, error=OSError(28, "full")):
+    def cannot(src, dst):
+        raise error
+
+    monkeypatch.setattr(agent_actions.os, "replace", cannot)
+
+
+@pytest.mark.parametrize("error, internal", [(OSError(28, "full"), False), (RuntimeError("boom"), True)])
+def test_a_failed_write_puts_back_the_previous_claim_so_the_first_apply_still_loads_as_an_apply(
+        loaded, indigo, clock, monkeypatch, error, internal):
+    first = json.dumps(variable_spec("a", then=[{"log": "one"}]))
+    assert_envelope(call(loaded, indigo, "apply", spec=first, reason="first"), True)
+    with monkeypatch.context() as m:
+        failing_replace(m, error)
+        assert_envelope(call(loaded, indigo, "apply", spec=json.dumps(variable_spec("a", then=[{"log": "two"}])),
+                             reason="second"), False, internal=internal)
+    assert read(loaded, "a.json") == first
+    settle(loaded, clock)
+    assert [(n, s, r) for n, s, r, _t in kept(loaded, "a")][-1] == (2, "apply", "first")
+
+
+def test_a_failed_write_that_never_recorded_a_claim_does_not_remove_an_earlier_one(loaded, indigo, clock,
+                                                                                    monkeypatch):
+    loaded_text = call(loaded, indigo, "get", id="a")["specJson"]
+    first = json.dumps(variable_spec("a", then=[{"log": "one"}]))
+    assert_envelope(call(loaded, indigo, "apply", spec=first, reason="first"), True)  # written, not yet loaded
+    advance(loaded, clock, 5, 1)  # the scan has seen the new file, which is not processed yet
+    with monkeypatch.context() as m:
+        failing_replace(m)  # this apply is for the text that is loaded, and the file is pending: it writes, no claim
+        assert_envelope(call(loaded, indigo, "apply", spec=loaded_text, reason="back"), False)
+    assert loaded._applied.pending() == ["a"]
+    settle(loaded, clock)
+    assert [(n, s, r) for n, s, r, _t in kept(loaded, "a")][-1] == (2, "apply", "first")
+
+
+def test_a_spec_with_crlf_line_endings_keeps_its_apply_provenance(loaded, indigo, clock):
+    text = json.dumps(json.loads(rule()), indent=2).replace("\n", "\r\n")
+    assert_envelope(call(loaded, indigo, "apply", spec=text, reason="crlf"), True)
+    settle(loaded, clock)
+    assert [(n, s, r) for n, s, r, _t in kept(loaded, "porch")] == [(1, "apply", "crlf")]
+
+
+# -- the reason --------------------------------------------------------------------------------------------------------
+
+
+def test_a_reason_with_a_bare_carriage_return_is_refused(loaded, indigo):
+    before = files(loaded)
+    assert "reason" in assert_envelope(call(loaded, indigo, "apply", spec=rule(), reason="a\rb"), False)["error"]
+    assert files(loaded) == before
+
+
+def test_a_reason_of_exactly_the_limit_is_accepted_and_kept(loaded, indigo, clock):
+    reason = "r" * agent_actions.MAX_REASON_CHARS
+    assert_envelope(call(loaded, indigo, "apply", spec=rule(), reason=reason), True)
+    settle(loaded, clock)
+    assert kept(loaded, "porch")[0][2] == reason
+
+
+# -- the policy still runs when another problem is reported for the same device ---------------------------------------
+
+
+def test_a_lock_with_a_wrong_name_gets_both_problems(loaded, indigo):
+    lock_device(indigo)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=rule(device=6, name="Wrong name")), False)
+    assert sorted(p["kind"] for p in reply["problems"]) == ["name_mismatch", dp.POLICY_DENIED]
+
+
+# -- the policy is set up, or the call fails closed ----------------------------------------------------------------------
+
+
+def test_without_a_policy_reader_a_lock_is_not_applied_and_the_reason_is_not_an_internal_error(loaded, indigo):
+    lock_device(indigo)
+    loaded._agent._policy_reader = None
+    before = files(loaded)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=rule(device=6, name="Back door")), False)
+    assert "no device policy set up" in reply["error"] and "nothing was written" in reply["error"]
+    assert files(loaded) == before
+
+
+def test_without_policy_settings_nothing_is_applied_and_the_reason_is_not_an_internal_error(loaded, indigo):
+    loaded._agent._policy_settings = None
+    before = files(loaded)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=rule()), False)
+    assert "no device policy set up" in reply["error"] and files(loaded) == before
+
+
+def test_the_policy_settings_are_read_once_per_apply(loaded, indigo):
+    reads = []
+    real = loaded._agent._policy_settings
+
+    def once():
+        reads.append(1)
+        if len(reads) > 1:
+            raise RuntimeError("a second read failed differently")
+        return real()
+
+    loaded._agent._policy_settings = once
+    assert_envelope(call(loaded, indigo, "apply", spec=rule()), True)
+    assert reads == [1]
+
+
+# -- delete: which file, and only inside the folder --------------------------------------------------------------------
+
+
+def test_delete_removes_the_file_the_rule_was_loaded_from_and_leaves_another_file_holding_the_id(loaded, indigo):
+    write_spec(loaded, "other", variable_spec("a"))
+    snap = loaded._snapshot
+    entries = tuple(dataclasses.replace(e, file="other.json") if e.id == "a" else e for e in snap.entries)
+    loaded._snapshot = dataclasses.replace(snap, entries=entries)
+    reply = assert_envelope(call(loaded, indigo, "delete", id="a"), True)
+    assert reply["file"] == "other.json" and "other.json" not in files(loaded) and "a.json" in files(loaded)
+
+
+def test_delete_refuses_a_path_that_is_not_inside_the_automations_folder(loaded, indigo, monkeypatch):
+    victim = os.path.join(os.path.dirname(folder(loaded)), "victim.json")
+    with open(victim, "w") as handle:
+        handle.write("{}")
+    snap = loaded._snapshot
+    entries = tuple(dataclasses.replace(e, file="../victim.json") if e.id == "a" else e for e in snap.entries)
+    loaded._snapshot = dataclasses.replace(snap, entries=entries)
+    removed = record_removals(monkeypatch)
+    reply = assert_envelope(call(loaded, indigo, "delete", id="a"), False)
+    assert "not inside" in reply["error"] and os.path.exists(victim) and removed == []
+
+
+def test_delete_with_the_folder_gone_says_so_and_not_that_someone_else_removed_the_file(loaded, indigo):
+    shutil.rmtree(folder(loaded))
+    reply = assert_envelope(call(loaded, indigo, "delete", id="a"), False)
+    assert "folder" in reply["error"] and "someone else" not in reply["error"] and reply["deleted"] is False

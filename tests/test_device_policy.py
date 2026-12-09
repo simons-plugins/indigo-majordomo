@@ -194,12 +194,57 @@ def test_skipped_paths_are_not_reported_twice():
 
 def test_what_the_policy_could_not_inspect_is_said():
     s = spec({"action_group": {"id": 3, "name": "G"}},
-             {"plugin_action": {"plugin_id": "p.q", "action_id": "x", "props": {"dev": 5}}},
-             {"plugin_action": {"plugin_id": "p.q", "action_id": "x"}}, turn(5))
+             {"plugin_action": {"plugin_id": "p.q", "action_id": "x", "device": {"id": 5, "name": "D"},
+                                "props": {"dev": 5}}},
+             {"plugin_action": {"plugin_id": "p.q", "action_id": "x"}},
+             {"plugin_action": {"plugin_id": "p.q", "action_id": "x", "props": {"dev": 5}}}, turn(5))
     found = dp.not_inspected(s)
-    assert [f["path"] for f in found] == ["then[0].action_group", "then[1].plugin_action.props"]
+    assert [f["path"] for f in found] == ["then[0].action_group", "then[1].plugin_action.props",
+                                          "then[2].plugin_action", "then[3].plugin_action"]
     assert "action group" in found[0]["reason"] and "may control a denied device" in found[0]["reason"]
+    assert "does not know what" in found[2]["reason"] and "names no device" in found[2]["reason"]
     assert dp.not_inspected(spec(turn(5))) == []
+
+
+def test_every_plugin_action_that_names_no_device_is_said_to_be_unknown_to_the_policy():
+    found = dp.not_inspected(spec({"plugin_action": {"plugin_id": "p.q", "action_id": "x"}}))
+    assert [f["path"] for f in found] == ["then[0].plugin_action"]
+
+
+# -- a denied plugin's own actions -------------------------------------------------------------------------
+
+
+def action(plugin_id=TEXECOM, **extra):
+    return {"plugin_action": dict({"plugin_id": plugin_id, "action_id": "pauseConnection"}, **extra)}
+
+
+def test_an_action_of_a_denied_plugin_is_refused_with_or_without_a_device():
+    for step in (action(), action(device={"id": 5, "name": "D"})):
+        problems = dp.check_spec(spec(step), reader({5: facts()}), DEFAULT)
+        assert problems[0].kind == dp.POLICY_DENIED and problems[0].path == "then[0].plugin_action.plugin_id"
+        assert TEXECOM in problems[0].message and "Denied plugin ids" in problems[0].message
+
+
+def test_a_denied_plugins_action_is_refused_even_for_an_exempt_device_because_exemption_is_per_device():
+    s = dp.PolicySettings(exempt_devices=frozenset({5}))
+    problems = dp.check_spec(spec(action(device={"id": 5, "name": "D"})), reader({5: facts()}), s)
+    assert [p.path for p in problems] == ["then[0].plugin_action.plugin_id"]
+    assert "exempt" in problems[0].message.lower()
+
+
+def test_an_action_of_a_plugin_that_is_not_denied_is_not_refused_for_its_plugin():
+    assert dp.check_spec(spec(action("com.other.plugin")), reader({}), DEFAULT) == []
+
+
+def test_the_plugin_setting_is_what_decides_which_plugins_actions_are_refused():
+    s = dp.PolicySettings(denied_plugins=frozenset({"com.other.alarm"}))
+    assert dp.check_spec(spec(action(TEXECOM)), reader({}), s) == []
+    assert dp.check_spec(spec(action("com.other.alarm")), reader({}), s)
+
+
+def test_a_denied_plugins_action_does_not_need_the_device_to_be_readable():
+    problems = dp.check_spec(spec(action()), reader({}), DEFAULT)  # no device named: nothing is looked up
+    assert [p.kind for p in problems] == [dp.POLICY_DENIED]
 
 
 # -- how a property counts as set ----------------------------------------------------------------------------

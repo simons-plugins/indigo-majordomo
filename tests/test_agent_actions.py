@@ -338,7 +338,7 @@ class Mistaken(agent_actions.AgentActions):
 def test_a_reply_that_indigo_could_not_carry_becomes_a_failure_instead_of_a_hang(loaded):
     mistaken = Mistaken(lambda: loaded._snapshot, None, ("t", ""), lambda: 0.0, loaded.logger, "1")
     reply = mistaken.run("list", {})
-    assert_envelope(reply, False)
+    assert_envelope(reply, False, internal=True)
     assert "internal error" in reply["error"] and "'123'" in reply["error"]
 
 
