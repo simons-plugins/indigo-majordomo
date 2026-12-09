@@ -20,7 +20,7 @@ names starting with a dot, are ignored.
 One thread does everything. The Indigo callbacks (`deviceUpdated`, `variableUpdated`) only check whether a
 watched state or variable changed and put the change on a queue. The plugin's loop is the only code that
 calls the engine, the spec store and Indigo commands. (The agent actions run on another thread and read a snapshot
-the loop publishes; see [agent-actions.md](agent-actions.md). Only `apply` and `delete` write, and each writes or
+the loop publishes; see [agent-actions.md](agent-actions.md). Only `apply`, `delete` and `rollback` write, and each writes or
 removes one spec file in the automations folder: the loop then picks the file up like any other and loads it.) Every pass (five a second) it takes the time once,
 hands the queued changes to the engine, ticks the engine once a second, rescans the folder every 5 seconds,
 writes log lines and updates `status.json`. One Indigo device update that changes several watched states is
@@ -312,7 +312,7 @@ Every time a new text of a rule loads, the plugin keeps a copy, so a file edited
 last 20 per rule and removes older ones; numbers keep rising and are not reused. A text identical to the newest kept
 version saves nothing, so a restart or a touch of the file adds none. The versions of a deleted rule stay, so it can be
 restored; they accumulate until you remove the folder. Each file is plain JSON with the time saved, where it came from
-(`file` for an edit found in the automations folder, `apply` for one an agent saved, with the reason it gave) and the spec text. A text over 256 K characters is not kept: the
+(`file` for an edit found in the automations folder, `apply` or `rollback` for one an agent saved, with the reason it gave) and the spec text. A text over 256 K characters is not kept: the
 rule runs, no version of it is saved, and a problem says so until a smaller text of it is saved. The `versions` action reads them
 ([agent-actions.md](agent-actions.md#versions)); the plugin never uses git. See
 [ADR-0007](adr/0007-spec-versions-are-kept-by-the-plugin-as-plain-files.md).
@@ -398,8 +398,6 @@ restart. See [dashboard.md](dashboard.md).
 
 ## Not built yet
 
-- An action an AI agent can call to roll back an automation (the others, `apply`, `delete`, the `explain` dry run
-  and `versions`, exist: see [agent-actions.md](agent-actions.md)).
 - A hard approval gate (a code the agent cannot read); the device switch is a soft gate.
 - Checking the device policy when a rule runs, or for an action group's contents.
 - Notify routes other than `log`.

@@ -6,8 +6,8 @@ writes, validates, runs and explains. One plugin, many automations.
 - **Plugin id**: `com.simons-plugins.indigo-majordomo`
 - **Name**: Majordomo, one word (chosen 2026-12-06; no plugin of that name in the Indigo Plugin Store on that date)
 - **Status**: PRD draft, 2026-12-06. M1 engine built. M2 first slice built (seven read-only agent actions `spec_reference`,
-  `list`, `get`, `traces`, `validate`, `explain`, `versions`) and the first write actions, `apply` and `delete`, with the
-  device policy at the apply boundary (M4 and the policy part of M5, ADR-0009); `rollback` is not built. See
+  `list`, `get`, `traces`, `validate`, `explain`, `versions`) and the write actions `apply`, `delete` and `rollback`, with
+  the device policy at the apply boundary (M4 and the policy part of M5, ADR-0009). See
   `docs/agent-actions.md`. Decision records: `docs/adr/`.
 - **Licence**: MIT. Contributions welcome; see `CONTRIBUTING.md`.
 - **Standalone**: no dependency on Lamplighter or Home Intelligence. Their
@@ -166,8 +166,8 @@ Plugin actions, discoverable and callable today through mcp-lite's generic
 `list_plugin_actions` / `plugin_execute_action`, so v1 needs no mcp-lite change:
 
 `list`, `get`, `validate`, `apply`, `delete`, `explain`, `traces`,
-`versions`, `rollback`, `spec_reference`. All but `rollback` are built. `apply` and `delete` are the only ones that write,
-and each writes or removes one spec file; `apply` never switches a rule on.
+`versions`, `rollback`, `spec_reference`. All are built. `apply`, `delete` and `rollback` are the only ones that write,
+and each writes or removes one spec file; neither `apply` nor `rollback` switches a rule on.
 
 There is no `enable` action: a rule is switched on and off through its Indigo device (section 7, ADR-0008).
 
@@ -218,8 +218,8 @@ version wait for the write actions (M4).
 - **M2** Agent surface (§9), explain, versions, rollback. The read-only actions and the dry run are built.
 - **M2b** Each automation as an Indigo device, with start-mode settings and a plain-English summary (§7, ADR-0004).
 - **M3** A read-only dashboard (§11). Built.
-- **M4** Write actions (`apply`, `delete`, `versions`, `rollback`), validated at one boundary. `apply`, `delete` and
-  `versions` are built; `rollback` is not.
+- **M4** Write actions (`apply`, `delete`, `versions`, `rollback`), validated at one boundary. All four are built;
+  `rollback` goes through the same validate-and-apply code as `apply`, policy included (ADR-0007).
 - **M4a** The device policy at the apply boundary (§8), pulled forward from M5 to ship with `apply` (ADR-0009). Built.
 - **M5** The hard approval gate (§8), and the rest of the safety policy (checking the policy when a rule runs, an
   action group's contents).
