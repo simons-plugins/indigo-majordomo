@@ -152,8 +152,8 @@ and schedules. Majordomo does its own watching and leaves yours alone.
 
 You need Indigo with plugin API 3.6 or later. It is developed and tested on Indigo 2026.1.
 
-1. Download this repository (the green **Code** button, then **Download ZIP**) and
-   unzip it.
+1. Download `Majordomo.indigoPlugin.zip` from the
+   [latest release](https://github.com/simons-plugins/indigo-majordomo/releases/latest) and unzip it.
 2. Double-click `Majordomo.indigoPlugin` to install it, and enable it.
 3. The plugin creates a folder for automations:
 
