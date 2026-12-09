@@ -5,8 +5,10 @@ writes, validates, runs and explains. One plugin, many automations.
 
 - **Plugin id**: `com.simons-plugins.indigo-majordomo`
 - **Name**: Majordomo, one word (chosen 2026-12-06; no plugin of that name in the Indigo Plugin Store on that date)
-- **Status**: PRD draft, 2026-12-06. M1 engine built. M2 first slice built (six read-only agent actions `spec_reference`,
-  `list`, `get`, `traces`, `validate`, `explain`; see `docs/agent-actions.md`). Decision records: `docs/adr/` (ADR-0002, ADR-0003).
+- **Status**: PRD draft, 2026-12-06. M1 engine built. M2 first slice built (seven read-only agent actions `spec_reference`,
+  `list`, `get`, `traces`, `validate`, `explain`, `versions`) and the first write actions, `apply` and `delete`, with the
+  device policy at the apply boundary (M4 and the policy part of M5, ADR-0009); `rollback` is not built. See
+  `docs/agent-actions.md`. Decision records: `docs/adr/`.
 - **Licence**: MIT. Contributions welcome; see `CONTRIBUTING.md`.
 - **Standalone**: no dependency on Lamplighter or Home Intelligence. Their
   patterns are copied as ideas; no code or schema is shared.
@@ -111,8 +113,8 @@ the first real example, `examples/coffee-tank-refilled.json`.
 1. **Validate**: schema, then references. Every device, state, variable,
    action group and plugin action named must exist. A lookup that fails is an
    error, never a pass.
-2. **Apply**: atomic file replace, previous version kept (last N), only that
-   automation reloads. Not atomic with anything else.
+2. **Apply**: the device policy first (§8), then an atomic file replace, previous version kept (last N), only that
+   automation reloads. Not atomic with anything else. Built (ADR-0009).
 3. **Run**: the plugin subscribes to device and variable changes itself and
    keeps its own clock for time-based `when` clauses.
 4. **Trace**: fired-by, each condition's verdict, each action's result or error.
@@ -137,16 +139,21 @@ automation with a prefix (default "Rule: ", a setting; ADR-0005) and linked to i
 
 This is the selling point against HA, so it is a v1 requirement, not polish.
 
-- **Device policy**: a deny list by default for locks, garage and door
+- **Device policy** (built with `apply`, ADR-0009): a deny list by default for locks, garage and door
   controllers, alarm panels and anything carrying `MCPMustConfirm`; the user
-  can widen or narrow it. The check lives at the single apply boundary, not
-  in each caller.
+  can widen or narrow it (plugin settings: denied device ids, denied plugin ids, exempt device ids). The check lives at
+  the single apply boundary, not in each caller, and refuses a device it cannot read. Alarm panels are denied by owning
+  plugin id (default: the Texecom plugin), as Indigo has no type for them. Known limits, stated in the ADR: it cannot
+  look inside an action group or another plugin's action props, a garage or door controller is recognised by its
+  documented `subType` text only, a hand-edited file is not checked, and it is not applied when a rule runs.
 - **Approval, as a soft gate first**: an automation an agent creates or changes is
   switched off ("waiting to be switched on") when it controls devices, and does not act until its Indigo device is
   switched on, which any client can do (ADR-0004; the plugin's settings choose the rule). It is soft because Indigo
   cannot tell a person's tap from an agent's call: it makes switching on a separate, visible, logged act, not a defence
-  against a hostile caller. A **hard gate** (a one-time code sent to the phone, which the agent cannot read) is a later
-  option once notify routes exist.
+  against a hostile caller. That is why the device policy above ships with the first write action instead of waiting
+  for the hard gate: an agent that can switch a rule's device on could otherwise write and run a rule that unlocks a
+  door. A **hard gate** (a one-time code sent to the phone, which the agent cannot read) is a later
+  option once notify routes exist (M5).
 - **Runaway guards**: per-automation rate limit, loop detection when an
   automation's action fires its own `when`, auto-disable after repeated failures.
 - **Unknown is not false**: a device that cannot be read makes a condition
@@ -158,7 +165,8 @@ Plugin actions, discoverable and callable today through mcp-lite's generic
 `list_plugin_actions` / `plugin_execute_action`, so v1 needs no mcp-lite change:
 
 `list`, `get`, `validate`, `apply`, `delete`, `explain`, `traces`,
-`versions`, `rollback`, `spec_reference`.
+`versions`, `rollback`, `spec_reference`. All but `rollback` are built. `apply` and `delete` are the only ones that write,
+and each writes or removes one spec file; `apply` never switches a rule on.
 
 There is no `enable` action: a rule is switched on and off through its Indigo device (section 7, ADR-0008).
 
@@ -209,8 +217,11 @@ version wait for the write actions (M4).
 - **M2** Agent surface (§9), explain, versions, rollback. The read-only actions and the dry run are built.
 - **M2b** Each automation as an Indigo device, with start-mode settings and a plain-English summary (§7, ADR-0004).
 - **M3** A read-only dashboard (§11). Built.
-- **M4** Write actions (`apply`, `delete`, `versions`, `rollback`), validated at one boundary.
-- **M5** The safety policy and the hard approval gate (§8).
+- **M4** Write actions (`apply`, `delete`, `versions`, `rollback`), validated at one boundary. `apply`, `delete` and
+  `versions` are built; `rollback` is not.
+- **M4a** The device policy at the apply boundary (§8), pulled forward from M5 to ship with `apply` (ADR-0009). Built.
+- **M5** The hard approval gate (§8), and the rest of the safety policy (checking the policy when a rule runs, an
+  action group's contents).
 
 ## 13. Open questions
 
