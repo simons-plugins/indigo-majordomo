@@ -383,16 +383,17 @@ class AgentActions:
                     tracesJson="[" + ",".join(newest_first) + "]")
 
     @staticmethod
-    def _structure(text: str, action: str) -> tuple:
-        """(data, structural problems) of spec text; a spec too large or not JSON is a failed call."""
+    def _structure(text: str, action: str, next_step: str = "") -> tuple:
+        """(data, structural problems) of spec text; a spec too large or not JSON is a failed call. `next_step` is what
+        the caller can do about it, when "fix the text and call `action` again" is not it (a rollback)."""
         if len(text) > MAX_SPEC_CHARS:
             raise CallError(f"the spec is too large: {len(text)} characters, and the limit is {MAX_SPEC_CHARS} "
                             "(256 KB). An automation this large is not plausible; split it into several")
         problems = validate_spec_text(text)
         invalid_json = next((p for p in problems if p.kind == "invalid_json"), None)
         if invalid_json is not None:
-            raise CallError(f"{invalid_json.message}. Fix the JSON text and call {action} again (pass the "
-                            "document as one string)")
+            raise CallError(f"{invalid_json.message}. " + (next_step[0].upper() + next_step[1:] if next_step else
+                            f"Fix the JSON text and call {action} again (pass the document as one string)"))
         return json.loads(text), problems  # it parses: validate_spec_text just did
 
     def _reference_problems(self, data: dict) -> tuple:
@@ -509,8 +510,9 @@ class AgentActions:
                     switch=switch or "", summaryLine=line, at=at.isoformat(), atAssumed=at_text is not None, notChecked=skipped, **payload)
 
 
-    def _version_number(self, props) -> int:
-        """The optional prop `number`: 0 when not given, else a whole number of 1 or more."""
+    def _version_number(self, props, required: bool = False) -> int:
+        """The prop `number`: 0 when not given, else a whole number of 1 or more. `required` only changes what a bad
+        value is told to do (a rollback needs one; `versions` gives the list without)."""
         raw = props.get("number") if props is not None else None
         if raw is None or raw == "":
             return 0
@@ -521,7 +523,8 @@ class AgentActions:
             number = int(raw)
         if number is None or number < 1:
             raise CallError(f"prop 'number' must be a whole number of 1 or more (a version number from the list the "
-                            f"versions action gives without it), got {raw!r}; leave it out for the list")
+                            f"versions action gives without it), got {raw!r}; "
+                            + ("it is required: pass one from that list" if required else "leave it out for the list"))
         return number
 
     def _versions(self, props) -> dict:
@@ -639,16 +642,20 @@ class AgentActions:
         text = self._text(props, "spec", "the whole automation spec as JSON text")
         return self._write_spec("apply", text, self._reason(props), "apply")
 
-    def _write_spec(self, action: str, text: str, reason: str, source: str, must_be_id: str = "") -> dict:
+    def _write_spec(self, action: str, text: str, reason: str, source: str, must_be_id: str = "",
+                    next_step: str = "", switch_note: str = "") -> dict:
         """The one write path, for `apply` and `rollback`: check the spec exactly as validate does, then the device
         policy; only if both pass, write the file. `source` and `reason` label the version the loop saves when it
-        loads the text. `must_be_id`, when given, refuses a spec whose id is another (a rollback writes one file)."""
+        loads the text. `must_be_id`, when given, refuses a spec whose id is another (a rollback writes one file).
+        `next_step`, when given, replaces "fix them and call `action` again" in what a refusal tells the caller to do
+        (a rollback's caller cannot edit the text it was given). `switch_note` replaces the sentence of the success
+        note that says what decides the rule's switch."""
         self._policy_ready()
         try:  # read once, here: a setting that cannot be read stops the call before anything else is looked at
             settings = self._policy_settings()
         except device_policy.PolicySettingsError as exc:
             raise CallError(f"{exc}; nothing was written") from None
-        data, problems = self._structure(text, action)
+        data, problems = self._structure(text, action, next_step)
         if must_be_id and isinstance(data, dict) and isinstance(data.get("id"), str) and data["id"] != must_be_id:
             raise CallError(f"the text holds a spec whose id is {data['id']!r}, not {must_be_id!r}, so {action} "
                             "refused it; nothing was written")
@@ -660,11 +667,12 @@ class AgentActions:
             not_checked = _skipped_by_design(data) + device_policy.not_inspected(data)
         else:
             not_checked = [{"path": ROOT, "reason": "no reference was checked, because the spec has problems that "
-                                                    f"stop the check; fix them and call {action} again"}]
+                                                    "stop the check; " + (next_step or f"fix them and call {action} again")}]
         if problems:
             raise CallError(f"nothing was written: the spec has {len(problems)} problem"
-                            f"{'s' if len(problems) != 1 else ''}; fix them (validate gives the structure and "
-                            f"reference problems for a spec) and call {action} again",
+                            f"{'s' if len(problems) != 1 else ''}; " + (next_step or
+                            f"fix them (validate gives the structure and reference problems for a spec) and call "
+                            f"{action} again"),
                             {"valid": False, "referencesChecked": checked, "problemCount": len(problems),
                              "problems": [_problem(p) for p in problems], "notChecked": not_checked,
                              "id": data.get("id", "") if isinstance(data, dict) and isinstance(data.get("id"), str)
@@ -726,8 +734,9 @@ class AgentActions:
                     note=f"{name} is written. The plugin loads it on its next scans, in about 5 to 10 seconds, so "
                          "this reply cannot say yet whether it loaded or what its switch will be: switch is empty "
                          f"because it is not known yet, not because there is none. {action} does not switch the rule "
-                         "on: the plugin's settings for new and changed automations decide whether it starts on, "
-                         "off or waiting, and a person switches it on from its Indigo device. Call list or get in "
+                         "on: " + (switch_note or "the plugin's settings for new and changed automations decide "
+                         "whether it starts on, off or waiting, and a person switches it on from its Indigo device. ")
+                         + "Call list or get in "
                          f"about 10 seconds: the rule is in automations with its switch, or {name} is in "
                          "failedFiles with the problems that stopped it loading. If the new file is read but does not "
                          "load (it is invalid, names a device that is gone, repeats another rule's id, or a lookup "
@@ -744,7 +753,7 @@ class AgentActions:
         if not ID_RE.fullmatch(auto_id):
             raise CallError(f"{auto_id!r} is not a valid automation id (lower-case letters and digits, single dashes "
                             "between words); pass an id from the list action, or the id of a deleted automation")
-        number = self._version_number(props)
+        number = self._version_number(props, required=True)
         if not number:
             raise CallError("missing prop 'number' (the version to restore, a version number from the list the "
                             "versions action gives). Pass it in the props of the executeAction call")
@@ -766,10 +775,19 @@ class AgentActions:
                                else "") + ". Call the versions action for the list")
         why = f"rollback to version {number}" + (f": {reason}" if reason else "")
         try:
-            result = self._write_spec("rollback", version.text, why, "rollback", must_be_id=auto_id)
+            result = self._write_spec(
+                "rollback", version.text, why, "rollback", must_be_id=auto_id,
+                next_step=f"version {number} can no longer be restored as it is: roll back to another version, or take "
+                          f"its text (the versions action with number {number} gives it as specJson), correct it, and "
+                          "apply it",
+                switch_note="a rule whose file was gone or failing comes back waiting whatever the settings say; "
+                            "otherwise the plugin's setting for changed automations applies (not at all when the "
+                            "restored text is the one it last loaded); a person switches it on from its Indigo "
+                            "device. ")
         except CallError as exc:
             exc.extra.setdefault("fromNumber", number)
-            exc.extra.setdefault("id", auto_id)
+            if not exc.extra.get("id"):  # a text with no usable id of its own leaves it empty
+                exc.extra["id"] = auto_id
             raise
         return dict(result, fromNumber=number,
                     note=f"The text of version {number} was put through the same checks as apply. {result['note']}")
