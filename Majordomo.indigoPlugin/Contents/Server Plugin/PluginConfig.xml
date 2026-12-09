@@ -51,18 +51,18 @@
         <Label>Denied device ids:</Label>
     </Field>
     <Field id="policyDeniedDevicesHelp" type="label" fontSize="small" fontColor="darkgray">
-        <Label>Device ids, separated by commas, that an automation applied by an AI agent may not control. Locks, garage and door controllers, devices Indigo flags MCPMustConfirm, and the plugins below are always denied on top of these. A file you edit by hand in the automations folder is not checked.</Label>
+        <Label>Device ids, separated by commas, that an automation applied by an AI agent may not control. Locks, garage and door controllers, devices Indigo flags MCPMustConfirm, and the plugins below are always denied on top of these. A device that stands in for a lock (a device group, a masquerade device) is not recognised: list its id here. A file you edit by hand in the automations folder is not checked.</Label>
     </Field>
     <Field id="policyDeniedPlugins" type="textfield" defaultValue="com.racarter.indigoplugin.texecom">
         <Label>Denied plugin ids:</Label>
     </Field>
     <Field id="policyDeniedPluginsHelp" type="label" fontSize="small" fontColor="darkgray">
-        <Label>Plugin ids, separated by commas, whose devices an applied automation may not control. Indigo has no device type for an alarm panel, so list its plugin here. The default is the Texecom Elite plugin. Clearing the box means none.</Label>
+        <Label>Plugin ids, separated by commas, whose devices an applied automation may not control, and whose actions it may not run (with or without a device). Indigo has no device type for an alarm panel, so list its plugin here. The default is the Texecom Elite plugin. Clearing the box means none.</Label>
     </Field>
     <Field id="policyExemptDevices" type="textfield" defaultValue="">
         <Label>Exempt device ids:</Label>
     </Field>
     <Field id="policyExemptDevicesHelp" type="label" fontSize="small" fontColor="darkgray">
-        <Label>Device ids, separated by commas, that an applied automation may control even though the lists above or Indigo's own flags would deny them. Only you decide this; an automation cannot.</Label>
+        <Label>Device ids, separated by commas, that an applied automation may control even though the lists above or Indigo's own flags would deny them. It does not lift a denied plugin's actions: an exemption is for one device. Only you decide this; an automation cannot.</Label>
     </Field>
 </PluginConfig>

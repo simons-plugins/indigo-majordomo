@@ -163,7 +163,7 @@ device's). Only values that changed are written, a failed write is retried, and 
 | Device name prefix | free text, blank for none | `Rule: ` |
 | Denied device ids | device ids, separated by commas | none |
 | Denied plugin ids | plugin ids, separated by commas | `com.racarter.indigoplugin.texecom` (the Texecom Elite alarm panel plugin) |
-| Exempt device ids | device ids, separated by commas | none |
+| Exempt device ids | device ids, separated by commas (does not lift a denied plugin's actions) | none |
 
 A rule **controls devices** when it has any step other than `log`, `notify` or `delay` (device steps, action groups and
 other plugins' actions always count; a variable write counts per the third setting). **Changed** means the file was
@@ -260,7 +260,9 @@ denied when:
 * it is a garage or door controller: its `subType` is "Garage Controller" or "Door Controller" (Indigo's documentation
   says its own gate covers these but not how it tells; this is the `subType` text it documents for them, so a controller
   whose plugin leaves `subType` empty is not caught: list it by id);
-* its plugin id is in **Denied plugin ids** (Indigo has no device type for an alarm panel, so list the plugin);
+* its plugin id is in **Denied plugin ids** (Indigo has no device type for an alarm panel, so list the plugin). An
+  action of such a plugin is refused too, whether or not the step names a device, and **Exempt device ids** does not lift
+  that: an exemption is for one device, and the action may not be about it;
 * its id is in **Denied device ids**.
 
 A device in **Exempt device ids** is allowed whatever else applies; only you can set that. A device that cannot be read
@@ -268,8 +270,11 @@ A device in **Exempt device ids** is allowed whatever else applies; only you can
 setting that is not a list of ids refuses every apply until it is fixed, rather than being ignored. Entries are separated by
 commas, spaces or semicolons. A setting left empty is empty; one never saved takes its default.
 
-What it cannot do: it cannot look inside an action group, or at a device id carried in another plugin's action props, so
-a spec with an action group step is accepted and the reply's `notChecked` says the policy did not look inside it. It is
+What it cannot do: it cannot look inside an action group, or at a device id carried in another plugin's action props, or
+at what an action that names no device controls, so a spec with such a step is accepted and the reply's `notChecked`
+says the policy did not look. A **virtual device that stands in for a lock** (a device group, a masquerade device) has no
+lock subtype or flag and is not caught: list its id under Denied device ids. An alarm panel is protected only if its plugin
+or its device ids are listed. It is
 not applied to a file you put in the automations folder yourself, or when a rule runs, so changing a setting does not stop
 a rule that was already applied. The decision is [ADR-0009](adr/0009-device-policy-at-the-apply-boundary.md).
 

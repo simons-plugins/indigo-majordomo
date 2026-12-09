@@ -58,13 +58,18 @@ switches a rule's device on.
   default value is `com.racarter.indigoplugin.texecom`;
 * its id is in a plugin setting of denied device ids.
 
-A device whose id is in a third setting, exempt device ids, is allowed whatever else applies, and is not looked up. The
-three settings are in the plugin's config dialog and are comma-separated lists. A saved setting that is not a list of ids
+A device whose id is in a third setting, exempt device ids, is allowed whatever else applies, and is not looked up.
+**An action of a denied plugin is refused too**, whether or not the step names a device: a `plugin_action` step whose
+`plugin_id` is in the denied-plugins setting is `policy_denied`. The exempt list does not lift this, because an exemption
+is for one device and the action may not be about that device. (An action step that names an exempt device of a plugin
+that is not denied is allowed.) The three settings are in the plugin's config dialog and are comma-separated lists. A saved setting that is not a list of ids
 is an error that refuses the call, never a shorter list. A setting that was never saved takes its default; one saved empty
 is empty.
 
-**What is covered.** A device step (`turn`, `brightness`, `heat_setpoint`, `cool_setpoint`) and the `device` of another
-plugin's action step. Devices a rule only watches (`when`, `if`) are not controlled and are not checked.
+**What is covered.** A device step (`turn`, `brightness`, `heat_setpoint`, `cool_setpoint`), the `device` of another
+plugin's action step, and any action step of a denied plugin. Devices a rule only watches (`when`, `if`) are not
+controlled and are not checked. The only alarm-panel protection is by plugin id and device id: a panel whose plugin is
+not listed is not recognised.
 
 **Unknown is not allowed.** A device that cannot be read is refused, with the failure named. "No such device"
 (`KeyError`) and "the lookup failed" (anything else) are different messages but both refuse. A property that cannot be
@@ -74,7 +79,11 @@ read is a failed lookup, never "not set". Each device is looked up once per call
 
 * An **action group** step runs steps this plugin cannot see, so it may control a denied device. It is allowed, and the
   `apply` reply says so in `notChecked` (path `then[i].action_group`). The same is true of a device id inside another
-  plugin's action `props`.
+  plugin's action `props`, and of what an action step that names no device controls: every such step of a plugin that is
+  not denied is allowed and gets a `notChecked` entry (path `then[i].plugin_action`) saying the policy does not know what
+  it controls.
+* A **virtual device that stands in for a lock** (a device group, a masquerade device) has no lock `subType` and carries
+  no `IsLockSubType` or `MCPMustConfirm`, so it is not caught. List its id under Denied device ids.
 * **Files edited by hand** in the automations folder are the owner's and are not policy-checked. The owner can write
   anything, and `validate` does not apply the policy either: it answers whether a spec is well formed, not whether
   `apply` would take it.
@@ -103,8 +112,19 @@ before the policy changed, runs as written. Changing a setting does not unload a
 which the scan ignores) and moves it into place with `os.replace`, under a lock so that two calls do not interleave. A
 rule that already exists is written to its own file, `<id>.json`; a new rule to the same name. A rule loaded from a file
 not named for its id is refused (it could not load anyway: the id must equal the file name). Text identical to what is
-loaded, with no edit waiting on disk, writes nothing and says so. Only that file changes, so only that automation reloads,
-through the same scan and the same checks as a hand edit; the loop, not the action, loads it.
+loaded, with no edit waiting on disk and the file not failing, writes nothing and says so. Only that file changes, so only
+that automation reloads, through the same scan and the same checks as a hand edit; the loop, not the action, loads it.
+
+`apply` and `delete` both refuse when the plugin's snapshot is stale (the loop has stopped refreshing it, using the same
+30-second test as `list` and `get`) or not ready: what is loaded, and from which file, is not known, so nothing is
+written or deleted and the reply says why. The policy settings are read once per call.
+
+**A file on disk that has not loaded.** If `<id>.json` is failing, waiting to be processed (a hand edit over a loaded rule
+too) or not yet seen, `apply` replaces it: an agent must be able to repair its own failed apply. It says so with
+`overwroteUnloaded` and a sentence in `note`, because no version of the replaced text was ever kept. `replaced` still
+means only that a loaded rule had this id. If the new file then fails to load, the version of the rule that was running
+stops (the store removes a rule whose file no longer loads, rather than run an old version its author believes was
+replaced), so a file in `failedFiles` after an `apply` means the rule is not running; the reply's `note` says so.
 
 **Who saves the version.** ADR-0007 says only the loop writes version files, and the loop saves a version when a new text
 loads. `apply` runs on another thread and must not change that. Before it writes, it records the text and the reason in a
@@ -122,19 +142,22 @@ after the file loads, a few seconds later: `switch` is empty and the note says i
 (`list`, `get`, and `failedFiles`). A file that is written but then refused at load (a device deleted in between) is reported there, not in the
 `apply` reply, which has already returned.
 
-**`delete`.** Removes the spec file and nothing else. Kept versions stay (ADR-0007). The rule's device stays and shows
+**`delete`.** Removes the spec file the rule was loaded from (or `<id>.json` for a file that did not load), and nothing
+else; before removing it, it checks that the file's real directory is the automations folder. Kept versions stay (ADR-0007). The rule's device stays and shows
 `problem`, exactly as when a person deletes the file, until the menu item that removes the devices of deleted
 automations is run. An id that is neither loaded nor a file in the folder is a failed call that lists the loaded ids.
 The id is checked against the id pattern before any path is built.
 
 ### Consequences
 
-* Good, because the first write action cannot be used to write a rule that unlocks a door or disarms an alarm panel the
-  owner has listed, and the check does not depend on who is calling.
+* Good, because the first write action refuses a rule whose steps control a lock, a garage or door controller, a flagged
+  device, or a device or plugin the owner has listed, and the check does not depend on who is calling.
 * Good, because the check lives at one boundary, which `rollback` will use.
 * Good, because every failure refuses and says why; unknown is not allowed.
-* Bad, because the policy is a deny list over what the plugin can see. An action group, another plugin's props, a garage
-  controller with no `subType`, and anything Indigo does not mark are out of reach, and the reply and these docs say so.
+* Bad, because the policy is a deny list over what the plugin can see. An action group, another plugin's props and what a
+  device-less plugin action controls, a virtual device standing in for a lock, a garage controller with no `subType`, an
+  alarm panel whose plugin is not listed, and anything Indigo does not mark are out of reach, and the reply and these
+  docs say so.
 * Bad, because a hand-edited file bypasses the policy, by design.
 * Bad, because the policy is not applied when a rule runs: tightening a setting does not stop a rule already applied.
 * Neutral, because the soft gate is still soft. This decision does not make it hard; it stops the worst rules from existing.
@@ -147,7 +170,7 @@ plugin action's device, that the policy is not touched when the spec is structur
 apply it, that a failed write leaves the old file and no temporary file, that a failed write leaves no claim that the agent
 wrote a later identical file, that a version from `apply` carries its source and reason and one from a hand edit does not,
 that a version that cannot be saved after the file is written is retried with its source, that a rule that fails to load
-after the write is reported by `list`, that nothing switches a rule on, and that `delete` removes only the file.
+after the write is reported by `list`, that nothing switches a rule on, that `delete` removes only the file and only inside the automations folder, that an action of a denied plugin is refused with and without a device and despite an exemption, that a stale snapshot refuses both actions, and that replacing a file that had not loaded is allowed and said.
 
 ## Pros and Cons of the Options
 

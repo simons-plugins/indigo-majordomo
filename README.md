@@ -130,9 +130,12 @@ readable so that you can check what it wrote.
 
 - When an assistant saves an automation, a step that controls a lock, a garage or door controller, a device that has
   Indigo's "must confirm" flag, a device of a plugin you list (the Texecom alarm plugin is listed by default) or a
-  device id you list is refused, with the device and the reason. A device it cannot read is refused too.
+  device id you list is refused, with the device and the reason, and so is any action of a plugin you list. A device it
+  cannot read is refused too.
 - You can widen or narrow the list in the plugin's settings. It cannot see inside an action group, so one that
-  controls such a device is not caught (the reply says so), and a file you put in the folder by hand is not checked.
+  controls such a device is not caught (the reply says so), nor is a device that stands in for a lock (a device group
+  or masquerade device: list its id), nor an alarm panel whose plugin you have not listed, and a file you put in the folder
+  by hand is not checked.
   See [the decision record](docs/adr/0009-device-policy-at-the-apply-boundary.md).
 
 ## What is coming

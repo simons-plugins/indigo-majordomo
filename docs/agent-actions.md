@@ -368,7 +368,8 @@ Saves an automation. Props: `spec` (required: the whole spec as JSON text, one s
 1. Every check `validate` makes, by the same code: the structure, then every device, variable, action group, plugin and
    notify route the spec names, including that names match.
 2. The device policy ([ADR-0009](adr/0009-device-policy-at-the-apply-boundary.md), [running.md](running.md#the-device-policy)):
-   the spec is refused if a step controls a lock, a garage or door controller, a device flagged `MCPMustConfirm`, a device
+   the spec is refused if a step runs an action of a denied plugin (whether or not it names a device, and whatever the
+   exempt list says), or controls a lock, a garage or door controller, a device flagged `MCPMustConfirm`, a device
    of a denied plugin (the Texecom alarm plugin by default) or a denied device id, unless that id is exempted in the
    plugin's settings. A device that cannot be read is refused, never allowed. The policy is checked here and nowhere else:
    `validate` does not apply it, and a file put in the folder by hand is not checked.
@@ -397,8 +398,9 @@ Keys, after `ok` and `error` (always all present):
 | `id`, `file` | the automation id and the file name, `<id>.json` |
 | `written` | true when the file was written. False when nothing was written: a failure, or the text was identical to what is loaded (and no edit was waiting on disk), which `note` says |
 | `replaced` | an automation with this id was loaded, so its file was replaced |
+| `overwroteUnloaded` | the file `<id>.json` was on disk and had not loaded (failing, waiting to be processed, or a hand edit over a loaded rule) and was replaced. No version of that text was kept; `note` says so. Allowed, so that an agent can repair its own failed apply |
 | `valid`, `referencesChecked`, `problemCount`, `problems` | as in `validate`, plus the policy problems |
-| `notChecked` | as in `validate`, plus what the policy could not look at: an action group step (path `then[i].action_group`: its contents cannot be inspected, so it may control a denied device) and the props of another plugin's action (a device id inside them is not inspected) |
+| `notChecked` | as in `validate`, plus what the policy could not look at: an action group step (path `then[i].action_group`: its contents cannot be inspected, so it may control a denied device); every action step of another plugin that names no device (path `then[i].plugin_action`: the policy does not know what it controls); and the props of one that names a device (a device id inside them is not inspected) |
 | `switch` | always empty: not known when the reply is made |
 | `note` | what happened and what to do next |
 
@@ -418,8 +420,17 @@ A refusal:
  "...": "every other key empty"}
 ```
 
+**If the new file does not load, the version of the rule that was running stops.** The plugin does not keep running an
+old version its author believes was replaced, so a file in `failedFiles` after an `apply` means the rule is not
+running. Apply again with a corrected spec (it may replace the failing file; see `overwroteUnloaded`).
+
+Both `apply` and `delete` refuse, and change nothing, when the snapshot they read is stale (the loop has stopped
+refreshing it) or not ready.
+
 Known limits, said here because the policy is a deny list over what the plugin can see: it cannot look inside an action
-group, or at a device id carried in another plugin's action props; a garage or door controller is recognised by its
+group, at a device id carried in another plugin's action props, or at what a device-less plugin action controls; a
+virtual device that stands in for a lock (a device group, a masquerade device) has no lock subtype or flag, so list its
+id under Denied device ids; an alarm panel is protected only by its plugin id or device id being listed; a garage or door controller is recognised by its
 `subType` text ("Garage Controller", "Door Controller"), because Indigo does not document how its own gate tells; and it
 is not applied when a rule runs.
 
@@ -430,7 +441,7 @@ is a problem `spec versions:<id>` that the plugin retries (the rule still loads 
 ## `delete`
 
 Prop `id` (required): an automation id from `list`, or the id of a spec file that did not load. Removes the spec
-file and nothing else. The kept versions stay (`versions` still lists them), and the rule's Indigo device stays and shows
+file the rule was loaded from and nothing else (it first checks that the file is inside the automations folder). The kept versions stay (`versions` still lists them), and the rule's Indigo device stays and shows
 `problem`, exactly as when a person deletes the file, until a person runs the plugin's menu item Remove Devices of Deleted
 Automations. The rule stops within a few seconds. An id that is not loaded and has no file is `ok: false` and lists the
 loaded ids, never a success; so is a file that could not be removed, or one that was already gone. Keys: `id`, `file`,

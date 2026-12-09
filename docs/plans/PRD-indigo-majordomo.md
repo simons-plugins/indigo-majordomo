@@ -143,8 +143,9 @@ This is the selling point against HA, so it is a v1 requirement, not polish.
   controllers, alarm panels and anything carrying `MCPMustConfirm`; the user
   can widen or narrow it (plugin settings: denied device ids, denied plugin ids, exempt device ids). The check lives at
   the single apply boundary, not in each caller, and refuses a device it cannot read. Alarm panels are denied by owning
-  plugin id (default: the Texecom plugin), as Indigo has no type for them. Known limits, stated in the ADR: it cannot
-  look inside an action group or another plugin's action props, a garage or door controller is recognised by its
+  plugin id (default: the Texecom plugin), as Indigo has no type for them; an action of a denied plugin is refused too.
+  Known limits, stated in the ADR: it cannot look inside an action group, another plugin's action props or what a
+  device-less plugin action controls, a virtual device standing in for a lock is not caught, a garage or door controller is recognised by its
   documented `subType` text only, a hand-edited file is not checked, and it is not applied when a rule runs.
 - **Approval, as a soft gate first**: an automation an agent creates or changes is
   switched off ("waiting to be switched on") when it controls devices, and does not act until its Indigo device is
