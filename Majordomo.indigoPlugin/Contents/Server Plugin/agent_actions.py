@@ -161,6 +161,11 @@ def _summary(entry) -> dict:
             "lastProblem": _outcome(entry.last_problem), "lastTrace": _outcome(entry.last_trace)}
 
 
+def _lf(text: str) -> str:
+    """`text` with every line ending as a bare newline, which is how the store reads a file (universal newlines)."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 class AppliedTexts:
     """The texts `apply` has written that the loop has not yet loaded, with the reason each came with.
 
@@ -181,7 +186,7 @@ class AppliedTexts:
 
     @staticmethod
     def _same(text: str) -> str:
-        return text.replace("\r\n", "\n").replace("\r", "\n")
+        return _lf(text)
 
     def expect(self, auto_id: str, text: str, reason: str):
         """Record it; returns what it replaced, for `restore` if the write then fails."""
@@ -220,7 +225,9 @@ class AppliedTexts:
 def _file_state(path: str, expected: str) -> str:
     """What is on disk at `path` compared with `expected`: `missing`, `unreadable`, `same` or `different`. The text is
     read as the store reads it (UTF-8, universal newlines) but at most len(expected) + 1 characters, so a huge file is
-    never read whole (this runs while the file lock is held): one that is longer than `expected` is `different`."""
+    never read whole (this runs while the file lock is held): one that is longer than `expected` is `different`.
+    `expected` is compared with its line endings normalised, as the file is read."""
+    expected = _lf(expected)
     try:
         with open(path, encoding="utf-8") as handle:
             head = handle.read(len(expected) + 1)
@@ -669,7 +676,9 @@ class AgentActions:
             raise CallError(f"the automations folder {snap.folder} does not exist, so nothing was written. The "
                             "plugin creates it again on its next scan; call apply again after a few seconds")
         path = os.path.join(snap.folder, name)
-        same_as_loaded = entry is not None and entry.spec_text == text  # the loop will not load it again
+        # The loop will not load it again. Line endings are normalised, as the store reads them, so a CRLF copy of
+        # the loaded text is the same text. What is WRITTEN is the caller's text as given, line endings included.
+        same_as_loaded = entry is not None and _lf(entry.spec_text) == _lf(text)
         with self._files:
             # The snapshot is up to a second old, so it cannot say what is on disk now (an apply a moment ago may have
             # changed it). What is on disk is read here, under the lock, at most len(text) + 1 characters of it.
