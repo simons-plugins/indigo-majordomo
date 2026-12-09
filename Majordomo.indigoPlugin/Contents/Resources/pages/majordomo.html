@@ -187,7 +187,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   var DATA_URL = "/static/pages/majordomo-dashboard.json";
   var COMMAND_URL = "/v2/api/command";
   var COMMANDS = { on: "indigo.device.turnOn", off: "indigo.device.turnOff" };
-  var POLL_MS = 5000, TIMEOUT_MS = 8000, STALE_SECONDS = 65, SWITCH_WAIT_MS = 60000;
+  var POLL_MS = 5000, TIMEOUT_MS = 8000, STALE_SECONDS = 65, SWITCH_WAIT_MS = 60000, SWITCH_TIMEOUT_MS = 15000;
   var SUPPORTED_VERSION = 2;
   var STATUS = { on: "On", off: "Off", waiting: "Waiting", problem: "Problem" };
   var STATUS_TEXT = {
@@ -197,6 +197,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   };
   var KIND_WORD = { ran: "Ran", nothing: "Checked", failed: "Failed", attention: "Note" };
   var SOURCE_WORD = { apply: "Written by an agent", file: "Edited by hand", rollback: "Rolled back" };
+  var SENDING_TEXT = "Sending to Indigo…";
   var PENDING_TEXT = "Sent to Indigo. Waiting for the plugin to confirm.";
 
   var data = null;          // the last good data
@@ -209,8 +210,10 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   var route = parseHash();  // {id, tab}
   var selVer = 0;           // the version shown in the History view (0 is the newest)
   var pending = Object.create(null);   // rule id -> {to, from, phase, sentAt, error}
-  var confirmFor = null;    // rule id whose switch-on is being confirmed
-  var confirmOpener = null; // data-key of the control that opened the confirm step
+  var confirm = null;       // the open confirm step: {id, opener, sig, changed}
+  var confirmNotice = "";   // why a confirm step was closed without sending, shown as a notice
+  var drawError = "";       // set when the page itself failed to draw: a problem in the page, not in the plugin
+  var dropped = 0;          // entries in the data this page could not use
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -231,6 +234,12 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     if (key) b.setAttribute("data-key", key);
     return b;
   }
+  function byKey(key) {         // by comparing the attribute: an id never has to be escaped into a selector
+    var nodes = document.querySelectorAll("[data-key]");
+    for (var i = 0; i < nodes.length; i++) if (nodes[i].getAttribute("data-key") === key) return nodes[i];
+    return null;
+  }
+  function isObj(x) { return !!x && typeof x === "object" && !Array.isArray(x); }
   function capital(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
 
@@ -285,7 +294,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   }
   function onRoute() {
     var next = parseHash();
-    if (next.id !== route.id) selVer = 0;
+    if (next.id !== route.id) { selVer = 0; confirmNotice = ""; }
     route = next;
     render(true);
     window.scrollTo(0, 0);
@@ -388,8 +397,11 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     if (lastError) {
       items.push(["bad", lastError + (loadedAt ? " Showing what was loaded at " + hhmm(new Date(loadedAt)) + "." : "")]);
     }
+    if (dropped) items.push(["", plural(dropped, "entry", "entries") + " in the data could not be shown (they were not in the format this page expects)."]);
     if (data.starting) items.push(["", "Majordomo is still starting; the list of rules may be incomplete."]);
     if (data.history_lost) items.push(["", data.history_lost.message + " (since " + whenLong(data.history_lost.since) + ")"]);
+    if (confirmNotice) items.push(["bad", confirmNotice]);
+    if (drawError) items.push(["bad", drawError]);
     setNotices(items);
   }
   function setNotices(items) {   // rebuilt only when their words change, so a screen reader is not told again
@@ -419,38 +431,64 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     return { headers: headers, base: base };
   }
 
+  var SWITCHABLE = { on: ["off"], waiting: ["on"], off: ["on"] };   // status -> what a press may ask for
+  function canSwitch(rule, to) {
+    return !!rule && rule.device_id > 0 && !isStopped() && (SWITCHABLE[rule.status] || []).indexOf(to) >= 0;
+  }
+
+  // Indigo's HTTP API documentation shows a command's reply as a JSON object and describes only the error reply
+  // (an object with an "error" key). So: a JSON object without "error" is a reply this page recognises; anything else
+  // that came back with a 2xx (a sign-in page, an empty body) is not understood.
+  function recognise(reply) {
+    var parsed;
+    try { parsed = JSON.parse(reply); } catch (e) { return { ok: false, why: "not JSON" }; }
+    if (!isObj(parsed)) return { ok: false, why: "not a JSON object" };
+    if (parsed.error) return { ok: false, refused: true, why: String(parsed.error) };
+    return { ok: true };
+  }
+
   function sendSwitch(rule, to) {
+    if (!canSwitch(rule, to)) return;      // never turnOn for a rule that is already on, or one without a device
     var p = pending[rule.id] = { to: to, from: rule.status, phase: "sending", sentAt: Date.now(), error: "" };
     render(true);
     var auth = credentials();
     var headers = { "Content-Type": "application/json", Accept: "application/json" };
     Object.keys(auth.headers).forEach(function (k) { headers[k] = auth.headers[k]; });
     var body = JSON.stringify({ message: COMMANDS[to], objectId: rule.device_id });
-    fetch(auth.base + COMMAND_URL, { method: "POST", cache: "no-store", credentials: "same-origin", headers: headers, body: body })
+    var controller = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (controller) controller.abort(); }, SWITCH_TIMEOUT_MS);
+    var options = { method: "POST", cache: "no-store", credentials: "same-origin", headers: headers, body: body };
+    if (controller) options.signal = controller.signal;
+    function settle(phase, error) {
+      clearTimeout(timer);
+      if (pending[rule.id] !== p) return;
+      p.phase = phase;
+      p.error = error || "";
+      p.sentAt = Date.now();
+      if (phase === "sent") {
+        setTimeout(function () { if (pending[rule.id] === p && p.phase === "sent") { p.phase = "timeout"; render(true); } }, SWITCH_WAIT_MS);
+        schedule(0);       // look at the data again now, not in 5 seconds
+      }
+      render(true);
+    }
+    fetch(auth.base + COMMAND_URL, options)
       .then(function (res) {
         if (res.status === 401 || res.status === 403) {
-          throw new Error("Indigo did not accept the request (HTTP " + res.status + "). Open this page signed in to Indigo, or with ?api-key= in its address.");
+          throw { definite: true, text: "The switch was not sent: Indigo did not accept the request (HTTP " + res.status + "). Open this page signed in to Indigo, or with ?api-key= in its address." };
         }
-        if (!res.ok) throw new Error("Indigo refused the request (HTTP " + res.status + ").");
+        if (!res.ok) throw { definite: true, text: "The switch was not sent: Indigo refused the request (HTTP " + res.status + ")." };
         return res.text();
       })
       .then(function (reply) {
-        var parsed = null;
-        try { parsed = JSON.parse(reply); } catch (e) { parsed = null; }
-        if (parsed && typeof parsed === "object" && parsed.error) throw new Error("Indigo reported an error: " + parsed.error);
-        if (pending[rule.id] !== p) return;
-        p.phase = "sent";
-        p.sentAt = Date.now();
-        setTimeout(function () { if (pending[rule.id] === p && p.phase === "sent") { p.phase = "timeout"; render(true); } }, SWITCH_WAIT_MS);
-        render(true);
-        schedule(0);       // look at the data again now, not in 5 seconds
+        var seen = recognise(reply);
+        if (seen.ok) { settle("sent"); return; }
+        if (seen.refused) { settle("failed", "The switch was not sent: Indigo reported an error: " + seen.why); return; }
+        settle("unclear");
       })
       .catch(function (err) {
-        if (pending[rule.id] !== p) return;
-        p.phase = "failed";
-        var why = err && err.name === "TypeError" ? "Indigo could not be reached (" + err.message + ")." : (err && err.message) || "unknown error.";
-        p.error = "The switch was not sent: " + why;
-        render(true);
+        if (err && err.definite) { settle("failed", err.text); return; }
+        var why = err && err.name === "AbortError" ? "the request took too long" : (err && err.message) || "no reason was given";
+        settle("failed", "Could not confirm the switch was sent (" + why + "). The request may have reached Indigo with only the reply lost, so check the rule's status before pressing again.");
       });
   }
 
@@ -459,7 +497,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     Object.keys(pending).forEach(function (id) {
       var p = pending[id], rule = ruleById(id);
       if (!rule) { delete pending[id]; return; }
-      if ((p.phase === "sent" || p.phase === "timeout") && rule.status !== p.from) {
+      if ((p.phase === "sent" || p.phase === "timeout" || p.phase === "unclear") && rule.status !== p.from) {
         if (rule.status !== p.to) p.phase = "other"; else delete pending[id];
       } else if (p.phase === "failed" && rule.status !== p.from) {
         delete pending[id];
@@ -470,9 +508,13 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   function pendingLine(rule) {
     var p = pending[rule.id];
     if (!p) return null;
-    if (p.phase === "sending" || p.phase === "sent") return el("p", "pendline", PENDING_TEXT);
+    if (p.phase === "sending") return el("p", "pendline", SENDING_TEXT);
+    if (p.phase === "sent") return el("p", "pendline", PENDING_TEXT);
+    if (p.phase === "unclear") {
+      return el("p", "pendline bad", "Indigo's reply was not understood, so this page cannot tell whether the switch was sent. Check the rule's status here or the Indigo event log before pressing again.");
+    }
     if (p.phase === "timeout") {
-      return el("p", "pendline bad", "Indigo accepted the request, but the rule has not changed after a minute. Majordomo may be stopped or slow; the Indigo event log will say. It has not been switched " + p.to + " as far as this page can tell.");
+      return el("p", "pendline bad", "The rule has not changed a minute after the switch was sent. Majordomo may be stopped or slow, or the switch may not have taken effect; the Indigo event log will say. As far as this page can tell it has not been switched " + p.to + ".");
     }
     if (p.phase === "other") {
       return el("p", "pendline bad", "The rule changed to " + rule.status + ", not " + p.to + ". Read its status above.");
@@ -483,10 +525,38 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     var p = pending[rule.id];
     return !!p && (p.phase === "sending" || p.phase === "sent");
   }
+  // The confirm step. It shows what the rule says now; if the rule changes while it is open, it is redrawn with the
+  // new text and says so, and a press is only sent when what it shows is still what the rule says.
+  function confirmSig(rule) { return JSON.stringify([rule.lead, rule.current_version, rule.status, rule.device_id]); }
   function openConfirm(rule, opener) {
-    confirmFor = rule.id;
-    confirmOpener = opener;
+    confirmNotice = "";
+    confirm = { id: rule.id, opener: opener, sig: confirmSig(rule), changed: false };
     renderModal();
+  }
+  function closeConfirm(notice) {
+    var opener = confirm && confirm.opener;
+    confirm = null;
+    clear($("modal"));
+    if (notice) { confirmNotice = notice; renderChrome(); }
+    var again = opener && byKey(opener);
+    if (again) again.focus();
+  }
+  function whyNotSwitchable(rule) {
+    if (!rule) return "it is no longer in the data";
+    if (isStopped()) return "Majordomo is not running";
+    if (!(rule.device_id > 0)) return "it has no Indigo device";
+    return "its status is now " + rule.status;
+  }
+  // Called whenever the data changes: close it if the rule can no longer be switched on, redraw it if the rule changed.
+  function refreshConfirm() {
+    if (!confirm) return;
+    var rule = ruleById(confirm.id);
+    if (!canSwitch(rule, "on")) {
+      closeConfirm((rule ? rule.name : confirm.id) + " can no longer be switched on from here: " + whyNotSwitchable(rule) + ". Nothing was sent.");
+      return;
+    }
+    if (confirmSig(rule) !== confirm.sig) confirm.changed = true;
+    if (confirmSig(rule) !== confirm.sig || !$("modal").firstChild) { confirm.sig = confirmSig(rule); renderModal(); }
   }
   function pressSwitch(rule, to, opener) {
     if (to === "on") openConfirm(rule, opener); else sendSwitch(rule, "off");
@@ -502,8 +572,8 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   function renderModal() {
     var box = $("modal");
     clear(box);
-    var rule = confirmFor && ruleById(confirmFor);
-    if (!rule) { confirmFor = null; return; }
+    var rule = confirm && ruleById(confirm.id);
+    if (!rule) { confirm = null; return; }
     var scrim = el("div", "scrim");
     var sheet = el("div", "sheet");
     sheet.setAttribute("role", "dialog");
@@ -513,27 +583,27 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     title.id = "ctitle";
     var cancel = button("btn btn-2", "Cancel");
     var yes = button("btn btn-1", "Switch on");
-    add(sheet, title, el("p", null, "It will:"),
+    add(sheet, title);
+    if (confirm.changed) add(sheet, el("p", "pendline bad", "This rule changed since you opened this. Read it again before switching it on."));
+    add(sheet, el("p", null, "It will:"),
         el("p", "quote", rule.lead || "(Majordomo could not describe this rule in plain English. Read its steps before switching it on.)"),
         add(el("div", "sheetbtns"), cancel, yes));
     scrim.appendChild(sheet);
     box.appendChild(scrim);
-    function close() {
-      var opener = confirmOpener;
-      confirmFor = null; confirmOpener = null;
-      clear(box);
-      var again = opener && document.querySelector('[data-key="' + opener + '"]');
-      if (again) again.focus();
-    }
-    cancel.addEventListener("click", close);
-    scrim.addEventListener("click", function (event) { if (event.target === scrim) close(); });
+    cancel.addEventListener("click", function () { closeConfirm(""); });
+    scrim.addEventListener("click", function (event) { if (event.target === scrim) closeConfirm(""); });
     yes.addEventListener("click", function () {
-      var current = ruleById(rule.id);
-      close();
-      if (current) sendSwitch(current, "on");
+      var current = confirm && ruleById(confirm.id);
+      if (!canSwitch(current, "on")) {   // checked again at the press: nothing is sent for a rule that cannot be switched on
+        closeConfirm((current ? current.name : "The rule") + " can no longer be switched on from here: " + whyNotSwitchable(current) + ". Nothing was sent.");
+        return;
+      }
+      if (confirmSig(current) !== confirm.sig) { refreshConfirm(); return; }   // it changed since it was drawn: show it again
+      closeConfirm("");
+      sendSwitch(current, "on");
     });
     sheet.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") { event.preventDefault(); close(); return; }
+      if (event.key === "Escape") { event.preventDefault(); closeConfirm(""); return; }
       if (event.key !== "Tab") return;
       var first = cancel, last = yes;     // keep the focus inside the dialog
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -580,8 +650,8 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
 
   function changedBlock(rule) {
     var c = rule.pending_change, box = el("div");
-    if (!c) return box;
-    var tail = c.kind === "unavailable" ? "" : c.kind === "new" ? " Every line below is new." : " Red lines were removed, green lines were added.";
+    if (!c) return add(box, el("p", null, "What changed cannot be shown: the data did not say. Read the rule below before switching it on."));
+    var tail = c.kind === "unavailable" || c.kind === "unchanged" ? "" : c.kind === "new" ? " Every line below is new." : " Red lines were removed, green lines were added.";
     box.appendChild(el("p", null, (c.note || "") + tail));
     if (c.diff && c.diff.length) box.appendChild(diffBlock(c.diff, "What changed"));
     if (c.diff_capped) box.appendChild(el("p", "hint", c.diff_capped + " more changed lines are not shown here."));
@@ -796,6 +866,8 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     tabs.forEach(function (t, index) {
       var b = button("tab", t[1], "tab:" + t[0]);
       b.setAttribute("role", "tab");
+      b.id = "tab-" + t[0];
+      b.setAttribute("aria-controls", "tabpanel");
       b.setAttribute("aria-selected", route.tab === t[0] ? "true" : "false");
       b.setAttribute("tabindex", route.tab === t[0] ? "0" : "-1");
       b.addEventListener("click", function () { go(rule.id, t[0]); });
@@ -806,7 +878,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
         if (to === null) return;
         event.preventDefault();
         go(rule.id, tabs[to][0]);
-        var next = document.querySelector('[data-key="tab:' + tabs[to][0] + '"]');
+        var next = byKey("tab:" + tabs[to][0]);
         if (next) next.focus();
       });
       bar.appendChild(b);
@@ -834,7 +906,11 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
           el("span", "small", "Written by the rule's author. The plugin does not check it."));
       pane.appendChild(note);
     }
-    add(pane, tabBar(rule), route.tab === "runs" ? runsView(rule) : route.tab === "history" ? historyView(rule) : ruleView(rule));
+    var panel = route.tab === "runs" ? runsView(rule) : route.tab === "history" ? historyView(rule) : ruleView(rule);
+    panel.id = "tabpanel";
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", "tab-" + route.tab);
+    add(pane, tabBar(rule), panel);
   }
 
   // -- drawing ------------------------------------------------------------------------------------
@@ -848,10 +924,10 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     Object.keys(pending).forEach(function (id) { p[id] = [pending[id].phase, pending[id].error]; });
     return JSON.stringify([data ? stripTime(data) : "none", route, selVer, p, new Date().toDateString(), isStopped()]);
   }
-  function render(force) {
+  function draw(force) {
     renderChrome();
     var now = paneKey();
-    if (!force && now === signature) return;
+    if (!force && now === signature) return;     // nothing changed: focus, selection and scroll are left alone
     signature = now;
     var scroll = window.pageYOffset, active = document.activeElement;
     var focused = active && active.getAttribute ? active.getAttribute("data-key") : null;
@@ -859,12 +935,54 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     renderBanners();
     renderList();
     renderDetail();
-    if (confirmFor && !$("modal").firstChild) renderModal();
+    refreshConfirm();
     window.scrollTo(0, scroll);
     if (focused && !$("modal").firstChild) {
-      var again = document.querySelector('[data-key="' + focused + '"]');
+      var again = byKey(focused);
       if (again && again !== document.activeElement) again.focus({ preventScroll: true });
     }
+  }
+  // A failure to draw is shown as the page's own problem (it is not the plugin's), and never stops what follows.
+  function render(force) {
+    try {
+      draw(force);
+      if (drawError) { drawError = ""; noticeKey = null; draw(true); }
+    } catch (err) {
+      drawError = "This page could not draw the data it loaded (" + ((err && err.message) || "unknown error") + "). That is a fault in the page, not in Majordomo; reloading may help.";
+      signature = null;
+      noticeKey = null;
+      try {
+        var box = $("notices");
+        clear(box);
+        box.appendChild(el("div", "notice bad", drawError));
+      } catch (again) { /* nothing more can be done */ }
+    }
+  }
+
+  // Keep what can be used and count what cannot, so one malformed entry does not take the whole page down.
+  function normalise(parsed) {
+    var skipped = 0;
+    function onlyObjects(list) {
+      var kept = (list || []).filter(isObj);
+      skipped += (list || []).length - kept.length;
+      return kept;
+    }
+    parsed.rules = onlyObjects(parsed.rules).filter(function (r) {
+      var usable = typeof r.id === "string" && r.id !== "" && typeof r.name === "string" && !!STATUS[r.status];
+      if (!usable) skipped++;
+      return usable;
+    });
+    parsed.rules.forEach(function (r) {
+      r.others = onlyObjects(r.others).map(function (o) {
+        o.devices = Array.isArray(o.devices) ? o.devices : [];
+        return o;
+      }).filter(function (o) { return typeof o.id === "string" && typeof o.name === "string"; });
+      r.runs = onlyObjects(r.runs);
+    });
+    parsed.attention = onlyObjects(parsed.attention);
+    parsed.plugin_problems = onlyObjects(parsed.plugin_problems);
+    dropped = skipped;
+    return parsed;
   }
 
   // -- loading ---------------------------------------------------------------------------------------
@@ -878,42 +996,48 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   function load() {
     if (inflight) return;
     inflight = true;
-    var controller = window.AbortController ? new AbortController() : null;
-    abortTimer = setTimeout(function () { if (controller) controller.abort(); }, TIMEOUT_MS);
-    var auth = credentials();
-    var options = { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } };
-    Object.keys(auth.headers).forEach(function (k) { options.headers[k] = auth.headers[k]; });
-    if (controller) options.signal = controller.signal;
-    // IWS serves static files with a long max-age, so the query string defeats the cache as well as no-store.
-    fetch(auth.base + DATA_URL + "?t=" + Date.now(), options).then(function (res) {
-      if (res.status === 401 || res.status === 403) throw new Error("not signed in to the Indigo web server (HTTP " + res.status + ")");
-      if (!res.ok) throw new Error("the data file could not be loaded (HTTP " + res.status + ")");
-      var stamp = Date.parse(res.headers.get("Date") || "");
-      serverNow = isNaN(stamp) ? null : { server: stamp, local: Date.now() };
-      return res.text();
-    }).then(function (body) {
-      var parsed;
-      try { parsed = JSON.parse(body); } catch (e) { throw new Error("the data file is not valid JSON"); }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.rules) || !Array.isArray(parsed.recent)) {
-        throw new Error("the data file is not in the format this page expects");
-      }
-      if (parsed.version !== SUPPORTED_VERSION) {
-        throw new Error("the data file is format version " + parsed.version + ", which this page does not understand; update the page");
-      }
-      lastError = "";
-      loadedAt = Date.now();
-      data = parsed;
-      settlePending();
-      render();
-    }).catch(function (err) {
+    function failed(err) {
       var reason = err && err.name === "AbortError" ? "the data file took too long to load" : (err && err.message) || "unknown error";
       lastError = "Cannot show current data: " + reason + ".";
       render();
-    }).then(function () {
+    }
+    function done() {   // whatever happened above, the next poll is always scheduled
       clearTimeout(abortTimer);
       inflight = false;
       schedule(POLL_MS);
-    });
+    }
+    try {
+      var controller = window.AbortController ? new AbortController() : null;
+      abortTimer = setTimeout(function () { if (controller) controller.abort(); }, TIMEOUT_MS);
+      var auth = credentials();
+      var options = { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } };
+      Object.keys(auth.headers).forEach(function (k) { options.headers[k] = auth.headers[k]; });
+      if (controller) options.signal = controller.signal;
+      // IWS serves static files with a long max-age, so the query string defeats the cache as well as no-store.
+      fetch(auth.base + DATA_URL + "?t=" + Date.now(), options).then(function (res) {
+        if (res.status === 401 || res.status === 403) throw new Error("not signed in to the Indigo web server (HTTP " + res.status + ")");
+        if (!res.ok) throw new Error("the data file could not be loaded (HTTP " + res.status + ")");
+        var stamp = Date.parse(res.headers.get("Date") || "");
+        serverNow = isNaN(stamp) ? null : { server: stamp, local: Date.now() };
+        return res.text();
+      }).then(function (body) {
+        var parsed;
+        try { parsed = JSON.parse(body); } catch (e) { throw new Error("the data file is not valid JSON"); }
+        if (!isObj(parsed) || !Array.isArray(parsed.rules) || !Array.isArray(parsed.recent)) {
+          throw new Error("the data file is not in the format this page expects");
+        }
+        if (parsed.version !== SUPPORTED_VERSION) {
+          throw new Error("the data file is format version " + parsed.version + ", which this page does not understand; update the page");
+        }
+        lastError = "";
+        loadedAt = Date.now();
+        data = normalise(parsed);
+        settlePending();
+        render();       // never throws: a failure to draw is its own notice
+      }).catch(failed).catch(function () { /* failed() itself must not stop the poll */ }).then(done, done);
+    } catch (err) {
+      try { failed(err); } finally { done(); }
+    }
   }
 
   document.addEventListener("visibilitychange", function () {

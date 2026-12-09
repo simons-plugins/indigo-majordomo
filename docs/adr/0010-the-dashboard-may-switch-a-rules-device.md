@@ -51,7 +51,7 @@ ADR-0009 deliberately kept out.
   lead sentence). Switching off needs none.
 * **The page never flips its own display.** After a press it shows "Sent to Indigo. Waiting for the plugin to confirm."
   once, by the button, and the status changes only when a later data refresh shows the new state. If no change arrives
-  within about a minute the page says so plainly ("Indigo accepted the request, but the rule has not changed ...")
+  within about a minute the page says so plainly ("The rule has not changed a minute after the switch was sent ...", without claiming more than the page knows)
   instead of pretending. A request Indigo refuses or cannot be reached is shown as failed, with the reason.
 * **A rule in the problem state gets no switch**, only a line saying it cannot be switched on until the problem is fixed.
   (The plugin refuses the switch-on in that state in any case, ADR-0004.)

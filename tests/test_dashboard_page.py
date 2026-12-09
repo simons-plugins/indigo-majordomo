@@ -49,11 +49,11 @@ def test_a_switch_on_is_only_sent_from_the_confirm_step(html):
 
 def test_the_page_never_flips_a_status_itself(html):
     assert not re.search(r"\.status\s*=[^=]", html)  # status is only ever read from the data
-    assert re.findall(r"(?<!var )\bdata = ([a-z]+)", html) == ["parsed"]  # the data is only ever what was loaded
+    assert re.findall(r"(?<!var )\bdata = ([a-z]+)", html) == ["normalise"]  # only what was loaded
     assert html.count("PENDING_TEXT") == 2  # defined once, shown once
     assert 'var PENDING_TEXT = "Sent to Indigo. Waiting for the plugin to confirm."' in html
     assert "settlePending()" in html and "SWITCH_WAIT_MS = 60000" in html
-    assert "the rule has not changed after a minute" in html
+    assert "The rule has not changed a minute after the switch was sent." in html
 
 
 def test_a_problem_rule_gets_no_switch_and_a_failed_request_is_shown_as_failed(html):
@@ -119,3 +119,53 @@ def test_accessibility_basics(html):
     assert "button:focus-visible" in html and "outline:2px solid var(--accent)" in html
     assert "min-height:48px" in html and "aria-pressed" in html and 'aria-label' in html
     assert "ArrowRight" in html and "aria-hidden" in html
+
+
+def test_the_confirm_step_is_redrawn_when_the_rule_changes_and_rechecked_at_the_press(html):
+    assert "function confirmSig" in html and "rule.lead, rule.current_version, rule.status, rule.device_id" in html
+    assert "refreshConfirm();" in html.split("function draw")[1].split("function render")[0]  # on every data change
+    assert "This rule changed since you opened this. Read it again before switching it on." in html
+    yes = html[html.index('yes.addEventListener("click"'):html.index('sheet.addEventListener("keydown"')]
+    assert yes.index("canSwitch(current") < yes.index("confirmSig(current) !== confirm.sig") < yes.index("sendSwitch(")
+    assert "Nothing was sent." in yes
+    assert 'var SWITCHABLE = { on: ["off"], waiting: ["on"], off: ["on"] }' in html  # never turnOn for a rule that is on
+    assert "rule.device_id > 0" in html and "if (!canSwitch(rule, to)) return;" in html
+
+
+def test_a_failure_to_draw_is_its_own_notice_and_the_poll_always_continues(html):
+    assert "That is a fault in the page, not in Majordomo" in html and "drawError" in html
+    load = html[html.index("function load()"):html.index('document.addEventListener("visibilitychange"')]
+    assert ".then(done, done)" in load and "function done()" in load and "schedule(POLL_MS)" in load
+    assert "isObj" in html and "function normalise" in html and "could not be shown" in html
+    assert not re.search(r"querySelector\(['\"]\[data-key=[^)]*\+", html)  # ids are compared, never put in a selector
+    assert "function byKey" in html
+
+
+def test_the_switch_request_has_a_timeout_says_what_it_knows_and_checks_the_reply(html):
+    assert "SWITCH_TIMEOUT_MS = 15000" in html and "controller.abort()" in html
+    assert 'var SENDING_TEXT = "Sending to Indigo…"' in html and html.count("SENDING_TEXT") == 2
+    assert "Indigo's reply was not understood, so this page cannot tell whether the switch was sent." in html
+    assert 'settle("unclear")' in html and "function recognise" in html and "parsed.error" in html
+    assert "Could not confirm the switch was sent" in html and "only the reply lost" in html
+    assert "Indigo accepted the request" not in html  # the page claims no more than it knows
+    send = html[html.index("function sendSwitch"):html.index("function settlePending")]
+    assert send.index('settle("sent")') > send.index("recognise(reply)")  # "sent" only after a recognised reply
+
+
+def test_a_rule_that_is_unchanged_or_has_no_comparison_says_so_on_the_page(html):
+    assert '"unchanged"' in html and "What changed cannot be shown" in html
+    assert "diff_note" in html and "diff_capped" in html
+
+
+def test_the_tabs_control_a_tabpanel_and_the_address_remembers_the_view(html):
+    assert 'aria-controls", "tabpanel"' in html and 'setAttribute("role", "tabpanel")' in html
+    assert 'aria-labelledby", "tab-" + route.tab' in html and "ArrowLeft" in html and "ArrowRight" in html
+    assert r"(?:\/(runs|history))?" in html and "hashchange" in html and "popstate" in html
+    assert 'location.hash = next' in html and 'return id ? "#rule/"' in html
+
+
+def test_the_page_keeps_focus_scroll_and_skips_an_unchanged_render_and_notices_are_a_live_region(html):
+    assert 'id="notices" aria-live="polite"' in html
+    assert "if (!force && now === signature) return;" in html and "stripTime" in html
+    assert "document.activeElement" in html and "window.scrollTo(0, scroll)" in html and "preventScroll: true" in html
+    assert "if (key === noticeKey) return;" in html  # a notice is only rebuilt when its words change
