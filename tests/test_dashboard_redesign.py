@@ -305,7 +305,7 @@ def test_without_a_known_last_run_version_it_is_the_previous_version_and_says_so
     assert "does not record which version was last switched on" in change["note"]
 
 
-def test_a_last_run_version_equal_to_the_current_one_falls_back_to_the_previous(tmp_path):
+def test_a_waiting_rule_with_the_text_that_last_ran_is_unchanged_and_says_why_it_is_waiting(tmp_path):
     store, versions = make_versions(tmp_path)
     keep(store, spec_of(then=[{"device": LAMP, "turn": "off"}]), 1)
     current = spec_of()
@@ -313,9 +313,127 @@ def test_a_last_run_version_equal_to_the_current_one_falls_back_to_the_previous(
     facts = {"r": {"acted": {"when": "t", "outcome": "ran", "spec_version": 2}, "checked": None, "failed": None,
                    "total": 1, "since": ""}}
     change = rule_of(build([entry(current, "waiting")], versions=versions, facts=facts), "r")["pending_change"]
+    assert (change["kind"], change["from"], change["to"], change["diff"]) == ("unchanged", 2, 2, [])
+    assert change["note"].startswith("Same text as version 2, which last ran.")
+    assert "unloaded or failing, not because it changed" in change["note"]
+    assert "does not record which version" not in change["note"]
+
+
+def test_a_last_run_version_that_is_no_longer_kept_says_so_and_falls_back_to_the_previous(tmp_path):
+    store, versions = make_versions(tmp_path)
+    keep(store, spec_of(then=[{"device": LAMP, "turn": "off"}]), 1)
+    current = spec_of()
+    keep(store, current, 2)
+    facts = {"r": {"acted": {"when": "t", "outcome": "ran", "spec_version": 7}, "checked": None, "failed": None,
+                   "total": 1, "since": ""}}
+    change = rule_of(build([entry(current, "waiting")], versions=versions, facts=facts), "r")["pending_change"]
     assert (change["kind"], change["from"]) == ("previous", 1)
+    assert "Version 7, the last that ran, is not kept or cannot be read" in change["note"]
 
 
+def test_the_previous_version_is_the_one_just_below_with_three_versions_kept(tmp_path):
+    store, versions = make_versions(tmp_path)
+    for n, name in enumerate(("One", "Two", "Three"), 1):
+        keep(store, spec_of(name=name), n)
+    change = rule_of(build([entry(spec_of(name="Three"), "waiting")], versions=versions), "r")["pending_change"]
+    assert (change["kind"], change["from"], change["to"]) == ("previous", 2, 3)
+    assert '-  "name": "Two",' in change["diff"] and '+  "name": "Three",' in change["diff"]
+
+
+def test_a_rollback_text_is_current_as_the_new_number_and_its_previous_is_the_version_below(tmp_path):
+    store, versions = make_versions(tmp_path)
+    one, two = spec_of(), spec_of(name="Two")
+    keep(store, one, 1)
+    keep(store, two, 2)
+    keep(store, one, 3, "rollback", "back to 1")  # the same text as version 1
+    doc = build([entry(one, "waiting")], versions=versions)
+    rule = rule_of(doc, "r")
+    assert rule["current_version"] == 3 and rule["pending_change"]["from"] == 2
+    assert rule["history"]["versions"][0]["against"] == 2
+
+
+def test_a_waiting_rule_with_no_loaded_text_or_no_version_store_is_explicitly_unavailable(tmp_path):
+    none = Entry(id="r", name="R", file="r.json", spec_text="", switch="waiting", summary_line="", error="")
+    store, versions = make_versions(tmp_path)
+    for kept, rule_entry in ((versions, none), (None, entry(spec_of(), "waiting"))):
+        change = rule_of(build([rule_entry], versions=kept), "r")["pending_change"]
+        assert change["kind"] == "unavailable" and "cannot be shown" in change["note"] and change["diff"] == []
+
+
+def test_other_rules_match_on_the_device_id_not_its_name():
+    a = spec_of("a", "A", then=[{"device": {"id": 11, "name": "Lamp"}, "turn": "on"}])
+    renamed = spec_of("b", "B", then=[{"device": {"id": 11, "name": "Old lamp name"}, "turn": "on"}])
+    same_name = spec_of("c", "C", then=[{"device": {"id": 99, "name": "Lamp"}, "turn": "on"}])
+    doc = build([entry(a), entry(renamed), entry(same_name)])
+    assert [o["id"] for o in rule_of(doc, "a")["others"]] == ["b"]
+    assert rule_of(doc, "a")["others"][0]["devices"] == ["Old lamp name"]
+
+
+def test_a_listing_that_fails_once_is_not_remembered_and_the_next_read_recovers(tmp_path):
+    store, _ = make_versions(tmp_path)
+    keep(store, spec_of(), 1)
+    state = {"fail": True}
+
+    def flaky(rule_id):
+        if state["fail"]:
+            raise VersionError("disk trouble")
+        return store.list(rule_id)
+
+    versions = DashboardVersions(flaky)
+    assert "disk trouble" in versions.history("r")["error"]
+    assert versions.number_for("r", text_of(spec_of())) is None
+    state["fail"] = False
+    assert versions.history("r")["error"] == "" and versions.number_for("r", text_of(spec_of())) == 1
+
+
+def test_with_the_versions_capped_the_oldest_one_shown_is_diffed_against_its_real_predecessor(tmp_path, monkeypatch):
+    monkeypatch.setattr(dashboard_detail, "MAX_VERSIONS", 2)
+    store, versions = make_versions(tmp_path)
+    for n in range(1, 5):
+        keep(store, spec_of(name=f"N{n}"), n)
+    shown = rule_of(build([entry(spec_of(name="N4"))], versions=versions), "r")["history"]["versions"]
+    assert [(v["number"], v["against"]) for v in shown] == [(4, 3), (3, 2)]
+    assert '-  "name": "N2",' in shown[1]["diff"]
+
+
+def test_a_cut_diff_says_how_many_lines_were_left_out_in_its_note(tmp_path, monkeypatch):
+    monkeypatch.setattr(dashboard_detail, "MAX_DIFF_LINES", 10)
+    store, versions = make_versions(tmp_path)
+    keep(store, spec_of(then=[{"log": "a"}] * 30), 1)
+    top = rule_of(build([entry(spec_of())], versions=versions), "r")["history"]["versions"][0]
+    assert top["diff_capped"] > 0 and f"{top['diff_capped']} more lines not shown." in top["diff_note"]
+
+
+def test_the_facts_of_a_rule_keep_the_version_of_the_run_that_acted():
+    rec = compact_trace(trace().to_dict(), "R", spec_of(), version=5)
+    assert dashboard.facts_from_records([rec])["r"]["acted"]["spec_version"] == 5
+
+
+@pytest.mark.parametrize("bad", ["3", 0, -2, True, 1.5])
+def test_a_fact_mark_with_a_malformed_version_is_a_bad_file(tmp_path, bad):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.ingest_all([("r", "R", [trace()], None)], aware_for)
+    h.facts["r"]["acted"]["spec_version"] = bad
+    h.save(NOW)
+    assert "not valid" in RunHistory(str(tmp_path / "h.json")).load(NOW)
+
+
+def test_a_run_seen_going_keeps_the_version_it_was_listed_with_when_it_finishes_later(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    live = trace(outcome="running")
+    h.ingest_all([("r", "R", [live], json.dumps(spec_of()))], aware_for, version_of=lambda rid, text: 1)
+    live.outcome = "abandoned"
+    h.ingest_all([("r", "R", [live], json.dumps(spec_of(name="New")))], aware_for, version_of=lambda rid, text: 2)
+    assert [r["spec_version"] for r in h.records] == [1]
+
+
+def test_a_run_seen_going_with_no_known_version_is_not_given_one_when_it_finishes(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    live = trace(outcome="running")
+    h.ingest_all([("r", "R", [live], json.dumps(spec_of()))], aware_for, version_of=lambda rid, text: None)
+    live.outcome = "ran"
+    h.ingest_all([("r", "R", [live], json.dumps(spec_of()))], aware_for, version_of=lambda rid, text: 2)
+    assert "spec_version" not in h.records[0]
 def test_a_brand_new_waiting_rule_shows_the_whole_rule_as_new(tmp_path):
     store, versions = make_versions(tmp_path)
     current = spec_of()
@@ -443,3 +561,38 @@ def test_a_run_row_in_a_rule_carries_its_version():
     rec = compact_trace(trace().to_dict(), "R", spec_of(), version=3)
     rule = rule_of(build([entry(spec_of())], records=[rec]), "r")
     assert rule["runs"][0]["version"] == 3
+
+
+# -- what is swallowed is said once ------------------------------------------------------------------------------------
+
+
+def test_a_reporter_says_each_thing_once():
+    said = []
+    report = dashboard_detail.Reporter(said.append)
+    for _ in range(3):
+        report(("lead", "r"), "no lead for r")
+    report(("lead", "s"), "no lead for s")
+    assert said == ["no lead for r", "no lead for s"]
+
+
+def test_a_spec_that_cannot_be_described_is_logged_once_across_many_builds():
+    said = []
+    report = dashboard_detail.Reporter(said.append)
+    bad = spec_of(when=[{"nonsense": 1}])
+    for _ in range(3):
+        build_dashboard(snapshot=snapshot([entry(bad)]), view={"r": {"switch": "on", "summary": "", "problem": ""}},
+                        names={}, records=[], now=NOW, running=True, plugin_version="9", report=report)
+    assert len(said) == 2 and "'r'" in said[0]  # the lead, and the trigger summary
+    assert any("lead" in m for m in said) and any("what starts" in m for m in said)
+
+
+def test_a_failing_listing_is_logged_once_when_the_number_of_a_version_cannot_be_found():
+    said = []
+
+    def broken(_rule):
+        raise VersionError("disk trouble")
+
+    versions = DashboardVersions(broken, report=dashboard_detail.Reporter(said.append))
+    for _ in range(3):
+        assert versions.number_for("r", "x") is None
+    assert len(said) == 1 and "disk trouble" in said[0] and "'r'" in said[0]

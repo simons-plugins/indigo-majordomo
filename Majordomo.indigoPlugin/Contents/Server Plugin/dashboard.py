@@ -322,19 +322,25 @@ MAX_LEAD = 1000  # characters of the generated lead sentence
 MAX_AUTHOR_NOTE = 2000  # characters of the author's note (the spec's own `description`)
 
 
-def _lead(spec: Optional[dict]) -> tuple:
+def _lead(spec: Optional[dict], rule_id: str = "", report=None) -> tuple:
     """(the lead sentence, the trigger summary): both from the spec's starts, conditions and steps only, never its
     `description`. Empty when there is no spec or it cannot be described (the description's note says so then)."""
     if not spec:
         return "", ""
     try:
         text = lead(spec)
-    except Exception:  # a spec the describer cannot read: no lead, and `_description` says so
+    except Exception as exc:  # a spec the describer cannot read: no lead, `_description` says so, and it is logged
         text = ""
+        if report:
+            report(("lead", rule_id), f"rule {rule_id!r} has no lead sentence on the dashboard: its spec could not be "
+                                      f"described ({type(exc).__name__}: {exc})")
     try:
         trigger = " or ".join(describe_when(i) for i in spec["when"])
-    except Exception:
+    except Exception as exc:
         trigger = ""
+        if report:
+            report(("trigger", rule_id), f"rule {rule_id!r} has no line on the dashboard saying what starts it: its "
+                                         f"spec could not be described ({type(exc).__name__}: {exc})")
     return _clip(text, MAX_LEAD), _clip(trigger)
 
 
@@ -365,7 +371,7 @@ def _versions_for(rule_id: str, entry, status: str, facts: dict, versions) -> di
 
 
 def _rule(rule_id: str, entry, device: dict, name: str, failed: dict, records: list, facts: dict, began: str,
-          versions=None) -> dict:
+          versions=None, report=None) -> dict:
     spec = _parse(entry.spec_text) if entry is not None else None
     problem = device.get("problem") or (entry.error if entry is not None else "")
     switch = device.get("switch") or (entry.switch if entry is not None else "none")
@@ -386,7 +392,7 @@ def _rule(rule_id: str, entry, device: dict, name: str, failed: dict, records: l
         note = failed.get(rule_id, "") or "Its spec file is not loaded, so there is nothing to show here."
     spec_text, spec_note = _spec_text(entry.spec_text if entry is not None else "")
     description, description_note = _description(spec)
-    lead_text, trigger = _lead(spec)
+    lead_text, trigger = _lead(spec, rule_id, report)
     if spec and not lead_text and not description_note:
         description_note = DESCRIPTION_NOTE
     return {
@@ -455,12 +461,13 @@ def _attention(rules: list, plugin_problems: list) -> list:
 def build_dashboard(*, snapshot, view: dict, names: dict, records: list, now: datetime, running: bool,
                     plugin_version: str, history_lost: Optional[dict] = None, plugin_problems: list = (),
                     facts: Optional[dict] = None, history_began: str = "",
-                    versions: Optional[DashboardVersions] = None) -> dict:
+                    versions: Optional[DashboardVersions] = None, report=None) -> dict:
     """The whole data file as a dict. `snapshot` is an `agent_snapshot.Snapshot`; `view` is the device manager's
     view (automation id -> switch, summary, problem); `names` gives the name of a rule that has no loaded file;
     `records` are the run records, oldest first; `plugin_problems` are `Problems.current()` entries. `facts` are the
     per-rule facts the history keeps outside its cap (`facts_from_records` when not given); `now` has a UTC offset. `versions` reads the kept versions of the rules (None:
-    they are not available, and the data says so)."""
+    they are not available, and the data says so). `report(key, message)` is told once about a spec that could
+    not be described, so it is logged rather than swallowed."""
     facts = facts_from_records(records) if facts is None else facts
     entries = {e.id: e for e in snapshot.entries}
     failed = {f.file[:-5] if f.file.endswith(".json") else f.file: (f.problems[0][2] if f.problems else "")
@@ -469,7 +476,7 @@ def build_dashboard(*, snapshot, view: dict, names: dict, records: list, now: da
                 for p in list(plugin_problems)[:MAX_PROBLEMS]]
     rules = [_rule(rid, entries.get(rid), view.get(rid, {}),
                    entries[rid].name if rid in entries else names.get(rid, ""), failed, records, facts, history_began,
-                   versions)
+                   versions, report)
              for rid in set(entries) | set(view)]
     specs = {r["id"]: (_parse(entries[r["id"]].spec_text) if r["id"] in entries else None) for r in rules}
     info = {r["id"]: {"name": r["name"], "status": r["status"], "summary": r["summary"]} for r in rules}

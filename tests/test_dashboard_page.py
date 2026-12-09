@@ -107,7 +107,7 @@ def test_it_keeps_the_honest_failure_states_of_the_old_page(html):
 
 
 def test_the_leads_blocks_notes_and_versions_are_all_shown(html):
-    for words in ("Author's note", "Written by a person. The plugin does not check it.", "Starts", "Only if", "Does",
+    for words in ("Author's note", "Written by the rule's author. The plugin does not check it.", "Starts", "Only if", "Does",
                   "Other rules that use these devices", "Needs you", "What changed", "Approve and switch on",
                   "Version not recorded", "Recent runs", "Kept versions, newest first", "rule.others_note",
                   "rule.pending_change", "rule.history", "rule.lead", "rule.author_note", "diff_note"):

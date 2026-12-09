@@ -831,7 +831,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     if (rule.author_note) {
       var note = el("div", "author");
       add(note, el("h2", "h", "Author's note"), el("p", null, rule.author_note),
-          el("span", "small", "Written by a person. The plugin does not check it."));
+          el("span", "small", "Written by the rule's author. The plugin does not check it."));
       pane.appendChild(note);
     }
     add(pane, tabBar(rule), route.tab === "runs" ? runsView(rule) : route.tab === "history" ? historyView(rule) : ruleView(rule));

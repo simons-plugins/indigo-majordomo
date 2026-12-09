@@ -372,11 +372,15 @@ class RunHistory:
             entry.update(latest)
             self.dirty = True
 
-    def _close(self, trace) -> None:
+    def _close(self, trace) -> Optional[dict]:
+        """Stop listing a run as open. Returns the entry it had (None when it was not seen running): the entry's
+        version is the one the run started under, which is the only one that is known for it."""
         item = self._open_by_trace.pop(id(trace), None)
-        if item is not None:
-            self.open_runs[:] = [e for e in self.open_runs if e is not item[1]]
-            self.dirty = self.urgent = True
+        if item is None:
+            return None
+        self.open_runs[:] = [e for e in self.open_runs if e is not item[1]]
+        self.dirty = self.urgent = True
+        return item[1]
 
     def _interrupted(self, runs: list) -> None:
         """At load: every run left open in the file belongs to a previous run of the plugin that stopped (cleanly or
@@ -490,10 +494,13 @@ class RunHistory:
         fresh.sort(key=lambda item: item[0])  # stable: equal times keep the order they were given in
         for _when, auto_id, name, trace, spec_text in fresh:
             self._seen[id(trace)] = trace
-            self._close(trace)
+            was_open = self._close(trace)
+            # A run seen while it was going keeps the version it was listed with (the text may have been replaced
+            # since: that is how a run is abandoned). Only a run first seen already finished is looked up, now.
+            version = was_open.get("spec_version") if was_open is not None else \
+                self._version(version_of, auto_id, spec_text)
             record = compact_trace(trace.to_dict(), name, self._spec(auto_id, spec_text),
-                                   aware_of(trace.when) if aware_of else None,
-                                   self._version(version_of, auto_id, spec_text))
+                                   aware_of(trace.when) if aware_of else None, version)
             if trace.outcome == "missed":
                 decision = self._judge_missed(auto_id, trace, aware_of)
                 if decision is None:

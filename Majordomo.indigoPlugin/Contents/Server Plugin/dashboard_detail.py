@@ -31,6 +31,21 @@ def _clip(text, limit: Optional[int] = None) -> str:
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+class Reporter:
+    """Says each thing once: `report(key, message)` calls `say(message)` the first time it sees `key`. For failures the
+    dashboard works around (a spec it cannot describe, a listing it cannot read) so they are not silent, and not a log
+    line on every pass."""
+
+    def __init__(self, say: Callable):
+        self._say = say
+        self._seen: set = set()
+
+    def __call__(self, key, message: str) -> None:
+        if key not in self._seen:
+            self._seen.add(key)
+            self._say(message)
+
+
 # -- hiding plugin action settings ---------------------------------------------------------------------------------
 
 
@@ -136,14 +151,22 @@ def pending_block(listing, current_text: str, acted_version: Optional[int]) -> d
     if current is None:
         return pending_unavailable("the loaded text is not among the kept versions (it may not be saved yet)")
     older = [v for v in listing.versions if v.number < current.number]  # newest first
-    base = next((v for v in listing.versions if v.number == acted_version and v.number != current.number), None)
+    if acted_version == current.number:
+        return {"kind": "unchanged", "from": current.number, "to": current.number, "diff": [], "diff_capped": 0,
+                "note": f"Same text as version {current.number}, which last ran. It is waiting because its file was "
+                        "unloaded or failing, not because it changed."}
+    base = next((v for v in listing.versions if v.number == acted_version), None)
     if base is not None:
         kind, note = "last_ran", f"Compared with version {base.number}, the last version recorded as running."
     elif older:
         base = older[0]
         kind = "previous"
-        note = (f"Compared with the previous version ({base.number}). The plugin does not record which version was "
-                "last switched on.")
+        if acted_version:
+            note = (f"Version {acted_version}, the last that ran, is not kept or cannot be read, so this is compared "
+                    f"with the previous version ({base.number}).")
+        else:
+            note = (f"Compared with the previous version ({base.number}). The plugin does not record which version "
+                    "was last switched on.")
     else:
         kind, note = "new", "This is a new rule, so everything in it is new."
     block = _diff_block(base.text if base else None, current.text, base.number if base else 0)
@@ -161,8 +184,9 @@ class DashboardVersions:
     each time. `lister(rule_id)` returns a `spec_versions.Listing` (or raises); the plugin's loop calls `invalidate`
     whenever it saves a version, which is the only time they change. A failed listing is never cached."""
 
-    def __init__(self, lister: Callable):
+    def __init__(self, lister: Callable, report: Optional[Callable] = None):
         self._lister = lister
+        self._report = report
         self._cache: dict = {}  # rule id -> {"listing": Listing, "history": dict or None}
 
     def invalidate(self, rule_id: Optional[str] = None) -> None:
@@ -184,9 +208,15 @@ class DashboardVersions:
         """The kept version with exactly this text, or None (not kept yet, or the listing failed: not guessed)."""
         try:
             found = _current(self.listing(rule_id), text)
-        except LIST_ERRORS:
+        except LIST_ERRORS as exc:
+            self._say(rule_id, exc)
             return None
         return found.number if found else None
+
+    def _say(self, rule_id: str, exc: Exception) -> None:
+        if self._report is not None:
+            self._report(("versions", rule_id, str(exc)), f"the kept versions of {rule_id!r} could not be read, so "
+                         f"the dashboard cannot say which version it is ({exc})")
 
     def history(self, rule_id: str) -> dict:
         try:

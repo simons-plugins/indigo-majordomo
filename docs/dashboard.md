@@ -55,7 +55,7 @@ reload keeps it and back and forward work.
     of plugin action settings are hidden in the diff, as in the spec;
   - the **lead sentence**: one generated sentence saying when the rule acts and what it does, built only from the
     rule's own starts, conditions and steps, never from its description;
-  - the **Author's note**, the rule's own `description` text, kept apart and labelled "Written by a person. The plugin
+  - the **Author's note**, the rule's own `description` text, kept apart and labelled "Written by the rule's author. The plugin
     does not check it.";
   - three views, **Rule**, **Runs** and **History**. Rule shows **Starts**, **Only if** (absent when there are no
     conditions) and **Does** as plain-English lines, then **Other rules that use these devices**, then the last few runs;
