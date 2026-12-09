@@ -326,6 +326,17 @@ def test_a_changed_automation_follows_setting_two(indigo, tmp_path, clock, caplo
     assert bool(ran(p, "r")) is (expected == "on")
 
 
+def test_the_changed_and_switched_off_log_says_the_changed_rule_controls_devices_not_that_it_now_does(
+        indigo, tmp_path, clock, caplog):
+    caplog.set_level("INFO")
+    p = start(indigo, tmp_path, clock, {"startMode": "on"})
+    add(p, clock, "r", log_rule("r"))
+    add(p, clock, "r", device_rule("r"))
+    line = next(r.getMessage() for r in caplog.records if "was changed and is switched off" in r.getMessage())
+    assert "the changed rule controls devices or runs actions" in line
+    assert " now " not in line
+
+
 def test_an_identical_text_touch_is_not_a_change_and_neither_is_a_restart(indigo, tmp_path, clock):
     p = start(indigo, tmp_path, clock, {"startMode": "on", "changeMode": "off"})
     add(p, clock, "r", device_rule("r"))
@@ -711,6 +722,20 @@ def test_a_spec_that_comes_back_is_waiting_until_switched_on(indigo, tmp_path, c
     switch(p, clock, indigo, "r", "TurnOn")
     fire(p, clock, "d", "c")
     assert len(ran(p, "r")) == 1
+
+
+def test_a_spec_that_comes_back_is_waiting_even_when_the_changed_setting_says_keep_it_on(indigo, tmp_path, clock):
+    p = start(indigo, tmp_path, clock, {"startMode": "on", "changeMode": "keep"})
+    add(p, clock, "r", device_rule("r"))
+    assert status(indigo, "r") == "on"
+    text = (folder_of(tmp_path) / "r.json").read_text()
+    os.remove(folder_of(tmp_path) / "r.json")
+    advance(p, clock, 5, 3)
+    (folder_of(tmp_path) / "r.json").write_text(text)  # the same text, as a rollback of a deleted rule writes it
+    settle(p, clock)
+    assert status(indigo, "r") == "waiting"  # the intent was cleared when the file went; the setting is not consulted
+    fire(p, clock)
+    assert not ran(p, "r")
 
 
 def test_a_spec_that_stops_loading_marks_the_device_problem(indigo, tmp_path, clock):

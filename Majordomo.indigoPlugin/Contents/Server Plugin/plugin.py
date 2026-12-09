@@ -559,6 +559,9 @@ class Plugin(indigo.PluginBase):
     def action_delete(self, action, dev=None, callerWaitingForResult=None):
         return self._agent_run("delete", action)
 
+    def action_rollback(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("rollback", action)
+
     # -- status file -------------------------------------------------------------
 
     def _status(self, running) -> dict:

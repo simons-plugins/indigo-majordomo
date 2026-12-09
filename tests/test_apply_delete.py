@@ -846,6 +846,77 @@ def test_identical_text_with_the_same_file_on_disk_is_still_a_no_op(loaded, indi
     assert reply["written"] is False and "identical" in reply["note"]
 
 
+# == line endings ===================================================================================================
+
+
+def crlf(text):
+    return text.replace("\n", "\r\n")
+
+
+def multiline_loaded(plugin, indigo, clock, log="first"):
+    """Rule `a` loaded from a multi-line text (the fixture's own files are one line), and that text."""
+    text = json.dumps(variable_spec("a", then=[{"log": log}]), indent=2)
+    assert_envelope(call(plugin, indigo, "apply", spec=text, reason="multi-line"), True)
+    settle(plugin, clock)
+    assert call(plugin, indigo, "get", id="a")["specJson"] == text
+    return text
+
+
+def test_a_crlf_copy_of_the_loaded_text_is_the_no_op_and_stages_no_claim(loaded, indigo, clock):
+    text = multiline_loaded(loaded, indigo, clock)
+    path = os.path.join(folder(loaded), "a.json")
+    os.utime(path, ns=(1, 1))
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=crlf(text), reason="same"), True)
+    assert reply["written"] is False and "identical" in reply["note"]
+    assert os.stat(path).st_mtime_ns == 1 and loaded._applied.pending() == []
+    write_spec(loaded, "a", variable_spec("a", then=[{"log": "by hand"}]))  # a hand edit away ...
+    settle(loaded, clock)
+    with open(path, "w", encoding="utf-8", newline="") as handle:  # ... and back to the loaded text
+        handle.write(text)
+    settle(loaded, clock)
+    assert [(n, s) for n, s, _r, _t in kept(loaded, "a")] == [(1, "file"), (2, "apply"), (3, "file"), (4, "file")]
+
+
+def test_a_crlf_file_on_disk_holding_the_loaded_text_is_still_the_no_op(loaded, indigo, clock):
+    text = multiline_loaded(loaded, indigo, clock)
+    path = os.path.join(folder(loaded), "a.json")
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(crlf(text))
+    settle(loaded, clock)  # the store reads it with universal newlines: the loaded text is unchanged
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=text), True)
+    assert reply["written"] is False and reply["overwroteUnloaded"] is False
+
+
+def test_a_crlf_copy_is_still_written_when_the_file_on_disk_has_a_pending_edit(loaded, indigo, clock):
+    text = multiline_loaded(loaded, indigo, clock)
+    write_spec(loaded, "a", variable_spec("a", then=[{"log": "by hand"}]))
+    advance(loaded, clock, 5, 1)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=crlf(text)), True)
+    assert reply["written"] is True and reply["overwroteUnloaded"] is True
+
+
+def test_a_real_change_in_crlf_is_written_as_given_and_loads_as_an_apply_version(loaded, indigo, clock):
+    changed = crlf(json.dumps(variable_spec("a", then=[{"log": "second"}]), indent=2))
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=changed, reason="crlf change"), True)
+    assert reply["written"] is True
+    with open(os.path.join(folder(loaded), "a.json"), encoding="utf-8", newline="") as handle:
+        assert handle.read() == changed  # the file is the caller's bytes: line endings are not rewritten
+    settle(loaded, clock)
+    assert [(n, s, r) for n, s, r, _t in kept(loaded, "a")][-1] == (2, "apply", "crlf change")
+    assert "\r" not in kept(loaded, "a")[-1][3]  # the kept version is the text as loaded (universal newlines)
+    assert loaded._applied.pending() == []
+    # and the same CRLF text again is now the no-op
+    assert assert_envelope(call(loaded, indigo, "apply", spec=changed), True)["written"] is False
+
+
+def test_file_state_compares_with_line_endings_normalised(tmp_path):
+    path = tmp_path / "x.json"
+    path.write_bytes(b'{\r\n "a": 1\r\n}')
+    assert agent_actions._file_state(str(path), '{\n "a": 1\n}') == "same"
+    assert agent_actions._file_state(str(path), '{\r\n "a": 1\r\n}') == "same"  # a CRLF `expected` too
+    assert agent_actions._file_state(str(path), '{\n "a": 2\n}') == "different"
+
+
 # == a claim is used up only by its own text ==========================================================================
 
 
@@ -864,11 +935,11 @@ def test_a_claim_left_for_a_text_that_never_loads_is_replaced_forgotten_or_resto
     applied.expect("a", "B", "rb")
     assert applied.take("a", "A") is None
     previous = applied.expect("a", "C", "rc")  # a newer apply replaces it, and returns it for a restore
-    assert previous == ("B", "rb") and applied.take("a", "B") is None
+    assert previous == ("B", "rb", "apply") and applied.take("a", "B") is None
     applied.restore("a", previous)
     assert applied.take("a", "B") == ("apply", "rb")
     applied.expect("a", "D", "rd")
-    assert applied.forget("a") == ("D", "rd") and applied.pending() == [] and applied.forget("a") is None
+    assert applied.forget("a") == ("D", "rd", "apply") and applied.pending() == [] and applied.forget("a") is None
 
 
 def test_a_newer_claim_is_not_taken_by_an_older_load_in_the_loop(loaded, indigo, clock, monkeypatch):

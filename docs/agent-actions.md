@@ -1,11 +1,11 @@
 # Agent actions
 
-Nine plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
-before it writes one, dry-run an automation, see the earlier versions the plugin has kept of it, and save or delete
-one. Seven are read-only. Only `apply` and `delete` write, and each writes or removes one spec file in the automations
-folder (nothing else); none commands a device. `rollback` is not built yet. There is no `enable` action and none is
-planned: a rule is switched on and off through its Indigo device, which is its only switch, and `apply` never switches
-a rule on.
+Ten plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
+before it writes one, dry-run an automation, see the earlier versions the plugin has kept of it, and save, delete or
+roll back one. Seven are read-only. Only `apply`, `delete` and `rollback` write, and each writes or removes one spec
+file in the automations folder (nothing else); none commands a device. There is no `enable` action and none is
+planned: a rule is switched on and off through its Indigo device, which is its only switch, and neither `apply` nor
+`rollback` switches a rule on.
 
 ## Calling them
 
@@ -343,7 +343,7 @@ An id that is not loaded and has no kept versions is `ok: false`, never an empty
 |---|---|
 | `snapshotAt`, `startedAt`, `stale` | as in `get` |
 | `id`, `loaded` | the id, and whether an automation with it is loaded now |
-| `count`, `versions` | the kept, readable versions, newest first: `number`, `savedAt` (with a UTC offset), `source` (`file` for an edit found in the folder, `apply` for one an agent saved; `rollback` when that exists), `reason` (one line, often empty), `size` (bytes of spec text) and `current` (true for the newest version whose text is the loaded one) |
+| `count`, `versions` | the kept, readable versions, newest first: `number`, `savedAt` (with a UTC offset), `source` (`file` for an edit found in the folder, `apply` for one an agent saved, `rollback` for one an agent restored), `reason` (one line, often empty), `size` (bytes of spec text) and `current` (true for the newest version whose text is the loaded one) |
 | `currentNumber` | the `number` that is `current`, or 0 when none is: the rule is not loaded, or the loaded text is not among the readable versions (it is newer and not saved yet, or it may be one of the unreadable files; `note` says which is known) |
 | `unreadableCount`, `unreadable` | version files that could not be read, each `file` and `reason`. They are never deleted or pruned, so they are reported, not hidden |
 | `note` | empty, or what to know: the automation is not loaded, or no version has been saved yet and why, or a newer text was not kept (a save that failed is retried every 5 seconds and shows here, and in `list` under `problems`), or old versions could not be removed |
@@ -429,7 +429,13 @@ and the file is still listed in `failedFiles`; and a file that is still changing
 is unchanged. So after an `apply`, check that the rule is in `automations`, not only that `failedFiles` is empty. Apply
 again with a corrected spec (it may replace the failing file; see `overwroteUnloaded`).
 
-Both `apply` and `delete` refuse, and change nothing, when the snapshot they read is stale (the loop has stopped
+**Line endings.** The plugin reads a spec file with universal newlines, so a spec sent with CRLF line endings
+is the same text as its LF copy. `apply` compares the two with line endings normalised, both for "is this the loaded
+text" and for "does the file on disk already hold it", so a CRLF copy of the loaded text writes nothing. A spec that
+really changed is written to disk exactly as sent, CRLF included (the file is the caller's bytes); the version the loop
+keeps is the text as loaded, with LF endings.
+
+`apply`, `delete` and `rollback` all refuse, and change nothing, when the snapshot they read is stale (the loop has stopped
 refreshing it) or not ready.
 
 Known limits, said here because the policy is a deny list over what the plugin can see: it cannot look inside an action
@@ -442,6 +448,54 @@ is not applied when a rule runs.
 A failure after the file is written is not in this reply, which has already returned: a file that the plugin then
 refuses to load (a device deleted in between, say) is in `list` under `failedFiles`, and a version that cannot be saved
 is a problem `spec versions:<id>` that the plugin retries (the rule still loads and runs).
+
+## `rollback`
+
+Restores a kept version. Props: `id` (required: a loaded automation, or the id of a deleted one), `number` (required: a
+version number as listed by `versions`) and `reason` (optional, the same limits as `apply`'s). It is not a second write
+path. It reads the text of that kept version and hands it to the same code `apply` runs, so it gets every check `apply`
+makes, in the same order: the structure and reference checks, the device policy, the stale-snapshot refusal, the atomic
+write under the same lock, and the identical-text no-op (rolling back to the version that is loaded, line endings
+aside, writes nothing). A text that no longer validates (a device it names is gone) or that the policy now refuses
+(a lock, say) writes nothing, and the reply is `ok: false` with `problems` in `apply`'s shape.
+
+* **A deleted rule is restored**: its kept versions stay, so rolling back to one writes `<id>.json` again (`replaced`
+  is false). If that text is the newest kept version, the rule loads again and no new version is saved, because the
+  store never saves a text equal to the newest one. The same happens when the loaded text was newer than the newest kept
+  version because its own save was failing (a `spec versions:<id>` problem): rolling back to the newest kept version
+  replaces the file, the plugin holds only the latest unsaved text of a rule, so the newer text is dropped and never
+  kept, and no version is saved (the problem clears, because the text now loaded is the newest kept one).
+* **It never switches the rule on, and the setting for changed automations is not always the one that decides.** A
+  rule whose file was gone or failing (a deleted rule restored, say), once the plugin has noticed that, has its switch
+  cleared, so it comes back **waiting** whatever the settings say. A rule that stayed loaded and whose text really
+  changes follows the setting for changed automations (switched off and waiting when the restored rule controls
+  devices or runs actions, under the default; unchanged under "keep"). When the restored text is the one the rule last
+  loaded nothing counts as changed and no setting is consulted. If the rule's Indigo device was removed, it is a new
+  automation and the setting for new automations decides. A person switches it on from its Indigo device, and `switch`
+  is always empty, as for `apply`.
+* **The version it saves** when the restored text loads has `source: rollback` and the reason
+  `rollback to version N`, followed by `: ` and the caller's reason when one was given (so it can be a little over 200
+  characters). A file edited by hand before the loop loads the restored text is labelled `file`, as with `apply`. No
+  version is saved when the restored text equals the newest kept version (see the first bullet).
+* **A known label limit, as for `apply`.** The snapshot is up to a second old. If a rule was deleted just now, so that
+  the snapshot still lists it with the restored text as its loaded text although the store has already unloaded it, the
+  write stages no claim (nothing would use it up), and the version saved when the rule loads again is labelled `file`,
+  not `rollback`.
+* **Failures that are not refusals of the text** are `ok: false` and name what to do: an id that is not valid; a
+  missing, zero or non-numeric `number`; a `number` with no readable version (the message lists the numbers that can be
+  read, and the unreadable files); an id with no kept versions; a version file whose text is a spec with another id
+  (refused, so a rollback can only ever write the file of the rule it was asked about).
+
+Keys, after `ok` and `error` (always all present, on success, refusal, no-op and failure): all of `apply`'s keys, and
+`fromNumber`, the version this call tried to restore (0 when the call failed before a readable version was found, so a
+refusal for a text that no longer validates still names the version).
+
+```json
+{"ok": true, "error": "", "id": "porch", "file": "porch.json", "written": true, "replaced": true, "valid": true,
+ "referencesChecked": true, "problemCount": 0, "problems": [], "notChecked": [], "switch": "",
+ "overwroteUnloaded": false, "fromNumber": 3,
+ "note": "The text of version 3 was put through the same checks as apply. porch.json is written. ..."}
+```
 
 ## `delete`
 

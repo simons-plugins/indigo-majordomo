@@ -15,7 +15,7 @@ order makes sense, carries it out, and keeps a record of every time it acted.
 
 **Status: early preview, for test users.** It runs real automations today. An
 assistant can read, check, dry-run and explain them, see their earlier versions, and
-save or delete one, but cannot yet roll one back. A saved automation that controls devices waits for you to
+save, delete or roll back one. A saved automation that controls devices waits for you to
 switch it on, and an automation that controls a lock, a garage or door controller or a listed alarm
 panel is refused. See [what works today](#what-works-today) and [what is coming](#what-is-coming).
 
@@ -81,7 +81,7 @@ readable so that you can check what it wrote.
 - run an action group, or any other plugin's action
 - wait, write to the Indigo event log, and notify (to the event log for now)
 
-**An assistant can ask it** (seven read-only requests, and two that write)
+**An assistant can ask it** (seven read-only requests, and three that write)
 
 | Request | What it gets back |
 |---|---|
@@ -93,6 +93,7 @@ readable so that you can check what it wrote.
 | Explain (dry run) | "What would this do now, at 23:00, or if this sensor read 5?", with nothing executed |
 | Versions | The last 20 saved versions of an automation, even a deleted one, and the text of any of them |
 | Apply a file | Checks it like Validate, then refuses it if a step would control a lock, a garage or door controller, a device Indigo asks you to confirm, or an alarm panel you listed. Only if it passes, writes the file; it never switches the rule on |
+| Roll back | Takes a saved version, including one of a deleted automation, and puts it through the same checks as Apply (a device that is gone, or one the safety list now refuses, stops it). It never switches the rule on |
 | Delete a file | Removes the automation's file and nothing else: the saved versions stay, and its device shows "problem" until you remove it |
 
 **A read-only page shows it all**
@@ -142,8 +143,7 @@ readable so that you can check what it wrote.
 
 In this order:
 
-1. **Rolling back from the assistant**: restore any kept version through the same checks as a save.
-2. **More notification routes**, and a stricter approval option for sensitive setups.
+1. **More notification routes**, and a stricter approval option for sensitive setups.
 
 Not planned: a visual rule editor, and creating or editing Indigo's own triggers
 and schedules. Majordomo does its own watching and leaves yours alone.
