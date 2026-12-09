@@ -45,6 +45,7 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "version": 0,
    "when": "2026-12-07T17:38:00+00:00"
   },
   {
@@ -67,6 +68,7 @@
    ],
    "text": "ran \u00b7 1 step",
    "trigger": "At 06:30",
+   "version": 2,
    "when": "2026-12-07T17:30:00+00:00"
   },
   {
@@ -89,6 +91,7 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "version": 0,
    "when": "2026-12-07T17:15:00+00:00"
   },
   {
@@ -130,6 +133,7 @@
    ],
    "text": "ran 12 times",
    "trigger": "Every 5m",
+   "version": 0,
    "when": "2026-12-07T16:55:00+00:00"
   },
   {
@@ -158,6 +162,7 @@
    ],
    "text": "ran \u00b7 2 steps",
    "trigger": "At 16:00",
+   "version": 1,
    "when": "2026-12-07T16:00:00+00:00"
   },
   {
@@ -199,6 +204,7 @@
    ],
    "text": "checked 36 times, did nothing",
    "trigger": "Every 5m",
+   "version": 0,
    "when": "2026-12-07T15:55:00+00:00"
   },
   {
@@ -221,6 +227,7 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "version": 0,
    "when": "2026-12-07T12:30:00+00:00"
   },
   {
@@ -262,6 +269,7 @@
    ],
    "text": "checked 6 times, did nothing",
    "trigger": "Every 5m",
+   "version": 0,
    "when": "2026-12-07T09:00:00+00:00"
   },
   {
@@ -297,6 +305,7 @@
    ],
    "text": "checked, could not decide",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "version": 0,
    "when": "2026-12-07T08:14:00+00:00"
   },
   {
@@ -325,6 +334,7 @@
    ],
    "text": "failed at step 2",
    "trigger": "At 07:00",
+   "version": 0,
    "when": "2026-12-07T07:00:00+00:00"
   },
   {
@@ -347,6 +357,7 @@
    ],
    "text": "ran \u00b7 1 step",
    "trigger": "At 06:30",
+   "version": 2,
    "when": "2026-12-07T06:30:00+00:00"
   },
   {
@@ -369,6 +380,7 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "version": 0,
    "when": "2026-12-06T19:30:00+00:00"
   },
   {
@@ -391,6 +403,7 @@
    ],
    "text": "ran \u00b7 1 step",
    "trigger": "At 06:30",
+   "version": 1,
    "when": "2026-12-06T17:30:00+00:00"
   },
   {
@@ -419,6 +432,7 @@
    ],
    "text": "ran \u00b7 2 steps",
    "trigger": "At 16:00",
+   "version": 1,
    "when": "2026-12-06T16:00:00+00:00"
   },
   {
@@ -441,6 +455,7 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "version": 0,
    "when": "2026-12-06T08:10:00+00:00"
   },
   {
@@ -469,22 +484,66 @@
    ],
    "text": "ran \u00b7 2 steps",
    "trigger": "At 07:00",
+   "version": 0,
    "when": "2026-12-06T07:00:00+00:00"
+  },
+  {
+   "conditions": [],
+   "count": 1,
+   "detail": "",
+   "first_when": "2026-12-05T15:42:00+00:00",
+   "id": "waiting-demo|2026-12-05T15:42:00+00:00|ran",
+   "kind": "ran",
+   "outcome": "ran",
+   "rule_id": "waiting-demo",
+   "rule_name": "Waiting demo",
+   "steps": [
+    {
+     "error": "",
+     "index": 0,
+     "status": "ok",
+     "text": "turn on Porch light"
+    },
+    {
+     "error": "",
+     "index": 1,
+     "status": "ok",
+     "text": "run action send of plugin com.example.messenger"
+    }
+   ],
+   "text": "ran \u00b7 2 steps",
+   "trigger": "At 18:00",
+   "version": 1,
+   "when": "2026-12-05T15:42:00+00:00"
   }
  ],
  "rules": [
   {
+   "author_note": "",
+   "current_version": 0,
+   "current_version_note": "No spec is loaded.",
    "description": {
     "only_if": [],
     "steps": [],
     "when": []
    },
    "description_note": "",
+   "device_id": 2,
+   "history": {
+    "error": "",
+    "kept": 0,
+    "note": "No version of this rule is kept yet.",
+    "versions": []
+   },
    "id": "folder-demo",
    "last_check": null,
    "last_failure": null,
    "last_run": null,
+   "lead": "",
    "name": "Folder demo",
+   "others": [],
+   "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. This rule's spec is not loaded, so its devices are not known.",
+   "pending_change": null,
    "problem": "Its file is missing",
    "runs": [],
    "runs_kept": 0,
@@ -494,9 +553,13 @@
    "spec_note": "Its spec file is not loaded, so there is nothing to show here.",
    "status": "problem",
    "summary": "",
-   "tracked_since": "2026-12-05T09:00:00+00:00"
+   "tracked_since": "2026-12-05T09:00:00+00:00",
+   "trigger_summary": ""
   },
   {
+   "author_note": "",
+   "current_version": 2,
+   "current_version_note": "",
    "description": {
     "only_if": [],
     "steps": [
@@ -508,23 +571,182 @@
     ]
    },
    "description_note": "",
+   "device_id": 900,
+   "history": {
+    "error": "",
+    "kept": 2,
+    "note": "",
+    "versions": [
+     {
+      "against": 1,
+      "diff": [
+       "@@ -3,7 +3,7 @@",
+       "   \"name\": \"Waiting demo\",",
+       "   \"when\": [",
+       "     {",
+       "-      \"time\": \"17:00\"",
+       "+      \"time\": \"18:00\"",
+       "     }",
+       "   ],",
+       "   \"then\": [",
+       "@@ -13,6 +13,16 @@",
+       "         \"name\": \"Porch light\"",
+       "       },",
+       "       \"turn\": \"on\"",
+       "+    },",
+       "+    {",
+       "+      \"plugin_action\": {",
+       "+        \"plugin_id\": \"com.example.messenger\",",
+       "+        \"action_id\": \"send\",",
+       "+        \"props\": {",
+       "+          \"webhook_url\": \"\u2026\",",
+       "+          \"phone\": \"\u2026\"",
+       "+        }",
+       "+      }",
+       "     }",
+       "   ]",
+       " }"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 2,
+      "reason": "Move to 18:00 and send a message when it is done",
+      "saved_at": "2026-12-05T09:00:00+00:00",
+      "source": "apply"
+     },
+     {
+      "against": 0,
+      "diff": [
+       "+{",
+       "+  \"id\": \"waiting-demo\",",
+       "+  \"name\": \"Waiting demo\",",
+       "+  \"when\": [",
+       "+    {",
+       "+      \"time\": \"17:00\"",
+       "+    }",
+       "+  ],",
+       "+  \"then\": [",
+       "+    {",
+       "+      \"device\": {",
+       "+        \"id\": 220,",
+       "+        \"name\": \"Porch light\"",
+       "+      },",
+       "+      \"turn\": \"on\"",
+       "+    }",
+       "+  ]",
+       "+}"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 1,
+      "reason": "Turn the porch light on in the evening",
+      "saved_at": "2026-12-04T09:00:00+00:00",
+      "source": "apply"
+     }
+    ]
+   },
    "id": "waiting-demo",
    "last_check": null,
    "last_failure": null,
-   "last_run": null,
+   "last_run": {
+    "result": "ok",
+    "when": "2026-12-05T15:42:00+00:00"
+   },
+   "lead": "At 18:00, it will turn on Porch light and run action send of plugin com.example.messenger.",
    "name": "Waiting demo",
+   "others": [
+    {
+     "devices": [
+      "Porch light"
+     ],
+     "id": "porch-when-dark",
+     "name": "Porch light when dark",
+     "status": "on",
+     "summary": "Every 5m, if the sun is down and variable house_mode is 'home': turn on Porch light."
+    }
+   ],
+   "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
+   "pending_change": {
+    "diff": [
+     "@@ -3,7 +3,7 @@",
+     "   \"name\": \"Waiting demo\",",
+     "   \"when\": [",
+     "     {",
+     "-      \"time\": \"17:00\"",
+     "+      \"time\": \"18:00\"",
+     "     }",
+     "   ],",
+     "   \"then\": [",
+     "@@ -13,6 +13,16 @@",
+     "         \"name\": \"Porch light\"",
+     "       },",
+     "       \"turn\": \"on\"",
+     "+    },",
+     "+    {",
+     "+      \"plugin_action\": {",
+     "+        \"plugin_id\": \"com.example.messenger\",",
+     "+        \"action_id\": \"send\",",
+     "+        \"props\": {",
+     "+          \"webhook_url\": \"\u2026\",",
+     "+          \"phone\": \"\u2026\"",
+     "+        }",
+     "+      }",
+     "     }",
+     "   ]",
+     " }"
+    ],
+    "diff_capped": 0,
+    "from": 1,
+    "kind": "last_ran",
+    "note": "Compared with version 1, the last version recorded as running.",
+    "to": 2
+   },
    "problem": "",
-   "runs": [],
-   "runs_kept": 0,
+   "runs": [
+    {
+     "conditions": [],
+     "count": 1,
+     "detail": "",
+     "first_when": "2026-12-05T15:42:00+00:00",
+     "id": "waiting-demo|2026-12-05T15:42:00+00:00|ran",
+     "kind": "ran",
+     "outcome": "ran",
+     "rule_id": "waiting-demo",
+     "rule_name": "Waiting demo",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "ok",
+       "text": "turn on Porch light"
+      },
+      {
+       "error": "",
+       "index": 1,
+       "status": "ok",
+       "text": "run action send of plugin com.example.messenger"
+      }
+     ],
+     "text": "ran \u00b7 2 steps",
+     "trigger": "At 18:00",
+     "version": 1,
+     "when": "2026-12-05T15:42:00+00:00"
+    }
+   ],
+   "runs_kept": 1,
    "runs_note": "",
-   "runs_total": 0,
+   "runs_total": 1,
    "spec": "{\n  \"id\": \"waiting-demo\",\n  \"name\": \"Waiting demo\",\n  \"when\": [\n    {\n      \"time\": \"18:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 220,\n        \"name\": \"Porch light\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"plugin_action\": {\n        \"plugin_id\": \"com.example.messenger\",\n        \"action_id\": \"send\",\n        \"props\": {\n          \"webhook_url\": \"\u2026\",\n          \"phone\": \"\u2026\"\n        }\n      }\n    }\n  ]\n}",
    "spec_note": "The values of plugin action settings are hidden here. The full file is available through the `get` action.",
    "status": "waiting",
    "summary": "At 18:00: turn on Porch light and run action send of plugin com.example.messenger.",
-   "tracked_since": "2026-12-05T09:00:00+00:00"
+   "tracked_since": "2026-12-05T09:00:00+00:00",
+   "trigger_summary": "at 18:00"
   },
   {
+   "author_note": "",
+   "current_version": 2,
+   "current_version_note": "",
    "description": {
     "only_if": [
      "on weekdays"
@@ -538,6 +760,75 @@
     ]
    },
    "description_note": "",
+   "device_id": 901,
+   "history": {
+    "error": "",
+    "kept": 2,
+    "note": "",
+    "versions": [
+     {
+      "against": 1,
+      "diff": [
+       "@@ -9,7 +9,15 @@",
+       "       \"time\": \"17:30\"",
+       "     }",
+       "   ],",
+       "-  \"if\": [],",
+       "+  \"if\": [",
+       "+    {",
+       "+      \"calendar\": {",
+       "+        \"weekday\": [",
+       "+          \"weekdays\"",
+       "+        ]",
+       "+      }",
+       "+    }",
+       "+  ],",
+       "   \"then\": [",
+       "     {",
+       "       \"device\": {"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 2,
+      "reason": "Only on weekdays",
+      "saved_at": "2026-12-05T09:00:00+00:00",
+      "source": "apply"
+     },
+     {
+      "against": 0,
+      "diff": [
+       "+{",
+       "+  \"id\": \"garage-heater\",",
+       "+  \"name\": \"Garage heater\",",
+       "+  \"when\": [",
+       "+    {",
+       "+      \"time\": \"06:30\"",
+       "+    },",
+       "+    {",
+       "+      \"time\": \"17:30\"",
+       "+    }",
+       "+  ],",
+       "+  \"if\": [],",
+       "+  \"then\": [",
+       "+    {",
+       "+      \"device\": {",
+       "+        \"id\": 230,",
+       "+        \"name\": \"Garage heater plug\"",
+       "+      },",
+       "+      \"turn\": \"on\"",
+       "+    }",
+       "+  ]",
+       "+}"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 1,
+      "reason": "Edited by hand",
+      "saved_at": "2026-12-04T09:00:00+00:00",
+      "source": "file"
+     }
+    ]
+   },
    "id": "garage-heater",
    "last_check": null,
    "last_failure": null,
@@ -545,12 +836,39 @@
     "result": "ok",
     "when": "2026-12-07T17:30:00+00:00"
    },
+   "lead": "At 06:30 or at 17:30, only on weekdays, it will turn on Garage heater plug.",
    "name": "Garage heater",
+   "others": [],
+   "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
+   "pending_change": null,
    "problem": "",
    "runs": [
     {
      "conditions": [],
-     "count": 3,
+     "count": 2,
+     "detail": "",
+     "first_when": "2026-12-07T06:30:00+00:00",
+     "id": "garage-heater|2026-12-07T06:30:00+00:00|ran",
+     "kind": "ran",
+     "outcome": "ran",
+     "rule_id": "garage-heater",
+     "rule_name": "Garage heater",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "ok",
+       "text": "turn on Garage heater plug"
+      }
+     ],
+     "text": "ran 2 times",
+     "trigger": "At 06:30",
+     "version": 2,
+     "when": "2026-12-07T17:30:00+00:00"
+    },
+    {
+     "conditions": [],
+     "count": 1,
      "detail": "",
      "first_when": "2026-12-06T17:30:00+00:00",
      "id": "garage-heater|2026-12-06T17:30:00+00:00|ran",
@@ -566,9 +884,10 @@
        "text": "turn on Garage heater plug"
       }
      ],
-     "text": "ran 3 times",
+     "text": "ran \u00b7 1 step",
      "trigger": "At 06:30",
-     "when": "2026-12-07T17:30:00+00:00"
+     "version": 1,
+     "when": "2026-12-06T17:30:00+00:00"
     }
    ],
    "runs_kept": 3,
@@ -578,9 +897,13 @@
    "spec_note": "",
    "status": "off",
    "summary": "At 06:30 or at 17:30, only on weekdays: turn on Garage heater plug.",
-   "tracked_since": "2026-12-05T09:00:00+00:00"
+   "tracked_since": "2026-12-05T09:00:00+00:00",
+   "trigger_summary": "at 06:30 or at 17:30"
   },
   {
+   "author_note": "",
+   "current_version": 1,
+   "current_version_note": "",
    "description": {
     "only_if": [
      "the sun is down",
@@ -594,6 +917,55 @@
     ]
    },
    "description_note": "",
+   "device_id": 903,
+   "history": {
+    "error": "",
+    "kept": 1,
+    "note": "",
+    "versions": [
+     {
+      "against": 0,
+      "diff": [
+       "+{",
+       "+  \"id\": \"porch-when-dark\",",
+       "+  \"name\": \"Porch light when dark\",",
+       "+  \"when\": [",
+       "+    {",
+       "+      \"every\": \"5m\"",
+       "+    }",
+       "+  ],",
+       "+  \"if\": [",
+       "+    {",
+       "+      \"sun\": \"down\"",
+       "+    },",
+       "+    {",
+       "+      \"variable\": {",
+       "+        \"id\": 300,",
+       "+        \"name\": \"house_mode\"",
+       "+      },",
+       "+      \"equals\": \"home\"",
+       "+    }",
+       "+  ],",
+       "+  \"then\": [",
+       "+    {",
+       "+      \"device\": {",
+       "+        \"id\": 220,",
+       "+        \"name\": \"Porch light\"",
+       "+      },",
+       "+      \"turn\": \"on\"",
+       "+    }",
+       "+  ]",
+       "+}"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 1,
+      "reason": "First version",
+      "saved_at": "2026-12-04T09:00:00+00:00",
+      "source": "file"
+     }
+    ]
+   },
    "id": "porch-when-dark",
    "last_check": {
     "when": "2026-12-07T15:55:00+00:00"
@@ -603,7 +975,21 @@
     "result": "ok",
     "when": "2026-12-07T16:55:00+00:00"
    },
+   "lead": "Every 5m, if the sun is down and variable house_mode is 'home', it will turn on Porch light.",
    "name": "Porch light when dark",
+   "others": [
+    {
+     "devices": [
+      "Porch light"
+     ],
+     "id": "waiting-demo",
+     "name": "Waiting demo",
+     "status": "waiting",
+     "summary": "At 18:00: turn on Porch light and run action send of plugin com.example.messenger."
+    }
+   ],
+   "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
+   "pending_change": null,
    "problem": "",
    "runs": [
     {
@@ -645,6 +1031,7 @@
      ],
      "text": "ran 12 times",
      "trigger": "Every 5m",
+     "version": 0,
      "when": "2026-12-07T16:55:00+00:00"
     },
     {
@@ -686,6 +1073,7 @@
      ],
      "text": "checked 42 times, did nothing",
      "trigger": "Every 5m",
+     "version": 0,
      "when": "2026-12-07T15:55:00+00:00"
     }
    ],
@@ -696,9 +1084,13 @@
    "spec_note": "",
    "status": "on",
    "summary": "Every 5m, if the sun is down and variable house_mode is 'home': turn on Porch light.",
-   "tracked_since": "2026-12-05T09:00:00+00:00"
+   "tracked_since": "2026-12-05T09:00:00+00:00",
+   "trigger_summary": "every 5m"
   },
   {
+   "author_note": "",
+   "current_version": 1,
+   "current_version_note": "",
    "description": {
     "only_if": [],
     "steps": [
@@ -711,6 +1103,53 @@
     ]
    },
    "description_note": "",
+   "device_id": 905,
+   "history": {
+    "error": "",
+    "kept": 1,
+    "note": "",
+    "versions": [
+     {
+      "against": 0,
+      "diff": [
+       "+{",
+       "+  \"id\": \"xmas-trees-on\",",
+       "+  \"name\": \"Xmas trees on\",",
+       "+  \"when\": [",
+       "+    {",
+       "+      \"time\": \"07:00\"",
+       "+    },",
+       "+    {",
+       "+      \"time\": \"16:00\"",
+       "+    }",
+       "+  ],",
+       "+  \"then\": [",
+       "+    {",
+       "+      \"device\": {",
+       "+        \"id\": 201,",
+       "+        \"name\": \"Tree plug left\"",
+       "+      },",
+       "+      \"turn\": \"on\"",
+       "+    },",
+       "+    {",
+       "+      \"device\": {",
+       "+        \"id\": 202,",
+       "+        \"name\": \"Tree plug right\"",
+       "+      },",
+       "+      \"turn\": \"on\"",
+       "+    }",
+       "+  ]",
+       "+}"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 1,
+      "reason": "First version",
+      "saved_at": "2026-12-04T09:00:00+00:00",
+      "source": "file"
+     }
+    ]
+   },
    "id": "xmas-trees-on",
    "last_check": null,
    "last_failure": {
@@ -721,7 +1160,11 @@
     "result": "ok",
     "when": "2026-12-07T16:00:00+00:00"
    },
+   "lead": "At 07:00 or at 16:00, it will turn on Tree plug left and Tree plug right.",
    "name": "Xmas trees on",
+   "others": [],
+   "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
+   "pending_change": null,
    "problem": "",
    "runs": [
     {
@@ -750,6 +1193,7 @@
      ],
      "text": "ran \u00b7 2 steps",
      "trigger": "At 16:00",
+     "version": 1,
      "when": "2026-12-07T16:00:00+00:00"
     },
     {
@@ -778,11 +1222,41 @@
      ],
      "text": "failed at step 2",
      "trigger": "At 07:00",
+     "version": 0,
      "when": "2026-12-07T07:00:00+00:00"
     },
     {
      "conditions": [],
-     "count": 2,
+     "count": 1,
+     "detail": "",
+     "first_when": "2026-12-06T16:00:00+00:00",
+     "id": "xmas-trees-on|2026-12-06T16:00:00+00:00|ran",
+     "kind": "ran",
+     "outcome": "ran",
+     "rule_id": "xmas-trees-on",
+     "rule_name": "Xmas trees on",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "ok",
+       "text": "turn on Tree plug left"
+      },
+      {
+       "error": "",
+       "index": 1,
+       "status": "ok",
+       "text": "turn on Tree plug right"
+      }
+     ],
+     "text": "ran \u00b7 2 steps",
+     "trigger": "At 16:00",
+     "version": 1,
+     "when": "2026-12-06T16:00:00+00:00"
+    },
+    {
+     "conditions": [],
+     "count": 1,
      "detail": "",
      "first_when": "2026-12-06T07:00:00+00:00",
      "id": "xmas-trees-on|2026-12-06T07:00:00+00:00|ran",
@@ -804,9 +1278,10 @@
        "text": "turn on Tree plug right"
       }
      ],
-     "text": "ran 2 times",
-     "trigger": "At 16:00",
-     "when": "2026-12-06T16:00:00+00:00"
+     "text": "ran \u00b7 2 steps",
+     "trigger": "At 07:00",
+     "version": 0,
+     "when": "2026-12-06T07:00:00+00:00"
     }
    ],
    "runs_kept": 4,
@@ -816,9 +1291,13 @@
    "spec_note": "",
    "status": "on",
    "summary": "At 07:00 or at 16:00: turn on Tree plug left and Tree plug right.",
-   "tracked_since": "2026-12-05T09:00:00+00:00"
+   "tracked_since": "2026-12-05T09:00:00+00:00",
+   "trigger_summary": "at 07:00 or at 16:00"
   },
   {
+   "author_note": "",
+   "current_version": 1,
+   "current_version_note": "",
    "description": {
     "only_if": [],
     "steps": [
@@ -829,13 +1308,58 @@
     ]
    },
    "description_note": "",
+   "device_id": 904,
+   "history": {
+    "error": "",
+    "kept": 1,
+    "note": "",
+    "versions": [
+     {
+      "against": 0,
+      "diff": [
+       "+{",
+       "+  \"id\": \"coffee-tank-low\",",
+       "+  \"name\": \"Coffee tank low\",",
+       "+  \"when\": [",
+       "+    {",
+       "+      \"device\": {",
+       "+        \"id\": 210,",
+       "+        \"name\": \"Coffee machine\"",
+       "+      },",
+       "+      \"state\": \"waterLevel\",",
+       "+      \"below\": 20",
+       "+    }",
+       "+  ],",
+       "+  \"then\": [",
+       "+    {",
+       "+      \"notify\": {",
+       "+        \"message\": \"The coffee tank is low\",",
+       "+        \"via\": \"log\"",
+       "+      }",
+       "+    }",
+       "+  ]",
+       "+}"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 1,
+      "reason": "Warn when the tank is low",
+      "saved_at": "2026-12-04T09:00:00+00:00",
+      "source": "apply"
+     }
+    ]
+   },
    "id": "coffee-tank-low",
    "last_check": {
     "when": "2026-12-07T17:38:00+00:00"
    },
    "last_failure": null,
    "last_run": null,
+   "lead": "When Coffee machine waterLevel goes below 20, it will send a notification.",
    "name": "Coffee tank low",
+   "others": [],
+   "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
+   "pending_change": null,
    "problem": "",
    "runs": [
     {
@@ -858,6 +1382,7 @@
      ],
      "text": "checked 3 times, did nothing",
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+     "version": 0,
      "when": "2026-12-07T17:38:00+00:00"
     },
     {
@@ -893,6 +1418,7 @@
      ],
      "text": "checked, could not decide",
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+     "version": 0,
      "when": "2026-12-07T08:14:00+00:00"
     },
     {
@@ -915,6 +1441,7 @@
      ],
      "text": "checked 2 times, did nothing",
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+     "version": 0,
      "when": "2026-12-06T19:30:00+00:00"
     }
    ],
@@ -925,9 +1452,13 @@
    "spec_note": "",
    "status": "on",
    "summary": "When Coffee machine waterLevel goes below 20: send a notification.",
-   "tracked_since": "2026-12-05T09:00:00+00:00"
+   "tracked_since": "2026-12-05T09:00:00+00:00",
+   "trigger_summary": "when Coffee machine waterLevel goes below 20"
   },
   {
+   "author_note": "",
+   "current_version": 3,
+   "current_version_note": "",
    "description": {
     "only_if": [],
     "steps": [
@@ -938,11 +1469,92 @@
     ]
    },
    "description_note": "",
+   "device_id": 902,
+   "history": {
+    "error": "",
+    "kept": 3,
+    "note": "",
+    "versions": [
+     {
+      "against": 2,
+      "diff": [
+       "@@ -12,7 +12,7 @@",
+       "         \"id\": 240,",
+       "         \"name\": \"Hall light\"",
+       "       },",
+       "-      \"brightness\": 40",
+       "+      \"brightness\": 20",
+       "     }",
+       "   ]",
+       " }"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 3,
+      "reason": "Restored version 1",
+      "saved_at": "2026-12-06T09:00:00+00:00",
+      "source": "rollback"
+     },
+     {
+      "against": 1,
+      "diff": [
+       "@@ -12,7 +12,7 @@",
+       "         \"id\": 240,",
+       "         \"name\": \"Hall light\"",
+       "       },",
+       "-      \"brightness\": 20",
+       "+      \"brightness\": 40",
+       "     }",
+       "   ]",
+       " }"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 2,
+      "reason": "A little brighter",
+      "saved_at": "2026-12-05T09:00:00+00:00",
+      "source": "apply"
+     },
+     {
+      "against": 0,
+      "diff": [
+       "+{",
+       "+  \"id\": \"hall-night-light\",",
+       "+  \"name\": \"Hall night light\",",
+       "+  \"when\": [",
+       "+    {",
+       "+      \"time\": \"22:00\"",
+       "+    }",
+       "+  ],",
+       "+  \"then\": [",
+       "+    {",
+       "+      \"device\": {",
+       "+        \"id\": 240,",
+       "+        \"name\": \"Hall light\"",
+       "+      },",
+       "+      \"brightness\": 20",
+       "+    }",
+       "+  ]",
+       "+}"
+      ],
+      "diff_capped": 0,
+      "diff_note": "",
+      "number": 1,
+      "reason": "First version",
+      "saved_at": "2026-12-04T09:00:00+00:00",
+      "source": "file"
+     }
+    ]
+   },
    "id": "hall-night-light",
    "last_check": null,
    "last_failure": null,
    "last_run": null,
+   "lead": "At 22:00, it will set Hall light to 20%.",
    "name": "Hall night light",
+   "others": [],
+   "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
+   "pending_change": null,
    "problem": "",
    "runs": [],
    "runs_kept": 0,
@@ -952,11 +1564,12 @@
    "spec_note": "",
    "status": "on",
    "summary": "At 22:00: set Hall light to 20%.",
-   "tracked_since": "2026-12-05T09:00:00+00:00"
+   "tracked_since": "2026-12-05T09:00:00+00:00",
+   "trigger_summary": "at 22:00"
   }
  ],
  "running": true,
  "starting": false,
- "version": 1,
+ "version": 2,
  "written_at": "2026-12-07T17:42:00+00:00"
 }

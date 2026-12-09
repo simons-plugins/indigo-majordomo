@@ -20,7 +20,14 @@ def _clip(text: str, limit: int = _ECHO) -> str:
     return text if len(text) <= limit else text[:limit] + "..."
 
 
+def _shown_name(ref: dict) -> str:
+    """The name a reference carries; a reference without one is shown as its id, never left out."""
+    return ref.get("name") or f"id {ref.get('id', '?')}"
+
+
 def _name(ref: dict, brief: bool) -> str:
+    if not ref.get("name"):
+        return _shown_name(ref)
     return ref["name"] if brief else f"{ref['name']!r} ({ref['id']})"
 
 
@@ -42,7 +49,7 @@ def describe_step(step: dict, brief: bool = False) -> tuple:
     if "plugin_action" in step:
         a = step["plugin_action"]
         if brief:
-            on = f" on {a['device']['name']}" if "device" in a else ""
+            on = f" on {_shown_name(a['device'])}" if "device" in a else ""
             return "plugin_action", f"run action {a['action_id']} of plugin {a['plugin_id']}{on}"
         on = f" on device {_name(a['device'], False)}" if "device" in a else ""
         props = f", with {len(a['props'])} prop{'s' if len(a['props']) != 1 else ''}" if a.get("props") else ""
@@ -88,8 +95,8 @@ def _when(item: dict) -> str:
         return f"at {item['time']}"
     if "every" in item:
         return f"every {item['every']}"
-    subject = (f"{item['device']['name']} {item['state']}" if "device" in item
-               else f"variable {item['variable']['name']}")
+    subject = (f"{_shown_name(item['device'])} {item['state']}" if "device" in item
+               else f"variable {_shown_name(item['variable'])}")
     if "changes" in item:
         text = f"{subject} changes"
     else:
@@ -140,8 +147,8 @@ def _condition(item: dict) -> str:
         if "after" in item and "before" in item:
             return f"it is between {item['after']} and {item['before']}"
         return f"it is after {item['after']}" if "after" in item else f"it is before {item['before']}"
-    subject = (f"{item['device']['name']} {item['state']}" if "device" in item
-               else f"variable {item['variable']['name']}")
+    subject = (f"{_shown_name(item['device'])} {item['state']}" if "device" in item
+               else f"variable {_shown_name(item['variable'])}")
     op = next(k for k in _IF_PHRASE if k in item)
     return f"{subject} {_IF_PHRASE[op].format(_value(item[op]))}"
 
@@ -168,11 +175,11 @@ def _step_phrases(steps: list) -> list:
         controls = not any(k in step for k in ("log", "notify", "delay"))
         if "turn" in step:
             if previous and previous[0] == step["turn"]:
-                previous[1].append(step["device"]["name"])
+                previous[1].append(_shown_name(step["device"]))
                 text = f"{'toggle' if step['turn'] == 'toggle' else 'turn ' + step['turn']} " + _join(previous[1], "and")
                 out[-1] = (text, True, out[-1][2] + 1)
                 continue
-            previous = (step["turn"], [step["device"]["name"]])
+            previous = (step["turn"], [_shown_name(step["device"])])
         else:
             previous = None
         out.append((describe_step(step, brief=True)[1], controls, 1))
@@ -216,12 +223,9 @@ def _fit_steps(phrases: list, budget: int) -> str:
     return _with_more([phrases[j][0] for j in kept], total - shown)
 
 
-def summarise(spec: dict) -> str:
-    """One line for a valid spec: when it acts, under which conditions, and what it does. At most MAX_SUMMARY
-    characters. What it does is what a person approves, so when the line is too long it is the part that says when that
-    is cut (and ends in `...`), and only a list of steps too long for the whole line is itself cut (also ending `...`).
-    Example: `At 09:00 on weekdays: turn off Kitchen lights and Hall lights.` With several triggers a calendar is written
-    `, only on weekends` so it reads as applying to all of them."""
+def _head(spec: dict) -> str:
+    """When a rule acts and under which conditions, as the start of a sentence (the part that says what it does is
+    separate). With several triggers a calendar is written `, only on weekends` so it reads as applying to all."""
     whens = " or ".join(_when(w) for w in spec["when"])
     plain, calendars = [], []
     for item in spec.get("if", []):
@@ -231,6 +235,51 @@ def summarise(spec: dict) -> str:
         head += (", only " if len(spec["when"]) > 1 else " ") + " and ".join(calendars)
     if plain:
         head += ", if " + " and ".join(plain)
+    return head
+
+
+def lead(spec: dict) -> str:
+    """The dashboard's opening sentence for a rule, from its starts, conditions and steps only (never its
+    `description`), with no length cap. Example: `At 09:00 on weekdays, it will turn off Kitchen lights and Hall
+    lights.` Raises when the spec cannot be described (the caller says so instead of showing nothing)."""
+    steps = _join_steps([p[0] for p in _step_phrases(spec["then"])])
+    return f"{_head(spec)}, it will {steps}."
+
+
+def _ref_devices(node, out: dict) -> None:
+    if isinstance(node, dict):
+        ref = node.get("device")
+        if isinstance(ref, dict) and isinstance(ref.get("id"), int) and not isinstance(ref.get("id"), bool):
+            out[ref["id"]] = _shown_name(ref)
+        for key in ("any", "all"):
+            children = node.get(key)
+            for child in children if isinstance(children, list) else []:
+                _ref_devices(child, out)
+        if "not" in node:
+            _ref_devices(node["not"], out)
+        action = node.get("plugin_action")
+        if isinstance(action, dict):
+            _ref_devices({"device": action.get("device")}, out)
+
+
+def device_refs(spec: dict) -> dict:
+    """{device id: name} of every Indigo device the spec names directly: in a start, a condition (also inside any, all
+    and not), a step, or a plugin action's `device`. Devices inside a plugin action's `props`, and variables and action
+    groups, are not seen."""
+    out: dict = {}
+    for key in ("when", "if", "then"):  # a spec that is not shaped like a rule yields what it can, never an error
+        items = spec.get(key) if isinstance(spec, dict) else None
+        for item in items if isinstance(items, list) else []:
+            _ref_devices(item, out)
+    return out
+
+
+def summarise(spec: dict) -> str:
+    """One line for a valid spec: when it acts, under which conditions, and what it does. At most MAX_SUMMARY
+    characters. What it does is what a person approves, so when the line is too long it is the part that says when that
+    is cut (and ends in `...`), and only a list of steps too long for the whole line is itself cut (also ending `...`).
+    Example: `At 09:00 on weekdays: turn off Kitchen lights and Hall lights.`"""
+    head = _head(spec)
     phrases = _step_phrases(spec["then"])
     steps = _join_steps([p[0] for p in phrases])
     line = f"{head}: {steps}."

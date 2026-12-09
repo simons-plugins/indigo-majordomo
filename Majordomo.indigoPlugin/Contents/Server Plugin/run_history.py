@@ -64,10 +64,17 @@ def _valid_record(record) -> bool:
                 and isinstance(record.get("steps"), list) and len(record["steps"]) <= MAX_STEPS
                 and all(isinstance(s, dict) and _whole(s.get("index")) and isinstance(s.get("status"), str)
                         for s in record["steps"])
+                and _valid_version(record.get("spec_version"))
                 and _valid_missed(record.get("missed")) and record.get("was") in (None, "running", "queued")
                 and _aware_time(record["first_when"]) and _aware_time(record["last_when"]))
     except (ValueError, TypeError):
         return False
+
+
+def _valid_version(value) -> bool:
+    """The number of the kept spec version a run used: absent (a run from before versions were noted, or one whose
+    version could not be found) or a whole number from 1."""
+    return value is None or (_whole(value) and value >= 1)
 
 
 def _valid_missed(missed) -> bool:
@@ -86,7 +93,8 @@ def _valid_marks(fact: dict) -> bool:
         mark = fact.get(key)
         if mark is None:
             continue
-        if not isinstance(mark, dict) or not isinstance(mark.get("when"), str):
+        if not isinstance(mark, dict) or not isinstance(mark.get("when"), str) \
+                or not _valid_version(mark.get("spec_version")):
             return False
         _aware_time(mark["when"])
     return all(isinstance(fact[k]["outcome"], str) for k in ("acted", "failed") if fact.get(k))
@@ -273,6 +281,8 @@ class RunHistory:
         fact = self._fact(auto_id, record["first_when"])
         fact["total"] += 1
         mark = {"when": record["last_when"], "outcome": record["outcome"]}
+        if record.get("spec_version") is not None:
+            mark["spec_version"] = record["spec_version"]
         if record["outcome"] in ACTED_OUTCOMES:
             fact["acted"] = mark
         if record["outcome"] == "conditions_false":
@@ -297,7 +307,7 @@ class RunHistory:
             at = ""
         return text, at
 
-    def _notice(self, batch: list, aware_of: Optional[Callable]) -> None:
+    def _notice(self, batch: list, aware_of: Optional[Callable], version_of: Optional[Callable] = None) -> None:
         """When a trace is first seen, live or finished, note the due time it was a firing of (a time trigger's
         `occurrence`), unless it says the time was not acted on; and list a trace first seen live as open until it is
         seen finished. Looking at a run only once it has finished loses one that was still going when the plugin
@@ -312,7 +322,7 @@ class RunHistory:
                     continue
                 self._noticed[id(trace)] = trace
                 if trace.outcome in LIVE_OUTCOMES:
-                    self._open(auto_id, name, trace, spec_text, aware_of)
+                    self._open(auto_id, name, trace, spec_text, aware_of, version_of)
                 if trace.outcome in NOT_HANDLED or trace.fired_by.get("kind") != "time":
                     continue
                 try:
@@ -321,13 +331,24 @@ class RunHistory:
                 except (KeyError, TypeError, ValueError, OverflowError, OSError):
                     continue  # not noted: a later "missed" report for it then gets a row, never silence
 
-    def _open(self, auto_id: str, name: str, trace, spec_text, aware_of: Optional[Callable]) -> None:
+    @staticmethod
+    def _version(version_of: Optional[Callable], auto_id: str, spec_text) -> Optional[int]:
+        """The number of the kept version with this text, from the caller (which returns None when it cannot say), or
+        None. A run is never stamped with a guess."""
+        if version_of is None or not spec_text:
+            return None
+        number = version_of(auto_id, spec_text)
+        return number if _whole(number) and number >= 1 else None
+
+    def _open(self, auto_id: str, name: str, trace, spec_text, aware_of: Optional[Callable],
+              version_of: Optional[Callable] = None) -> None:
         """List a run seen live. Saved promptly, so that a crash does not lose it. Never raises."""
         if id(trace) in self._open_by_trace:
             return
         try:
             when = aware_of(trace.when) if aware_of else None
-            record = compact_trace(trace.to_dict(), name, self._spec(auto_id, spec_text), when)
+            record = compact_trace(trace.to_dict(), name, self._spec(auto_id, spec_text), when,
+                                   self._version(version_of, auto_id, spec_text))
         except Exception:  # whatever is odd about the trace, the run is still listed, with less to show
             record = {"rule_id": str(auto_id), "rule_name": str(name or auto_id), "outcome": "", "count": 1,
                       "first_when": self.started, "last_when": self.started, "detail": "", "trigger": "",
@@ -452,13 +473,14 @@ class RunHistory:
             pass  # not seen by this run of the plugin, or a trace of an odd shape: what the facts say
         return "stopped"
 
-    def ingest_all(self, batch: list, aware_of: Optional[Callable] = None) -> None:
+    def ingest_all(self, batch: list, aware_of: Optional[Callable] = None,
+                   version_of: Optional[Callable] = None) -> None:
         """Record the finished traces of several rules that were not recorded before, in the order they happened.
         `batch` is a list of (automation id, name, traces, spec text); `aware_of(when)` gives a naive local time as
         text with a UTC offset. Sorting across all the rules first is what keeps A, B, A as three records, not two. A
         "missed" trace is judged from the history so far (`_judge_missed`) and dropped when the history shows it was
         handled."""
-        self._notice(batch, aware_of)
+        self._notice(batch, aware_of, version_of)
         fresh = []
         for auto_id, name, traces, spec_text in batch:
             fresh += [(t.when, auto_id, name, t, spec_text) for t in traces
@@ -470,7 +492,8 @@ class RunHistory:
             self._seen[id(trace)] = trace
             self._close(trace)
             record = compact_trace(trace.to_dict(), name, self._spec(auto_id, spec_text),
-                                   aware_of(trace.when) if aware_of else None)
+                                   aware_of(trace.when) if aware_of else None,
+                                   self._version(version_of, auto_id, spec_text))
             if trace.outcome == "missed":
                 decision = self._judge_missed(auto_id, trace, aware_of)
                 if decision is None:
@@ -486,9 +509,9 @@ class RunHistory:
         self.dirty = True
 
     def ingest(self, auto_id: str, name: str, traces: list, spec_text: Optional[str],
-               aware_of: Optional[Callable] = None) -> None:
+               aware_of: Optional[Callable] = None, version_of: Optional[Callable] = None) -> None:
         """Record the traces of one rule (see `ingest_all`)."""
-        self.ingest_all([(auto_id, name, traces, spec_text)], aware_of)
+        self.ingest_all([(auto_id, name, traces, spec_text)], aware_of, version_of)
 
     def forget_except(self, live: set, loaded_ids: set) -> None:
         """Drop the memory of traces that left the engine's rings (and of rules that are gone)."""
