@@ -29,6 +29,7 @@ from agent_actions import AgentActions, AppliedTexts, fail_reply, read_spec_refe
 from agent_snapshot import TraceTexts, build_snapshot
 from automation_devices import DEVICE_TYPE, LEDGER_FILE, DeviceManager, Settings
 from dashboard import build_dashboard, skeleton
+from dashboard_detail import DashboardVersions, Reporter
 from dashboard_files import DashboardFiles
 from engine import Engine
 from engine_world import Unreadable, device_unreadable
@@ -121,6 +122,8 @@ class Plugin(indigo.PluginBase):
         self._next_dashboard = self._next_page = self._next_history_save = None  # monotonic deadlines
         self._last_history_save = None  # monotonic time of the last save of the run history
         self._versions = None  # spec_versions.SpecVersions, set in startup: kept copies of each spec (ADR-0007)
+        self._dash_notes = None  # dashboard_detail.Reporter
+        self._dash_versions = None  # dashboard_detail.DashboardVersions: the kept versions as the dashboard reads them
         self._versions_pending: dict = {}  # automation id -> (text, source, reason) not yet saved: the latest only
         self._next_versions = None  # monotonic deadline for the next retry of a pending save
         self._utc = None  # the aware clock the dashboard stamps with (a test sets it); None means the real one
@@ -142,6 +145,8 @@ class Plugin(indigo.PluginBase):
             self.engine = Engine(IndigoWorld(indigo), switch_of=self._devices.switch_wanted)
             self.reporter = TraceReporter(self.logger, self.engine)
             self._versions = SpecVersions(os.path.join(self._prefs_folder, "versions"))
+            self._dash_notes = Reporter(self.logger.warning)  # what the dashboard works around is logged once
+            self._dash_versions = DashboardVersions(self._versions.list, self._dash_notes)
             self.store = SpecStore(os.path.join(self._prefs_folder, "automations"), self.engine,
                                    resolver, self.logger, self.problems,
                                    on_change=self._refresh_watched, on_removed=self._spec_removed,
@@ -243,6 +248,8 @@ class Plugin(indigo.PluginBase):
         self.problems.resolved(key, now)
         if result.number is None:
             return  # the text was already the newest kept version: nothing was saved, so nothing was pruned
+        if self._dash_versions is not None:
+            self._dash_versions.invalidate(auto_id)  # the dashboard reads the kept versions again
         if result.prune_errors:
             self.problems.failed(f"spec versions prune:{auto_id}", f"kept a version of automation {auto_id!r}, but "
                                  + "; ".join(result.prune_errors) + " (old versions stay until this works)", now)
@@ -254,7 +261,11 @@ class Plugin(indigo.PluginBase):
             self._save_pending(auto_id, now)
 
     def _include_spec(self, spec):
-        """Start watching a spec's items before the engine reads its baseline, so nothing in between is filtered."""
+        """Start watching a spec's items before the engine reads its baseline, so nothing in between is filtered. The
+        runs the engine holds are first recorded under the text they ran with: the load that follows replaces the
+        rule, and a run still going is then abandoned, which must not make it look like a run of the new text."""
+        if self._history is not None and self.store is not None:
+            self._guard("recording run history", self._record_history, self._clock())
         devices = dict(self._watch[0]) if self._watch else {}
         variables = set(self._watch[1]) if self._watch else set()
         for item in spec["when"]:
@@ -675,10 +686,15 @@ class Plugin(indigo.PluginBase):
             live.update(id(t) for t in traces)
             batch.append((auto_id, info.get("name") or auto_id, traces, texts.get(auto_id)))
         self._history.observe(loaded, utc)
-        self._history.ingest_all(batch, lambda when: self._aware_when(when, now, utc))
+        self._history.ingest_all(batch, lambda when: self._aware_when(when, now, utc), self._version_of)
         self._history.forget_except(live, set(loaded))
         if self.store.first_scan_complete:  # before then the rules are not all known, and none may be forgotten
             self._history.prune_facts(set(loaded) | set(self._devices.rules))
+
+    def _version_of(self, auto_id, text):
+        """The number of the kept version of `auto_id` with exactly this text, or None (a run is then recorded without
+        one, and shown as "version not recorded"). Never raises."""
+        return self._dash_versions.number_for(auto_id, text) if self._dash_versions is not None else None
 
     def _record_removed(self, auto_id, name, traces, now):
         """The traces of a rule the store just unloaded, before they are lost. Never raises."""
@@ -716,7 +732,7 @@ class Plugin(indigo.PluginBase):
             snapshot=snapshot, view=view, names=names, records=history.records if history else [], now=utc,
             running=running, plugin_version=self.pluginVersion, history_lost=lost,
             plugin_problems=self.problems.current(), facts=history.facts if history else {},
-            history_began=history.began if history else "")
+            history_began=history.began if history else "", versions=self._dash_versions, report=self._dash_notes)
 
     def _write_dashboard(self, now):
         document = self._dashboard_document(now, True)

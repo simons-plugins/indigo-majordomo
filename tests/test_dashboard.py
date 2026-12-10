@@ -546,14 +546,6 @@ def test_the_page_exists_and_is_self_contained():
     assert not re.search(r"<script[^>]*\bsrc=", html)
 
 
-def test_the_page_only_fetches_its_own_data_file_and_has_no_controls():
-    html = page_text()
-    assert len(re.findall(r"\bfetch\(", html)) == 1
-    assert "/static/pages/majordomo-dashboard.json" in html
-    for other in ("XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", 'method: "POST"', "<form", "<input"):
-        assert other not in html
-
-
 def test_the_page_carries_the_tags_apps_that_list_pages_read():
     html = page_text()
     assert '<meta name="indigo-page-name" content="Majordomo">' in html
@@ -766,38 +758,6 @@ def test_the_page_words_old_data_as_not_updated_and_a_clean_stop_as_stopped():
     html = page_text()
     assert "Majordomo has not updated this page since" in html and "the Indigo event log will say" in html
     assert "Majordomo is not running; this is how things stood at" in html
-
-
-def test_the_page_keeps_focus_and_open_spec_scroll_and_skips_an_unchanged_render():
-    html = page_text()
-    assert "aria-live" in html and "aria-controls" in html
-    assert "document.activeElement" in html and "scrollTop" in html and "signature" in html
-
-
-# -- review round: two tabs ----------------------------------------------------------------------------------------
-
-
-def test_recently_and_rules_are_two_tabs_with_the_right_roles_and_a_hash_to_remember_the_choice():
-    html = page_text()
-    assert 'role="tablist"' in html and html.count('role="tab"') == 2 and html.count('role="tabpanel"') == 2
-    assert "aria-selected" in html and re.search(r'role="tab"[^>]*aria-controls="panel-recently"', html)
-    assert re.search(r'role="tab"[^>]*aria-controls="panel-rules"', html)
-    assert "aria-labelledby" in html and "ArrowRight" in html and "ArrowLeft" in html
-    assert 'location.hash' in html and '"recently"' in html and '"rules"' in html and "hashchange" in html
-    assert "localStorage" not in html and "sessionStorage" not in html and "document.cookie" not in html
-
-
-def test_the_tab_bar_is_sticky_and_both_panels_show_side_by_side_on_a_wide_screen():
-    html = page_text()
-    assert "position: sticky" in html and "safe-area-inset-top" in html
-    assert "min-width: 900px" in html and "grid-template-columns: 1fr 1fr" in html
-    wide = html[html.index("@media (min-width: 900px)"):]
-    assert ".tabbar { display: none; }" in wide
-
-
-def test_the_banner_switches_to_the_rules_tab_and_highlights_the_rule():
-    html = page_text()
-    assert "function goToRule" in html and 'setTab("rules"' in html and "flash" in html
 
 
 # -- a "missed" outcome is judged from the persisted history ---------------------------------------------------------

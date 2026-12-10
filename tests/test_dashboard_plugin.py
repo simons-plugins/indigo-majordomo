@@ -13,7 +13,7 @@ import pytest
 import dashboard_files
 import plugin as plugin_module
 from test_automation_devices import add, device_rule, fire, log_rule, new_plugin, ran, start, world  # noqa: F401
-from test_plugin import PLUGIN_ID, advance, clock, read_status, variable_spec  # noqa: F401
+from test_plugin import PLUGIN_ID, advance, clock, read_status, settle, variable_spec, write_spec  # noqa: F401
 
 
 def pages(tmp_path):
@@ -38,7 +38,7 @@ def test_the_page_and_the_data_are_written_into_web_assets_at_startup(indigo, tm
     assert (pages(tmp_path) / "majordomo.html").read_bytes() == open(dashboard_files.__file__.replace(
         "Server Plugin/dashboard_files.py", "Resources/pages/majordomo.html"), "rb").read()
     doc = data(tmp_path)
-    assert doc["running"] is True and doc["version"] == 1 and doc["plugin_version"] == "2026.5.0"
+    assert doc["running"] is True and doc["version"] == 2 and doc["plugin_version"] == "2026.5.0"
     assert [r["id"] for r in doc["rules"]] == ["r"] and doc["rules"][0]["status"] == "on"
     assert sum("installed the dashboard page at http(s)://<your Indigo server>/static/pages/majordomo.html"
                in r.getMessage() for r in caplog.records) == 1
@@ -563,3 +563,73 @@ def test_a_cut_short_row_shows_the_steps_that_had_run(indigo, tmp_path, steady):
     advance(p2, steady, 3)
     row = [r for r in data(tmp_path)["recent"] if r["outcome"] == "interrupted"][0]
     assert [s["status"] for s in row["steps"]] == ["ok", "ok", "not_run", "not_run"]
+
+
+def test_a_run_records_the_kept_version_it_used_and_the_rule_carries_its_history_and_device(indigo, tmp_path, clock):
+    p = started(indigo, tmp_path, clock, files={"r": device_rule("r")})
+    fire(p, clock)
+    advance(p, clock, 3)
+    rule = data(tmp_path)["rules"][0]
+    assert rule["current_version"] == 1 and rule["runs"][0]["version"] == 1
+    assert [v["number"] for v in rule["history"]["versions"]] == [1] and rule["history"]["error"] == ""
+    assert rule["lead"] and rule["pending_change"] is None
+
+
+SLOW = [{"delay": "10m"}, {"log": "tick"}]
+
+
+def test_a_run_abandoned_by_an_apply_keeps_the_version_it_started_under(indigo, tmp_path, clock):
+    p = started(indigo, tmp_path, clock, files={"r": log_rule("r", then=SLOW)})
+    fire(p, clock)  # a run of version 1 is now waiting out its delay
+    write_spec(p, "r", log_rule("r", then=[{"delay": "10m"}, {"log": "tock"}]))
+    settle(p, clock)
+    advance(p, clock, 3)
+    rule = data(tmp_path)["rules"][0]
+    assert rule["current_version"] == 2 and [v["number"] for v in rule["history"]["versions"]] == [2, 1]
+    abandoned = [r for r in rule["runs"] if r["outcome"] == "abandoned"]
+    assert abandoned and abandoned[0]["version"] == 1  # never the version loaded when it was recorded
+
+
+def test_a_run_that_finished_just_before_the_new_text_loaded_keeps_the_old_version(indigo, tmp_path, clock):
+    p = started(indigo, tmp_path, clock, files={"r": log_rule("r")})
+    fire(p, clock)
+    write_spec(p, "r", log_rule("r", then=[{"log": "changed"}]))  # loaded in the next scan, before the next recording
+    settle(p, clock)
+    advance(p, clock, 3)
+    rule = data(tmp_path)["rules"][0]
+    assert rule["current_version"] == 2 and rule["runs"][-1]["version"] == 1
+
+
+def test_a_run_whose_version_cannot_be_known_is_recorded_as_not_recorded_not_guessed(indigo, tmp_path, clock):
+    p = started(indigo, tmp_path, clock, files={"r": log_rule("r", then=SLOW)})
+    p._dash_versions = None  # nothing can say which version is kept
+    fire(p, clock)
+    write_spec(p, "r", log_rule("r", then=[{"delay": "10m"}, {"log": "tock"}]))
+    settle(p, clock)
+    advance(p, clock, 3)
+    assert all(r["version"] == 0 for r in data(tmp_path)["rules"][0]["runs"])
+
+
+def test_an_apply_is_a_new_current_version_and_the_dashboard_reads_the_versions_again(indigo, tmp_path, clock):
+    p = started(indigo, tmp_path, clock, files={"r": log_rule("r")})
+    advance(p, clock, 3)
+    assert data(tmp_path)["rules"][0]["current_version"] == 1
+    write_spec(p, "r", log_rule("r", then=[{"log": "v2"}]))
+    settle(p, clock)
+    advance(p, clock, 3)
+    rule = data(tmp_path)["rules"][0]
+    assert rule["current_version"] == 2 and rule["history"]["versions"][0]["number"] == 2
+
+
+def test_after_a_rollback_the_current_version_is_the_new_number_and_the_previous_is_the_one_before(indigo, tmp_path,
+                                                                                                    clock):
+    one, two = log_rule("r"), log_rule("r", then=[{"log": "v2"}])
+    p = started(indigo, tmp_path, clock, files={"r": one})
+    for spec in (two, one):  # version 3 has the text of version 1
+        write_spec(p, "r", spec)
+        settle(p, clock)
+    advance(p, clock, 3)
+    rule = data(tmp_path)["rules"][0]
+    assert rule["current_version"] == 3
+    top = rule["history"]["versions"][0]
+    assert (top["number"], top["against"]) == (3, 2)

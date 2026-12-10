@@ -6,146 +6,214 @@
 <meta name="color-scheme" content="light dark">
 <meta name="indigo-page-name" content="Majordomo">
 <meta name="indigo-page-icon" content="list.bullet.clipboard">
-<meta name="indigo-page-description" content="Read-only view of your Majordomo automation rules and what they did recently">
+<meta name="indigo-page-description" content="Your Majordomo automation rules in plain English: what each does, what changed, what ran, and a switch for each rule">
 <title>Majordomo</title>
 <style>
 :root {
-  --bg: #f6f5f2; --card: #ffffff; --text: #1d1b16; --muted: #6a665c; --line: #dedbd2;
-  --on: #1f7a3d; --off: #6a665c; --waiting: #9a5b00; --problem: #b3261e;
-  --ok: #1f7a3d; --fail: #b3261e; --attn: #9a5b00; --accent: #2b5bb8; --pill-bg: #efede6;
-  --warn-bg: #fff3d6; --warn-line: #e3c36b; --bad-bg: #fde7e4; --bad-line: #e8a39d;
+  --bg:#f6f5f2; --card:#ffffff; --text:#1d1b16; --muted:#6a665c; --line:#dedbd2;
+  --on:#1f7a3d; --off:#6a665c; --waiting:#9a5b00; --problem:#b3261e;
+  --accent:#2b5bb8; --pill-bg:#efede6; --chip:#efede6;
+  --warn-bg:#fff3d6; --warn-line:#e3c36b; --bad-bg:#fde7e4; --bad-line:#e8a39d;
+  --add-bg:#dcf2e2; --add-ink:#14602f; --del-bg:#fde3e0; --del-ink:#9b1c14;
+  --shadow:0 1px 3px rgba(0,0,0,.08);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #15140f; --card: #1f1d17; --text: #ece9df; --muted: #a29d90; --line: #373429;
-    --on: #6fcf8d; --off: #a29d90; --waiting: #e8b04a; --problem: #ff8a80;
-    --ok: #6fcf8d; --fail: #ff8a80; --attn: #e8b04a; --accent: #8ab4ff; --pill-bg: #2b2920;
-    --warn-bg: #3a2f12; --warn-line: #6b5520; --bad-bg: #3d1d1a; --bad-line: #7a3a35;
+    --bg:#15140f; --card:#1f1d17; --text:#ece9df; --muted:#a29d90; --line:#373429;
+    --on:#6fcf8d; --off:#a29d90; --waiting:#e8b04a; --problem:#ff8a80;
+    --accent:#8ab4ff; --pill-bg:#2b2920; --chip:#2b2920;
+    --warn-bg:#3a2f12; --warn-line:#6b5520; --bad-bg:#3d1d1a; --bad-line:#7a3a35;
+    --add-bg:#163524; --add-ink:#8fe3ae; --del-bg:#3d1b1a; --del-ink:#ffa39c;
+    --shadow:0 1px 3px rgba(0,0,0,.4);
   }
 }
-* { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
-body {
-  margin: 0; background: var(--bg); color: var(--text);
-  font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-}
-main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px;
-  padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(48px, env(safe-area-inset-bottom));
-  padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
-header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-h1 { font-size: 1.6rem; margin: 0; }
-h2 { font-size: .8rem; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
-.panel-h { display: none; }
-.clock { color: var(--muted); font-size: .95rem; }
-.headline { color: var(--muted); margin: 2px 0 12px; }
-.notice { border: 1px solid var(--warn-line); background: var(--warn-bg); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
-.notice.bad { border-color: var(--bad-line); background: var(--bad-bg); }
-button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
-.banner { display: flex; width: 100%; align-items: center; justify-content: space-between; min-height: 48px;
-  border: 1px solid var(--warn-line); background: var(--warn-bg); border-radius: 10px; padding: 8px 12px; margin: 6px 0; }
-.banner.problem { border-color: var(--bad-line); background: var(--bad-bg); }
-.banner .go { font-size: 1.3rem; color: var(--muted); }
-.plugin-problems { margin: 0 0 8px; padding-left: 20px; }
-.tabbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; display: flex; gap: 4px; padding: 6px 0;
-  margin: 10px 0 12px; background: var(--bg); }
-.tab { flex: 1 1 0; min-height: 48px; text-align: center; border: 1px solid var(--line); background: var(--card);
-  border-radius: 10px; font-weight: 600; color: var(--muted); }
-.tab[aria-selected="true"] { color: var(--text); border-color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
-.tab .count { font-weight: 400; margin-left: 4px; }
-.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-body:not(.t-rules) #panel-rules { display: none; }
-body.t-rules #panel-recently { display: none; }
-ul.list { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-ul.list > li { border-top: 1px solid var(--line); }
-ul.list > li:first-child { border-top: 0; }
-li.divider { height: 0; border-top: 2px solid var(--line) !important; }
-[data-rule] { scroll-margin-top: 80px; }
-.flash { outline: 3px solid var(--accent); outline-offset: -3px; }
-.rowbtn { display: flex; width: 100%; gap: 12px; align-items: flex-start; min-height: 56px; padding: 10px 12px; }
-.rowbtn:focus-visible, .banner:focus-visible, .more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.time { flex: 0 0 4.2em; color: var(--muted); font-variant-numeric: tabular-nums; font-size: .95rem; padding-top: 1px; }
-.main { flex: 1 1 auto; min-width: 0; }
-.title { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
-.sub { display: block; color: var(--muted); font-size: .95rem; overflow-wrap: anywhere; }
-.chev { flex: 0 0 auto; color: var(--muted); font-size: 1.2rem; transition: transform .15s; }
-[aria-expanded="true"] .chev { transform: rotate(90deg); }
-.k-ran .sub .mark { color: var(--ok); } .k-failed .sub .mark { color: var(--fail); } .k-attention .sub .mark { color: var(--attn); }
-.k-nothing { opacity: .62; }
-.k-failed .sub { color: var(--fail); }
-.pill { flex: 0 0 auto; font-size: .8rem; font-weight: 700; border-radius: 999px; padding: 1px 9px; background: var(--pill-bg); border: 1px solid currentColor; align-self: flex-start; }
-.s-on { color: var(--on); } .s-off { color: var(--off); } .s-waiting { color: var(--waiting); }
-.s-problem { color: var(--problem); }
-.detail { padding: 2px 12px 14px 12px; border-top: 1px dashed var(--line); font-size: .95rem; }
-.detail h3 { font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 12px 0 4px; }
-.detail ul, .detail ol { margin: 0; padding-left: 22px; }
-.detail li { margin: 2px 0; overflow-wrap: anywhere; }
-.cond { list-style: none; padding-left: 0 !important; }
-.v { font-weight: 700; } .v-true { color: var(--ok); } .v-false { color: var(--muted); } .v-unknown { color: var(--attn); }
-.st-failed { color: var(--fail); font-weight: 600; } .st-not_run { color: var(--muted); }
-pre.spec { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow: auto; max-height: 360px; font-size: .82rem; margin: 4px 0 0; white-space: pre; }
-.nested { margin-top: 6px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
-.more { display: block; width: 100%; min-height: 48px; margin-top: 8px; color: var(--accent); text-align: center; font-weight: 600; }
-.empty { color: var(--muted); padding: 20px 12px; text-align: center; }
-.small { color: var(--muted); font-size: .85rem; }
-@media (min-width: 900px) {
-  main { max-width: 1280px; }
-  .tabbar { display: none; }
-  .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
-  body #panel-recently, body #panel-rules, body.t-rules #panel-recently, body:not(.t-rules) #panel-rules { display: block; }
-  .panel-h { display: block; margin-top: 4px; }
+* { box-sizing:border-box; }
+html { -webkit-text-size-adjust:100%; }
+body { margin:0; background:var(--bg); color:var(--text);
+  font:17px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif; -webkit-font-smoothing:antialiased; }
+main { max-width:720px; margin:0 auto; padding:16px 16px 48px;
+  padding-top:max(16px,env(safe-area-inset-top)); padding-bottom:max(48px,env(safe-area-inset-bottom));
+  padding-left:max(16px,env(safe-area-inset-left)); padding-right:max(16px,env(safe-area-inset-right)); }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; text-align:left; cursor:pointer; }
+button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:8px; }
+header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+h1.page { font-size:28px; margin:0; letter-spacing:-.02em; }
+.clock,.small { color:var(--muted); font-size:.85rem; }
+.headline { color:var(--muted); margin:2px 0 10px; font-size:.95rem; }
+h2.h { font-size:.8rem; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:0 0 8px; font-weight:600; }
+
+.notice { border:1px solid var(--warn-line); background:var(--warn-bg); border-radius:10px; padding:10px 12px; margin:8px 0; }
+.notice.bad { border-color:var(--bad-line); background:var(--bad-bg); }
+.plugin-problems { margin:6px 0 0; padding-left:20px; }
+
+.banner { display:flex; width:100%; align-items:center; justify-content:space-between; gap:10px; min-height:52px;
+  border:2px solid var(--waiting); background:var(--warn-bg); border-radius:12px; padding:10px 14px; margin:0 0 10px; font-weight:600; }
+.banner .go { font-size:1.3rem; color:var(--muted); }
+.banner.problem { border-color:var(--problem); background:var(--bad-bg); }
+
+.app[data-view="list"] #detail, .app[data-view="detail"] #listpane { display:none; }
+.grp { margin-bottom:18px; }
+ul.list { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; box-shadow:var(--shadow); }
+ul.list>li { border-top:1px solid var(--line); }
+ul.list>li:first-child { border-top:0; }
+.rowbtn { display:flex; width:100%; gap:12px; align-items:center; min-height:60px; padding:10px 14px; position:relative; }
+.rowbtn .main { flex:1 1 auto; min-width:0; }
+.rowbtn .nm { display:block; font-weight:600; overflow-wrap:anywhere; }
+.rowbtn .sub { display:block; color:var(--muted); font-size:.92rem; overflow-wrap:anywhere; }
+.chev { color:var(--muted); font-size:1.2rem; }
+.rowbtn[aria-current="true"] { background:var(--pill-bg); box-shadow:inset 4px 0 0 var(--accent); }
+.rowbtn.s-waiting { background:var(--warn-bg); box-shadow:inset 4px 0 0 var(--waiting); }
+.rowbtn.s-problem { background:var(--bad-bg); box-shadow:inset 4px 0 0 var(--problem); }
+.rowbtn.s-waiting[aria-current="true"],.rowbtn.s-problem[aria-current="true"] { outline:2px solid var(--accent); outline-offset:-2px; }
+.pill { display:inline-block; flex:0 0 auto; font-size:.8rem; font-weight:700; border-radius:999px; padding:1px 10px; background:var(--pill-bg); border:1px solid currentColor; white-space:nowrap; }
+.s-on { color:var(--on); } .s-off { color:var(--off); } .s-waiting { color:var(--waiting); } .s-problem { color:var(--problem); }
+.pill.s-waiting { background:var(--waiting); color:var(--card); border-color:var(--waiting); }
+.pill.s-problem { background:var(--problem); color:var(--card); border-color:var(--problem); }
+.pill.k-ran { color:var(--on); } .pill.k-attention { color:var(--waiting); } .pill.k-failed { color:var(--problem); } .pill.k-nothing { color:var(--off); }
+.rowbtn.s-on,.rowbtn.s-off,.rowbtn.s-waiting,.rowbtn.s-problem { color:var(--text); }
+.rowbtn .pill { align-self:flex-start; margin-top:2px; }
+
+.back { display:inline-flex; align-items:center; min-height:44px; color:var(--accent); font-weight:600; margin-bottom:2px; }
+h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4px; overflow-wrap:anywhere; }
+.idline { color:var(--muted); font:.8rem ui-monospace,SFMono-Regular,Menlo,monospace; margin-bottom:10px; }
+.statusline { display:block; line-height:1.5; color:var(--muted); font-size:.95rem; margin-bottom:14px; }
+.statusline .pill { margin-right:8px; }
+.statusline>span+span::before { content:' '; }
+.statusline b { color:var(--text); font-weight:600; }
+.lead { font-size:1.22rem; line-height:1.4; margin:0 0 8px; overflow-wrap:anywhere; }
+.alert { border:2px solid var(--waiting); background:var(--warn-bg); border-radius:14px; padding:14px 16px; margin:0 0 16px; }
+.alert h2.h { color:var(--waiting); }
+.alert .how { font-weight:600; margin:0 0 12px; }
+.alert.bad { border-color:var(--problem); background:var(--bad-bg); }
+.alert.bad h2.h { color:var(--problem); }
+.alert .btn { margin-top:14px; }
+.tabbar { position:sticky; top:env(safe-area-inset-top,0px); z-index:5; display:flex; gap:4px; padding:6px 0; margin:6px 0 12px; background:var(--bg); }
+.tab { flex:1 1 0; min-height:48px; text-align:center; border:1px solid var(--line); background:var(--card); border-radius:10px; font-weight:600; color:var(--muted); }
+.tab[aria-selected="true"] { color:var(--text); border-color:var(--accent); box-shadow:inset 0 -3px 0 var(--accent); }
+
+.flow { display:flex; flex-direction:column; }
+.block { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; box-shadow:var(--shadow); }
+.block ul,.block ol { margin:0; padding:0; list-style:none; }
+.block li { padding:8px 0; border-top:1px solid var(--line); font-size:1.12rem; line-height:1.4; overflow-wrap:anywhere; }
+.block li:first-child { border-top:0; padding-top:0; }
+.block li:last-child { padding-bottom:0; }
+.block ol { counter-reset:s; } .block ol li { counter-increment:s; display:flex; gap:10px; }
+.block ol li::before { content:counter(s); flex:0 0 1.6em; height:1.6em; margin-top:.1em; border-radius:50%; background:var(--pill-bg); color:var(--muted); font-size:.8rem; font-weight:700; display:grid; place-items:center; }
+.block ol li>span { min-width:0; }
+.hint { color:var(--muted); font-size:.85rem; margin:8px 0 0; }
+.link { align-self:center; width:2px; height:18px; background:var(--line); position:relative; margin:0; }
+.link::after { content:""; position:absolute; bottom:-2px; left:-4px; border:5px solid transparent; border-top:7px solid var(--line); border-bottom:0; }
+.sec { margin-top:22px; }
+.more { display:block; width:100%; min-height:48px; margin-top:6px; color:var(--accent); text-align:center; font-weight:600; }
+.empty { color:var(--muted); padding:16px 4px; }
+
+.run { padding:12px 14px; }
+.run .rt { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.run .when { font-weight:600; }
+.run .s { margin:4px 0 0; overflow-wrap:anywhere; }
+.run .m { color:var(--muted); font-size:.88rem; margin-top:2px; overflow-wrap:anywhere; }
+.run dl { display:grid; grid-template-columns:6rem minmax(0,1fr); gap:6px 10px; margin:10px 0 0; font-size:.95rem; }
+.run dt { color:var(--muted); } .run dd { margin:0; overflow-wrap:anywhere; } .run ol,.run ul { margin:0; padding-left:1.2rem; }
+.run li { margin:2px 0; }
+.v-true { color:var(--on); font-weight:700; } .v-false { color:var(--problem); font-weight:700; } .v-unknown { color:var(--waiting); font-weight:700; }
+.st-failed { color:var(--problem); font-weight:700; } .st-not_run { color:var(--muted); }
+
+.vbtn { display:block; width:100%; padding:10px 14px; min-height:56px; }
+.vbtn[aria-pressed="true"] { background:var(--pill-bg); box-shadow:inset 4px 0 0 var(--accent); }
+.vbtn .top { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.vbtn .n { font-weight:700; } .vbtn .w { color:var(--muted); font-size:.85rem; } .vbtn .why { margin-top:2px; font-size:.95rem; overflow-wrap:anywhere; }
+.src { font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; border-radius:5px; padding:1px 7px; border:1px solid currentColor; color:var(--muted); }
+.src-apply { color:var(--accent); } .src-file { color:var(--waiting); } .src-rollback { color:var(--off); }
+.diff { font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; border:1px solid var(--line); border-radius:10px; overflow:auto; background:var(--card); }
+.dl { display:block; white-space:pre; padding:0 12px 0 8px; min-width:max-content; }
+.dl.a { background:var(--add-bg); color:var(--add-ink); } .dl.d { background:var(--del-bg); color:var(--del-ink); }
+.dl.c { color:var(--muted); } .dl.g { color:var(--muted); font-style:italic; background:var(--pill-bg); }
+.dl i { font-style:normal; display:inline-block; width:1.6em; }
+
+.statusrow { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:flex-start; margin-bottom:14px; }
+.statusrow .stcol { flex:1 1 280px; min-width:0; }
+.statusrow .statusline { margin-bottom:6px; }
+.swbox { flex:1 1 100%; }
+.swnote { color:var(--muted); font-size:.85rem; margin:6px 0 0; overflow-wrap:anywhere; }
+.btn { display:inline-block; min-height:48px; padding:10px 20px; border-radius:12px; font-weight:700; text-align:center; border:1px solid var(--line); background:var(--card); }
+.btn-1 { background:var(--accent); border-color:var(--accent); color:var(--bg); }
+.btn-2 { border-color:var(--accent); color:var(--accent); }
+.btn:disabled { opacity:.5; cursor:default; }
+.swbox .btn { width:100%; }
+.big { width:100%; min-height:54px; font-size:1.05rem; }
+.pendline { margin:10px 0 0; color:var(--accent); font-weight:600; }
+.pendline.bad { color:var(--problem); }
+.swbox .pendline { margin-top:6px; }
+.author { margin:0 0 16px; }
+.author p { margin:0 0 2px; color:var(--muted); font-size:.95rem; overflow-wrap:anywhere; }
+.author .small { font-size:.78rem; }
+.author h2.h { margin-bottom:2px; text-transform:none; letter-spacing:.02em; font-size:.8rem; }
+.scrim { position:fixed; inset:0; background:rgba(0,0,0,.5); display:flex; align-items:flex-end; justify-content:center; z-index:20; }
+.sheet { background:var(--card); border:1px solid var(--line); width:100%; max-width:520px; border-radius:18px 18px 0 0; padding:20px 18px; padding-bottom:max(20px,env(safe-area-inset-bottom)); }
+.sheet h2 { margin:0 0 10px; font-size:1.25rem; overflow-wrap:anywhere; }
+.sheet p { margin:0 0 8px; }
+.quote { border-left:3px solid var(--line); padding-left:12px; font-size:1.05rem; margin:0 0 16px !important; overflow-wrap:anywhere; }
+.sheetbtns { display:flex; gap:10px; }
+.sheetbtns .btn { flex:1; }
+@media (min-width:700px) { .scrim { align-items:center; } .sheet { border-radius:18px; } .swbox { flex:0 0 auto; } .swbox .btn { width:auto; min-width:170px; } .alert .btn.big { width:auto; min-width:260px; } }
+@media (min-width:900px) {
+  main { max-width:1280px; }
+  .app { display:grid; grid-template-columns:340px minmax(0,1fr); gap:28px; align-items:start; }
+  .app[data-view] #detail, .app[data-view] #listpane { display:block; }
+  #listpane { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow-y:auto; }
+  .back { display:none; }
+  #detail { max-width:780px; }
 }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <h1>Majordomo</h1>
-    <span class="clock" id="clock"></span>
-  </header>
+  <header><h1 class="page">Majordomo</h1><span class="clock" id="clock"></span></header>
   <div class="headline" id="headline"></div>
   <div id="notices" aria-live="polite"></div>
   <div id="banners"></div>
-  <div class="tabbar" role="tablist" aria-label="Majordomo views" id="tabs">
-    <button class="tab" role="tab" type="button" id="tab-recently" aria-selected="true" aria-controls="panel-recently" tabindex="0">Recently</button>
-    <button class="tab" role="tab" type="button" id="tab-rules" aria-selected="false" aria-controls="panel-rules" tabindex="-1">Rules<span class="count" id="rules-count"></span></button>
-  </div>
-  <div class="panels">
-    <section role="tabpanel" id="panel-recently" aria-labelledby="tab-recently">
-      <h2 class="panel-h">RECENTLY</h2>
-      <div id="recent"></div>
-    </section>
-    <section role="tabpanel" id="panel-rules" aria-labelledby="tab-rules">
-      <h2 class="panel-h">RULES</h2>
-      <div id="rules"></div>
-    </section>
+  <div class="app" id="app" data-view="list">
+    <nav id="listpane" aria-label="Rules"></nav>
+    <section id="detail" aria-label="Rule"></section>
   </div>
   <p class="small" id="foot"></p>
 </main>
+<div id="modal"></div>
 <script>
 "use strict";
 (function () {
-  // Read-only: the only request this page makes is a GET of its data file, which the plugin writes.
+  // The page makes two kinds of request. A GET of its data file, which the plugin writes. And, only when a person
+  // presses a switch (ADR-0010), one POST to Indigo's own command API to switch a rule's own Indigo device on or off.
   var DATA_URL = "/static/pages/majordomo-dashboard.json";
-  var POLL_MS = 5000, TIMEOUT_MS = 8000, STALE_SECONDS = 65, FIRST_ROWS = 8, MORE_ROWS = 10, FLASH_MS = 1800;
-  var SUPPORTED_VERSION = 1;
-  var TABS = ["recently", "rules"];
-  var STATUS_CLASS = { on: "s-on", off: "s-off", waiting: "s-waiting", problem: "s-problem" };
-  var KIND_CLASS = { ran: "k-ran", nothing: "k-nothing", failed: "k-failed", attention: "k-attention" };
-  var KIND_MARK = { ran: "✓", nothing: "–", failed: "✗", attention: "!" };
-  var VERDICT_CLASS = { "true": "v-true", "false": "v-false", "unknown": "v-unknown" };
+  var COMMAND_URL = "/v2/api/command";
+  var COMMANDS = { on: "indigo.device.turnOn", off: "indigo.device.turnOff" };
+  var POLL_MS = 5000, TIMEOUT_MS = 8000, STALE_SECONDS = 65, SWITCH_WAIT_MS = 60000, SWITCH_TIMEOUT_MS = 15000;
+  var SUPPORTED_VERSION = 2;
+  var STATUS = { on: "On", off: "Off", waiting: "Waiting", problem: "Problem" };
+  var STATUS_TEXT = {
+    on: "Runs when one of its starts fires and its checks pass.",
+    off: "Its starts are ignored until its Indigo device is switched on.",
+    waiting: "New or changed. It will not run until you switch it on."
+  };
+  var KIND_WORD = { ran: "Ran", nothing: "Checked", failed: "Failed", attention: "Note" };
+  var SOURCE_WORD = { apply: "Written by an agent", file: "Edited by hand", rollback: "Rolled back" };
+  var SENDING_TEXT = "Sending to Indigo…";
+  var PENDING_TEXT = "Sent to Indigo. Waiting for the plugin to confirm.";
 
   var data = null;          // the last good data
   var loadedAt = null;      // when the page last loaded good data
   var lastError = "";       // why the latest load failed, or ""
   var serverNow = null;     // {server: ms, local: ms} from the response's Date header
-  var expanded = Object.create(null);
-  var shownRecent = FIRST_ROWS;
-  var signature = null;     // what the lists were last built from (the data without its time, and the day)
   var noticeKey = null;
-  var tab = parseHash();
-  var scrollByTab = { recently: 0, rules: 0 };
-  var pollTimer = null, abortTimer = null, inflight = false, panelCount = 0;
-  var ruleRefs = {};
+  var signature = null;     // what the panes were last built from
+  var pollTimer = null, abortTimer = null, inflight = false;
+  var route = parseHash();  // {id, tab}
+  var selVer = 0;           // the version shown in the History view (0 is the newest)
+  var pending = Object.create(null);   // rule id -> {to, from, phase, sentAt, error}
+  var confirm = null;       // the open confirm step: {id, opener, sig, changed}
+  var confirmNotice = "";   // why a confirm step was closed without sending, shown as a notice
+  var drawError = "";       // set when the page itself failed to draw: a problem in the page, not in the plugin
+  var dropped = 0;          // entries in the data this page could not use
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -160,6 +228,20 @@ pre.spec { background: var(--bg); border: 1px solid var(--line); border-radius: 
   function text(value) { return document.createTextNode(value); }
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
   function $(id) { return document.getElementById(id); }
+  function button(cls, label, key) {
+    var b = el("button", cls, label);
+    b.type = "button";
+    if (key) b.setAttribute("data-key", key);
+    return b;
+  }
+  function byKey(key) {         // by comparing the attribute: an id never has to be escaped into a selector
+    var nodes = document.querySelectorAll("[data-key]");
+    for (var i = 0; i < nodes.length; i++) if (nodes[i].getAttribute("data-key") === key) return nodes[i];
+    return null;
+  }
+  function isObj(x) { return !!x && typeof x === "object" && !Array.isArray(x); }
+  function capital(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
 
   // -- times, in the browser's own zone --------------------------------------
   function parse(iso) {
@@ -180,7 +262,7 @@ pre.spec { background: var(--bg); border: 1px solid var(--line); border-radius: 
   }
   function whenShort(iso) {      // "16:00", "yesterday 16:00", "5 Dec 16:00"
     var d = parse(iso);
-    if (!d) return "?";
+    if (!d) return "time not in the data";
     return dayDiff(d) === 0 ? hhmm(d) : dateWord(d) + " " + hhmm(d);
   }
   function whenLong(iso) {       // "16:00 today", "16:00 yesterday", "16:00 on 5 Dec"
@@ -193,253 +275,119 @@ pre.spec { background: var(--bg); border: 1px solid var(--line); border-radius: 
     return serverNow ? serverNow.server + (Date.now() - serverNow.local) : Date.now();
   }
 
-  // -- the tabs ----------------------------------------------------------------
+  // -- the address: #rule/<id>, #rule/<id>/runs, #rule/<id>/history ---------------
   function parseHash() {
-    var name = (location.hash || "").replace(/^#/, "");
-    return TABS.indexOf(name) >= 0 ? name : "recently";
+    var m = /^#rule\/([^\/]+)(?:\/(runs|history))?$/.exec(location.hash || "");
+    if (!m) return { id: "", tab: "rule" };
+    var id;
+    try { id = decodeURIComponent(m[1]); } catch (e) { return { id: "", tab: "rule" }; }
+    return { id: id, tab: m[2] || "rule" };
   }
-  function applyTab() {
-    document.body.classList.toggle("t-rules", tab === "rules");
-    TABS.forEach(function (name) {
-      var button = $("tab-" + name), on = name === tab;
-      button.setAttribute("aria-selected", on ? "true" : "false");
-      button.setAttribute("tabindex", on ? "0" : "-1");
-    });
+  function hashFor(id, tab) {
+    return id ? "#rule/" + encodeURIComponent(id) + (tab && tab !== "rule" ? "/" + tab : "") : "";
   }
-  function setTab(name, remember) {
-    if (name === tab) return;
-    scrollByTab[tab] = window.pageYOffset;
-    tab = name;
-    applyTab();
-    if (remember && parseHash() !== name) location.hash = name;   // a history entry, so back and forward work
-    window.scrollTo(0, scrollByTab[name] || 0);
+  function go(id, tab) {         // a history entry, so back and forward work
+    var next = hashFor(id, tab);
+    if (next === (location.hash || "")) { route = { id: id || "", tab: tab || "rule" }; render(true); return; }
+    if (next) location.hash = next;
+    else { history.pushState(null, "", location.pathname + location.search); onRoute(); }
   }
-  window.addEventListener("hashchange", function () { setTab(parseHash(), false); });
-  TABS.forEach(function (name, index) {
-    var button = $("tab-" + name);
-    button.addEventListener("click", function () { setTab(name, true); });
-    button.addEventListener("keydown", function (event) {
-      var to = null;
-      if (event.key === "ArrowRight") to = (index + 1) % TABS.length;
-      else if (event.key === "ArrowLeft") to = (index + TABS.length - 1) % TABS.length;
-      else if (event.key === "Home") to = 0;
-      else if (event.key === "End") to = TABS.length - 1;
-      if (to === null) return;
-      event.preventDefault();
-      setTab(TABS[to], true);
-      $("tab-" + TABS[to]).focus();
-    });
-  });
+  function onRoute() {
+    var next = parseHash();
+    if (next.id !== route.id) { selVer = 0; confirmNotice = ""; }
+    route = next;
+    render(true);
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener("hashchange", onRoute);
+  window.addEventListener("popstate", onRoute);
 
-  // -- rendering the lists -----------------------------------------------------
-  function makeToggle(button, key, panel) {
-    panel.id = "detail-" + (++panelCount);
-    button.setAttribute("aria-controls", panel.id);
-    button.setAttribute("data-key", key);
-    button.setAttribute("aria-expanded", expanded[key] ? "true" : "false");
-    panel.hidden = !expanded[key];
-    button.addEventListener("click", function () {
-      expanded[key] = !expanded[key];
-      if (!expanded[key]) delete expanded[key];
-      button.setAttribute("aria-expanded", expanded[key] ? "true" : "false");
-      panel.hidden = !expanded[key];
-    });
+  // -- finding things in the data -------------------------------------------------
+  function ruleById(id) {
+    var list = (data && data.rules) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
   }
-
-  function conditionsList(items) {
-    var ul = el("ul", "cond");
-    items.forEach(function (c) {
-      var li = el("li");
-      li.style.marginLeft = (Math.min(c.depth || 0, 6) * 14) + "px";
-      if (c.verdict) li.appendChild(el("span", "v " + (VERDICT_CLASS[c.verdict] || ""), c.verdict));
-      li.appendChild(text(c.verdict ? " – " + c.text : c.text));
-      if (c.reason) li.appendChild(el("span", "sub", c.reason));
-      ul.appendChild(li);
-    });
-    return ul;
-  }
-
-  function stepsList(items) {
-    var ol = el("ol");
-    items.forEach(function (s) {
-      var li = el("li");
-      li.appendChild(text(s.text + " – "));
-      var word = s.status === "ok" ? "done" : s.status === "failed" ? "failed" + (s.error ? ": " + s.error : "") : "not run";
-      li.appendChild(el("span", s.status === "failed" ? "st-failed" : s.status === "not_run" ? "st-not_run" : "", word));
-      ol.appendChild(li);
-    });
-    return ol;
-  }
-
-  function runRow(row, key, showRule) {
-    var li = el("li", KIND_CLASS[row.kind] || "k-attention");
-    var button = el("button", "rowbtn");
-    button.type = "button";
-    var main = el("span", "main");
-    var title = el("span", "title");
-    var mark = el("span", "mark", (KIND_MARK[row.kind] || "!") + " ");
-    if (showRule) {   // "Recently": the rule's name, then what happened
-      title.textContent = row.rule_name;
-      add(main, title, add(el("span", "sub"), mark, text(row.text)));
-    } else {          // under a rule: just what happened
-      add(title, mark, text(row.text));
-      main.appendChild(title);
-    }
-    if (row.count > 1) main.appendChild(el("span", "sub", whenShort(row.first_when) + " to " + whenShort(row.when)));
-    add(button, el("span", "time", whenShort(row.when)), main, el("span", "chev", "›"));
-    var panel = el("div", "detail");
-    if (row.trigger) add(panel, el("h3", null, "Set off by"), el("div", null, row.trigger));
-    if (row.conditions && row.conditions.length) add(panel, el("h3", null, "Conditions"), conditionsList(row.conditions));
-    if (row.steps && row.steps.length) add(panel, el("h3", null, "Steps"), stepsList(row.steps));
-    if (row.detail) add(panel, el("h3", null, "Note"), el("div", null, row.detail));
-    if (row.count > 1) add(panel, el("div", "small", "Showing the latest of " + row.count + "."));
-    makeToggle(button, key, panel);
-    add(li, button, panel);
-    return li;
-  }
-
-  function lastLine(rule) {
-    if (rule.last_run) {
-      return "Last ran " + whenLong(rule.last_run.when) + " · " + (rule.last_run.result === "ok" ? "✓" : "✗");
-    }
-    if (rule.last_check) return "Checked " + whenLong(rule.last_check.when) + " · did nothing";
-    return "Has not run since " + (rule.tracked_since ? whenLong(rule.tracked_since) : "it was loaded");
-  }
-
-  function listOf(items, ordered) {
-    var list = el(ordered ? "ol" : "ul");
-    items.forEach(function (t) { list.appendChild(el("li", null, t)); });
-    return list;
-  }
-
-  function ruleRow(rule) {
-    var li = el("li");
-    li.setAttribute("data-rule", rule.id);
-    var button = el("button", "rowbtn");
-    button.type = "button";
-    var main = el("span", "main");
-    var title = el("span", "title");
-    add(title, el("span", null, rule.name), el("span", "pill " + (STATUS_CLASS[rule.status] || "s-off"), rule.status));
-    add(main, title);
-    if (rule.problem) main.appendChild(el("span", "sub", rule.problem));
-    if (rule.summary) main.appendChild(el("span", "sub", rule.summary));
-    main.appendChild(el("span", "sub", lastLine(rule)));
-    add(button, main, el("span", "chev", "›"));
-    var panel = el("div", "detail");
-    var d = rule.description || {};
-    if (d.when && d.when.length) add(panel, el("h3", null, "When"), listOf(d.when));
-    if (d.only_if && d.only_if.length) add(panel, el("h3", null, "Only if"), listOf(d.only_if));
-    if (d.steps && d.steps.length) add(panel, el("h3", null, "Then"), listOf(d.steps, true));
-    if (rule.description_note) panel.appendChild(el("div", "small", rule.description_note));
-    if (rule.last_failure) {
-      add(panel, el("h3", null, "Last failure"), el("div", null, whenLong(rule.last_failure.when)));
-    }
-    if (rule.runs && rule.runs.length) {
-      var nested = el("ul", "nested");
-      rule.runs.forEach(function (r) { nested.appendChild(runRow(r, "rule:" + rule.id + ":" + r.id, false)); });
-      add(panel, el("h3", null, "Last few runs"), nested);
-    }
-    if (rule.runs_note) panel.appendChild(el("div", "small", rule.runs_note));
-    add(panel, el("h3", null, "Spec file as loaded"));
-    if (rule.spec) {
-      var pre = el("pre", "spec", rule.spec);
-      pre.setAttribute("data-spec", rule.id);
-      panel.appendChild(pre);
-    } else {
-      panel.appendChild(el("div", null, rule.spec_note || "No spec file is loaded."));
-    }
-    if (rule.spec && rule.spec_note) panel.appendChild(el("div", "small", rule.spec_note));
-    makeToggle(button, "rule:" + rule.id, panel);
-    add(li, button, panel);
-    ruleRefs[rule.id] = li;
-    return li;
-  }
-
-  // The lists are rebuilt only when the data (apart from its time) or the day changed. Focus, the scroll position of
-  // the page and of each open spec block are put back.
-  function renderLists() {
-    var scroll = window.pageYOffset, focused = null, specs = {};
-    var active = document.activeElement;
-    if (active && active.getAttribute) focused = active.getAttribute("data-key");
-    Array.prototype.forEach.call(document.querySelectorAll("pre.spec"), function (pre) {
-      specs[pre.getAttribute("data-spec")] = [pre.scrollTop, pre.scrollLeft];
-    });
-    var banners = $("banners"), recent = $("recent"), rules = $("rules");
-    clear(banners); clear(recent); clear(rules);
-    ruleRefs = {};
-    if (!data) return;
-    var stopped = isStopped();
-    (data.attention || []).forEach(function (a) {
-      if (a.kind === "plugin") {
-        var box = el("div", "notice");
-        add(box, el("strong", null, a.text));
-        var ul = el("ul", "plugin-problems");
-        (data.plugin_problems || []).forEach(function (p) { ul.appendChild(el("li", null, p.message)); });
-        add(box, ul);
-        banners.appendChild(box);
-        return;
-      }
-      var b = el("button", "banner " + (a.kind === "problem" ? "problem" : ""));
-      b.type = "button";
-      add(b, el("span", null, "⚠ " + a.text), el("span", "go", "›"));
-      b.addEventListener("click", function () { goToRule(a.rule_id); });
-      banners.appendChild(b);
-    });
-    var rows = data.recent || [], ruleList = data.rules || [];
-    if (!rows.length && !ruleList.length && !stopped) {
-      add(recent, el("div", "empty", "No rules yet. Ask your AI assistant to write one, or put a rule file in the automations folder."));
-    } else {
-      var list = el("ul", "list");
-      if (!rows.length) list.appendChild(el("li", "empty", "Nothing has run since the history began."));
-      rows.slice(0, shownRecent).forEach(function (r) { list.appendChild(runRow(r, "recent:" + r.id, true)); });
-      recent.appendChild(list);
-      if (rows.length > shownRecent) {
-        var more = el("button", "more", "Show earlier");
-        more.type = "button";
-        more.setAttribute("data-key", "more");
-        more.addEventListener("click", function () { shownRecent += MORE_ROWS; signature = null; render(); });
-        recent.appendChild(more);
-      }
-      var rlist = el("ul", "list");
-      if (!ruleList.length) rlist.appendChild(el("li", "empty", "No rules are loaded."));
-      var divided = false, sawNotRunning = false;
-      ruleList.forEach(function (r) {
-        if (r.status !== "on") sawNotRunning = true;
-        else if (sawNotRunning && !divided) { rlist.appendChild(el("li", "divider")); divided = true; }
-        rlist.appendChild(ruleRow(r));
-      });
-      rules.appendChild(rlist);
-    }
-    $("foot").textContent = data.plugin_version ? "Majordomo " + data.plugin_version + " · read-only" : "";
-    window.scrollTo(0, scroll);
-    Array.prototype.forEach.call(document.querySelectorAll("pre.spec"), function (pre) {
-      var at = specs[pre.getAttribute("data-spec")];
-      if (at) { pre.scrollTop = at[0]; pre.scrollLeft = at[1]; }
-    });
-    if (focused) {
-      Array.prototype.forEach.call(document.querySelectorAll("[data-key]"), function (node) {
-        if (node.getAttribute("data-key") === focused) node.focus({ preventScroll: true });
-      });
-    }
-  }
-
   function isStopped() {
     if (!data) return false;
     var written = parse(data.written_at);
     return data.running === false || !written || (nowMs() - written.getTime()) / 1000 > STALE_SECONDS;
   }
 
-  // The header, the count line, the notices and the tab labels change with every load and every few seconds of age.
+  function pill(status) { return el("span", "pill s-" + status, STATUS[status] || status); }
+
+  // -- the list -----------------------------------------------------------------------
+  function ruleRow(rule) {
+    var li = el("li");
+    var b = button("rowbtn s-" + rule.status, null, "row:" + rule.id);
+    if (rule.id === route.id) b.setAttribute("aria-current", "true");
+    var main = el("span", "main");
+    add(main, el("span", "nm", rule.name));
+    var sub = rule.status === "problem" && rule.problem ? rule.problem : capital(rule.trigger_summary || rule.summary || "");
+    if (sub) main.appendChild(el("span", "sub", sub));
+    add(b, main, pill(rule.status), el("span", "chev", "›"));
+    b.querySelector(".chev").setAttribute("aria-hidden", "true");
+    b.addEventListener("click", function () { go(rule.id, "rule"); });
+    return add(li, b);
+  }
+  function group(title, rules) {
+    if (!rules.length) return null;
+    var box = el("div", "grp");
+    add(box, el("h2", "h", title + " (" + rules.length + ")"));
+    var ul = el("ul", "list");
+    rules.forEach(function (r) { ul.appendChild(ruleRow(r)); });
+    return add(box, ul);
+  }
+  function renderList() {
+    var pane = $("listpane");
+    clear(pane);
+    var rules = (data && data.rules) || [];
+    if (!rules.length) {
+      if (data && !isStopped()) {
+        pane.appendChild(el("div", "empty", "No rules yet. Ask your AI assistant to write one, or put a rule file in the automations folder."));
+      }
+      return;
+    }
+    var need = [], on = [], off = [];
+    rules.forEach(function (r) {
+      (r.status === "waiting" || r.status === "problem" ? need : r.status === "on" ? on : off).push(r);
+    });
+    add(pane, group("Needs you", need), group("On", on), group("Off", off));
+  }
+
+  // -- the banners and notices -----------------------------------------------------------
+  function renderBanners() {
+    var banners = $("banners");
+    clear(banners);
+    if (!data) return;
+    (data.rules || []).forEach(function (r) {
+      if (r.status !== "waiting" && r.status !== "problem") return;
+      var b = button("banner" + (r.status === "problem" ? " problem" : ""), null, "banner:" + r.id);
+      var label = r.status === "problem" ? "Problem with " + r.name : "Needs you: " + r.name + " is waiting for you to switch it on";
+      add(b, el("span", null, "⚠ " + label), el("span", "go", "›"));
+      b.addEventListener("click", function () { go(r.id, "rule"); });
+      banners.appendChild(b);
+    });
+    (data.attention || []).forEach(function (a) {
+      if (a.kind !== "plugin") return;
+      var box = el("div", "notice");
+      add(box, el("strong", null, a.text));
+      var ul = el("ul", "plugin-problems");
+      (data.plugin_problems || []).forEach(function (p) { ul.appendChild(el("li", null, p.message)); });
+      add(box, ul);
+      banners.appendChild(box);
+    });
+  }
   function renderChrome() {
     if (!data) {
-      $("clock").textContent = ""; $("headline").textContent = ""; $("rules-count").textContent = "";
+      $("clock").textContent = ""; $("headline").textContent = ""; $("foot").textContent = "";
       setNotices([["bad", lastError || "Loading…"]]);
       return;
     }
     var written = parse(data.written_at);
     $("clock").textContent = written ? hhmm(written) : "";
     $("headline").textContent = data.headline || "";
-    $("rules-count").textContent = " " + (data.rules || []).length;
+    $("foot").textContent = data.plugin_version ? "Majordomo " + data.plugin_version : "";
     var items = [], at = written ? whenLong(data.written_at) : "an unknown time";
     if (data.running === false) {
       items.push(["bad", "Majordomo is not running; this is how things stood at " + at + "."]);
@@ -449,11 +397,13 @@ pre.spec { background: var(--bg); border: 1px solid var(--line); border-radius: 
     if (lastError) {
       items.push(["bad", lastError + (loadedAt ? " Showing what was loaded at " + hhmm(new Date(loadedAt)) + "." : "")]);
     }
+    if (dropped) items.push(["", plural(dropped, "entry", "entries") + " in the data could not be shown (they were not in the format this page expects)."]);
     if (data.starting) items.push(["", "Majordomo is still starting; the list of rules may be incomplete."]);
     if (data.history_lost) items.push(["", data.history_lost.message + " (since " + whenLong(data.history_lost.since) + ")"]);
+    if (confirmNotice) items.push(["bad", confirmNotice]);
+    if (drawError) items.push(["bad", drawError]);
     setNotices(items);
   }
-
   function setNotices(items) {   // rebuilt only when their words change, so a screen reader is not told again
     var key = JSON.stringify(items);
     if (key === noticeKey) return;
@@ -463,31 +413,587 @@ pre.spec { background: var(--bg); border: 1px solid var(--line); border-radius: 
     items.forEach(function (item) { box.appendChild(el("div", "notice " + item[0], item[1])); });
   }
 
-  function render(force) {
-    renderChrome();
-    var current = data ? JSON.stringify([stripTime(data), new Date().toDateString(), shownRecent]) : "none";
-    if (force || current !== signature) {
-      signature = current;
-      renderLists();
+  // -- the switch (ADR-0010) ------------------------------------------------------------------
+  // The page never shows a switch as done. A press sends the command; the status changes only when a later data
+  // refresh shows it, and after a minute without a change the page says so.
+  function credentials() {
+    // Same plumbing as the other Indigo pages: inside an app's web view the API key arrives as ?api-key= (or
+    // window.INDIGO_CONFIG) and is sent as a Bearer token; in an ordinary browser the signed-in session is used.
+    var headers = {}, base = "";
+    var cfg = window.INDIGO_CONFIG || null;
+    if (cfg && cfg.apiKey) {
+      headers.Authorization = "Bearer " + cfg.apiKey;
+      base = (cfg.baseURL || "").replace(/\/+$/, "");
+    } else {
+      var key = new URLSearchParams(location.search).get("api-key");
+      if (key) headers.Authorization = "Bearer " + key;
     }
+    return { headers: headers, base: base };
   }
+
+  var SWITCHABLE = { on: ["off"], waiting: ["on"], off: ["on"] };   // status -> what a press may ask for
+  function canSwitch(rule, to) {
+    return !!rule && rule.device_id > 0 && !isStopped() && (SWITCHABLE[rule.status] || []).indexOf(to) >= 0;
+  }
+
+  // Indigo's HTTP API documentation shows a command's reply as a JSON object and describes only the error reply
+  // (an object with an "error" key). So: a JSON object without "error" is a reply this page recognises; anything else
+  // that came back with a 2xx (a sign-in page, an empty body) is not understood.
+  function recognise(reply) {
+    var parsed;
+    try { parsed = JSON.parse(reply); } catch (e) { return { ok: false, why: "not JSON" }; }
+    if (!isObj(parsed)) return { ok: false, why: "not a JSON object" };
+    if (parsed.error) return { ok: false, refused: true, why: String(parsed.error) };
+    return { ok: true };
+  }
+
+  function sendSwitch(rule, to) {
+    if (!canSwitch(rule, to)) return;      // never turnOn for a rule that is already on, or one without a device
+    var p = pending[rule.id] = { to: to, from: rule.status, phase: "sending", sentAt: Date.now(), error: "" };
+    render(true);
+    var auth = credentials();
+    var headers = { "Content-Type": "application/json", Accept: "application/json" };
+    Object.keys(auth.headers).forEach(function (k) { headers[k] = auth.headers[k]; });
+    var body = JSON.stringify({ message: COMMANDS[to], objectId: rule.device_id });
+    var controller = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (controller) controller.abort(); }, SWITCH_TIMEOUT_MS);
+    var options = { method: "POST", cache: "no-store", credentials: "same-origin", headers: headers, body: body };
+    if (controller) options.signal = controller.signal;
+    function settle(phase, error) {
+      clearTimeout(timer);
+      if (pending[rule.id] !== p || p.phase === "other") return;   // already answered by the data
+      p.phase = phase;
+      p.error = error || "";
+      p.sentAt = Date.now();
+      if (phase === "sent") {
+        setTimeout(function () { if (pending[rule.id] === p && p.phase === "sent") { p.phase = "timeout"; render(true); } }, SWITCH_WAIT_MS);
+        schedule(0);       // look at the data again now, not in 5 seconds
+      }
+      render(true);
+    }
+    fetch(auth.base + COMMAND_URL, options)
+      .then(function (res) {
+        if (res.status === 401 || res.status === 403) {
+          throw { definite: true, text: "The switch was not sent: Indigo did not accept the request (HTTP " + res.status + "). Open this page signed in to Indigo, or with ?api-key= in its address." };
+        }
+        if (!res.ok) throw { definite: true, text: "The switch was not sent: Indigo refused the request (HTTP " + res.status + ")." };
+        return res.text();
+      })
+      .then(function (reply) {
+        var seen = recognise(reply);
+        if (seen.ok) { settle("sent"); return; }
+        if (seen.refused) { settle("failed", "The switch was not sent: Indigo reported an error: " + seen.why); return; }
+        settle("unclear");
+      })
+      .catch(function (err) {
+        if (err && err.definite) { settle("failed", err.text); return; }
+        var why = err && err.name === "AbortError" ? "the request took too long" : (err && err.message) || "no reason was given";
+        settle("failed", "Could not confirm the switch was sent (" + why + "). The request may have reached Indigo with only the reply lost, so check the rule's status before pressing again.");
+      });
+  }
+
+  // When data arrives: a rule whose status moved off the one it had at the press has answered.
+  function settlePending() {
+    Object.keys(pending).forEach(function (id) {
+      var p = pending[id], rule = ruleById(id);
+      if (!rule) { delete pending[id]; return; }
+      // A refresh that already shows a new status answers the press, even while the request is still in flight.
+      if ((p.phase === "sending" || p.phase === "sent" || p.phase === "timeout" || p.phase === "unclear") && rule.status !== p.from) {
+        if (rule.status !== p.to) p.phase = "other"; else delete pending[id];
+      } else if (p.phase === "failed" && rule.status !== p.from) {
+        delete pending[id];
+      }
+    });
+  }
+
+  function pendingLine(rule) {
+    var p = pending[rule.id];
+    if (!p) return null;
+    if (p.phase === "sending") return el("p", "pendline", SENDING_TEXT);
+    if (p.phase === "sent") return el("p", "pendline", PENDING_TEXT);
+    if (p.phase === "unclear") {
+      return el("p", "pendline bad", "Indigo's reply was not understood, so this page cannot tell whether the switch was sent. Check the rule's status here or the Indigo event log before pressing again.");
+    }
+    if (p.phase === "timeout") {
+      return el("p", "pendline bad", "The rule has not changed a minute after the switch was sent. Majordomo may be stopped or slow, or the switch may not have taken effect; the Indigo event log will say. As far as this page can tell it has not been switched " + p.to + ".");
+    }
+    if (p.phase === "other") {
+      return el("p", "pendline bad", "The rule changed to " + rule.status + ", not " + p.to + ". Read its status above.");
+    }
+    return el("p", "pendline bad", p.error);
+  }
+  function switchBusy(rule) {
+    var p = pending[rule.id];
+    return !!p && (p.phase === "sending" || p.phase === "sent");
+  }
+  // The confirm step. It shows what the rule says now; if the rule changes while it is open, it is redrawn with the
+  // new text and says so, and a press is only sent when what it shows is still what the rule says.
+  function confirmSig(rule) { return JSON.stringify([rule.lead, rule.current_version, rule.status, rule.device_id]); }
+  function openConfirm(rule, opener) {
+    confirmNotice = "";
+    confirm = { id: rule.id, opener: opener, sig: confirmSig(rule), changed: false };
+    renderModal();
+  }
+  function closeConfirm(notice) {
+    var opener = confirm && confirm.opener;
+    confirm = null;
+    clear($("modal"));
+    if (notice) { confirmNotice = notice; renderChrome(); }
+    var again = opener && byKey(opener);
+    if (again) again.focus();
+  }
+  function whyNotSwitchable(rule) {
+    if (!rule) return "it is no longer in the data";
+    if (isStopped()) return "Majordomo is not running";
+    if (!(rule.device_id > 0)) return "it has no Indigo device";
+    return "its status is now " + rule.status;
+  }
+  // Called whenever the data changes: close it if the rule can no longer be switched on, redraw it if the rule changed.
+  function refreshConfirm() {
+    if (!confirm) return;
+    var rule = ruleById(confirm.id);
+    if (!canSwitch(rule, "on")) {
+      closeConfirm((rule ? rule.name : confirm.id) + " can no longer be switched on from here: " + whyNotSwitchable(rule) + ". Nothing was sent.");
+      return;
+    }
+    if (confirmSig(rule) !== confirm.sig) confirm.changed = true;
+    if (confirmSig(rule) !== confirm.sig || !$("modal").firstChild) { confirm.sig = confirmSig(rule); renderModal(); }
+  }
+  function pressSwitch(rule, to, opener) {
+    if (to === "on") openConfirm(rule, opener); else sendSwitch(rule, "off");
+  }
+  function switchButton(rule, to, cls, label) {
+    var key = "switch:" + rule.id + ":" + to;
+    var b = button("btn " + cls, label, key);
+    if (switchBusy(rule) || isStopped()) b.disabled = true;
+    b.addEventListener("click", function () { pressSwitch(rule, to, key); });
+    return b;
+  }
+
+  function renderModal() {
+    var box = $("modal");
+    clear(box);
+    var rule = confirm && ruleById(confirm.id);
+    if (!rule) { confirm = null; return; }
+    var scrim = el("div", "scrim");
+    var sheet = el("div", "sheet");
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    sheet.setAttribute("aria-labelledby", "ctitle");
+    var title = el("h2", null, "Switch on " + rule.name + "?");
+    title.id = "ctitle";
+    var cancel = button("btn btn-2", "Cancel");
+    var yes = button("btn btn-1", "Switch on");
+    add(sheet, title);
+    if (confirm.changed) add(sheet, el("p", "pendline bad", "This rule changed since you opened this. Read it again before switching it on."));
+    add(sheet, el("p", null, "It will:"),
+        el("p", "quote", rule.lead || "(Majordomo could not describe this rule in plain English. Read its steps before switching it on.)"),
+        add(el("div", "sheetbtns"), cancel, yes));
+    scrim.appendChild(sheet);
+    box.appendChild(scrim);
+    cancel.addEventListener("click", function () { closeConfirm(""); });
+    scrim.addEventListener("click", function (event) { if (event.target === scrim) closeConfirm(""); });
+    yes.addEventListener("click", function () {
+      var current = confirm && ruleById(confirm.id);
+      if (!canSwitch(current, "on")) {   // checked again at the press: nothing is sent for a rule that cannot be switched on
+        closeConfirm((current ? current.name : "The rule") + " can no longer be switched on from here: " + whyNotSwitchable(current) + ". Nothing was sent.");
+        return;
+      }
+      if (confirmSig(current) !== confirm.sig) { refreshConfirm(); return; }   // it changed since it was drawn: show it again
+      closeConfirm("");
+      sendSwitch(current, "on");
+    });
+    sheet.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") { event.preventDefault(); closeConfirm(""); return; }
+      if (event.key !== "Tab") return;
+      var first = cancel, last = yes;     // keep the focus inside the dialog
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    });
+    cancel.focus();
+  }
+
+  // -- one rule ---------------------------------------------------------------------------------
+  function lastLine(rule) {
+    if (rule.last_run) return "Last ran " + whenLong(rule.last_run.when) + " · " + (rule.last_run.result === "ok" ? "✓" : "✗");
+    if (rule.last_check) return "Checked " + whenLong(rule.last_check.when) + " · did nothing";
+    return "Has not run since " + (rule.tracked_since ? whenLong(rule.tracked_since) : "it was loaded");
+  }
+  function versionLine(rule) {
+    var h = rule.history || {};
+    if (rule.current_version > 0) {
+      var v = (h.versions || []).filter(function (x) { return x.number === rule.current_version; })[0];
+      var by = v ? ", " + (SOURCE_WORD[v.source] ? SOURCE_WORD[v.source].toLowerCase() : "source " + v.source) + (v.reason ? ": " + v.reason : "") : "";
+      return "Version " + rule.current_version + by;
+    }
+    return rule.current_version_note || "Its version is not known.";
+  }
+  function switchNote(rule) {
+    return el("p", "swnote", "This switches the rule's Indigo device, device " + rule.device_id + ".");
+  }
+
+  function diffBlock(lines, label) {
+    var box = el("div", "diff");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", label || "Line differences");
+    lines.forEach(function (line) {
+      var c = line.charAt(0), cls = c === "+" ? "a" : c === "-" ? "d" : c === "@" ? "g" : "c";
+      var row = el("span", "dl " + cls);
+      if (cls === "g") row.textContent = "⋯ " + line;
+      else {
+        row.appendChild(el("i", null, c === "+" ? "+" : c === "-" ? "−" : " "));
+        row.appendChild(text(line.slice(1)));
+      }
+      box.appendChild(row);
+    });
+    return box;
+  }
+
+  function changedBlock(rule) {
+    var c = rule.pending_change, box = el("div");
+    if (!c) return add(box, el("p", null, "What changed cannot be shown: the data did not say. Read the rule below before switching it on."));
+    var tail = c.kind === "unavailable" || c.kind === "unchanged" ? "" : c.kind === "new" ? " Every line below is new." : " Red lines were removed, green lines were added.";
+    box.appendChild(el("p", null, (c.note || "") + tail));
+    if (c.diff && c.diff.length) box.appendChild(diffBlock(c.diff, "What changed"));
+    if (c.diff_capped) box.appendChild(el("p", "hint", c.diff_capped + " more changed lines are not shown here."));
+    return box;
+  }
+
+  function statusBlock(rule) {
+    var wrap = el("div");
+    var row = el("div", "statusrow");
+    var col = el("div", "stcol");
+    var line = el("div", "statusline");
+    var label = rule.status === "on" ? "Switched on" : rule.status === "off" ? "Switched off" : rule.status === "waiting" ? "Waiting for you" : "Problem";
+    add(line, pill(rule.status), add(el("span"), el("b", null, label + "."), text(" " + (rule.status === "problem" ? (rule.problem || "") : STATUS_TEXT[rule.status] || ""))));
+    var line2 = el("div", "statusline");
+    line2.style.fontSize = ".88rem"; line2.style.margin = "0";
+    add(line2, el("span", null, lastLine(rule) + "."), el("span", null, versionLine(rule)));
+    add(col, line, line2);
+    row.appendChild(col);
+    var sw = null;
+    if (rule.status === "problem") {
+      sw = el("div", "swbox");
+      add(sw, el("p", "swnote", "It cannot be switched on until the problem is fixed."));
+      sw.firstChild.style.margin = "0";
+    } else if (!(rule.device_id > 0)) {
+      sw = add(el("div", "swbox"), el("p", "swnote", "This rule has no Indigo device yet, so it cannot be switched here."));
+    } else if (rule.status === "on" || rule.status === "off") {
+      sw = el("div", "swbox");
+      add(sw, switchButton(rule, rule.status === "on" ? "off" : "on", rule.status === "on" ? "btn-2" : "btn-1",
+                           rule.status === "on" ? "Switch off" : "Switch on"), pendingLine(rule), switchNote(rule));
+      if (isStopped()) add(sw, el("p", "swnote", "Majordomo is not running, so a switch could not be confirmed. It is disabled until the plugin is back."));
+    }
+    if (sw) row.appendChild(sw);
+    wrap.appendChild(row);
+    if (rule.status === "waiting") {
+      var alert = el("section", "alert");
+      add(alert, el("h2", "h", "Waiting for you"), el("p", "how", "Read what changed, then approve it."),
+          el("h2", "h", "What changed"), changedBlock(rule));
+      if (!(rule.device_id > 0)) {
+        add(alert, el("p", "swnote", "This rule has no Indigo device yet, so it cannot be switched here."));
+      } else {
+        add(alert, pendingLine(rule), switchButton(rule, "on", "btn-1 big", "Approve and switch on"), switchNote(rule));
+        if (isStopped()) add(alert, el("p", "swnote", "Majordomo is not running, so a switch could not be confirmed. It is disabled until the plugin is back."));
+      }
+      wrap.appendChild(alert);
+    } else if (rule.status === "problem") {
+      add(wrap, add(el("section", "alert bad"), el("h2", "h", "Problem"), el("p", "how", rule.problem || "No detail was given.")));
+    }
+    return wrap;
+  }
+
+  function blockOf(title, items, hint, ordered) {
+    var box = el("div", "block");
+    var list = el(ordered ? "ol" : "ul");
+    items.forEach(function (t) { list.appendChild(ordered ? add(el("li"), el("span", null, t)) : el("li", null, t)); });
+    add(box, el("h2", "h", title), list);
+    if (hint) box.appendChild(el("p", "hint", hint));
+    return box;
+  }
+  function link() { var l = el("div", "link"); l.setAttribute("aria-hidden", "true"); return l; }
+
+  function othersSection(rule) {
+    var sec = el("section", "sec");
+    sec.appendChild(el("h2", "h", "Other rules that use these devices"));
+    var others = rule.others || [];
+    if (!others.length) sec.appendChild(el("p", "empty", "No other rule names the same devices."));
+    else {
+      var ul = el("ul", "list");
+      others.forEach(function (o) {
+        var li = el("li"), b = button("rowbtn", null, "other:" + o.id);
+        var main = el("span", "main");
+        add(main, el("span", "nm", o.name), el("span", "sub", "Both name " + o.devices.join(", ") + (o.summary ? ". " + o.summary : "")));
+        add(b, main, pill(o.status), el("span", "chev", "›"));
+        b.addEventListener("click", function () { go(o.id, "rule"); });
+        ul.appendChild(add(li, b));
+      });
+      sec.appendChild(ul);
+    }
+    sec.appendChild(el("p", "hint", rule.others_note || ""));
+    return sec;
+  }
+
+  function versionWord(row) { return row.version > 0 ? "Version " + row.version : "Version not recorded"; }
+  function runPill(row) { return el("span", "pill k-" + (row.kind || "attention"), KIND_WORD[row.kind] || "Note"); }
+  function runWhen(row) {
+    return row.count > 1 ? whenShort(row.first_when) + " to " + whenShort(row.when) : whenShort(row.when);
+  }
+
+  // An empty list of runs is not always "never ran": other rules can fill the capped history. The totals say which.
+  function noRunsText(rule) {
+    if (!(rule.runs_total > 0)) return "It has not run since Majordomo began tracking it.";
+    return "No runs are kept for this rule now (it has fired " + plural(rule.runs_total, "time", "times") +
+      " since Majordomo began tracking it" + (rule.last_run ? "; the last run was " + whenLong(rule.last_run.when) : "") + ").";
+  }
+
+  function recentSection(rule) {
+    var sec = el("section", "sec");
+    sec.appendChild(el("h2", "h", "Recent runs"));
+    var runs = rule.runs || [];
+    if (!runs.length) {
+      sec.appendChild(el("p", "empty", noRunsText(rule)));
+      if (rule.runs_note) sec.appendChild(el("p", "hint", rule.runs_note));
+      return sec;
+    }
+    var ul = el("ul", "list");
+    runs.slice(0, 3).forEach(function (r) {
+      var li = el("li", "run");
+      add(li, add(el("div", "rt"), runPill(r), el("span", "when", runWhen(r))), el("p", "s", r.text),
+          el("div", "m", (r.trigger ? "Fired by: " + r.trigger + ". " : "") + versionWord(r) + "."));
+      ul.appendChild(li);
+    });
+    sec.appendChild(ul);
+    var more = button("more", "See all runs (" + (rule.runs_total || runs.length) + ") ›", "more-runs");
+    more.addEventListener("click", function () { go(rule.id, "runs"); });
+    sec.appendChild(more);
+    return sec;
+  }
+
+  function ruleView(rule) {
+    var d = rule.description || {};
+    var out = el("div");
+    var flow = el("div", "flow");
+    if (d.when && d.when.length) flow.appendChild(blockOf("Starts", d.when, d.when.length > 1 ? "Any one of these starts the rule." : ""));
+    if (d.only_if && d.only_if.length) {
+      add(flow, link(), blockOf("Only if", d.only_if, d.only_if.length > 1 ? "All of these must be true when it starts." : "This must be true when it starts."));
+    }
+    if (d.steps && d.steps.length) add(flow, link(), blockOf("Does", d.steps, "", true));
+    out.appendChild(flow);
+    if (rule.description_note) out.appendChild(el("p", "hint", rule.description_note));
+    add(out, othersSection(rule), recentSection(rule));
+    return out;
+  }
+
+  function runsView(rule) {
+    var runs = rule.runs || [], out = el("div");
+    if (!runs.length) {
+      out.appendChild(el("p", "empty", noRunsText(rule)));
+    } else {
+      out.appendChild(el("h2", "h", "Runs, newest first (" + runs.length + ")"));
+      var ul = el("ul", "list");
+      runs.forEach(function (r) {
+        var li = el("li", "run"), dl = el("dl");
+        add(li, add(el("div", "rt"), runPill(r), el("span", "when", runWhen(r))), el("p", "s", r.text), dl);
+        function row(term, node) { add(dl, el("dt", null, term), add(el("dd"), node)); }
+        if (r.trigger) row("Fired by", text(r.trigger));
+        row("Version", text(versionWord(r)));
+        if (r.conditions && r.conditions.length) {
+          var cl = el("ul");
+          r.conditions.forEach(function (c) {
+            var item = el("li");
+            item.style.marginLeft = (Math.min(c.depth || 0, 6) * 14) + "px";
+            if (c.verdict) add(item, el("span", "v-" + c.verdict, c.verdict), text(" – "));
+            item.appendChild(text(c.text + (c.reason ? " (" + c.reason + ")" : "")));
+            cl.appendChild(item);
+          });
+          row("Checks", cl);
+        }
+        if (r.steps && r.steps.length) {
+          var sl = el("ol");
+          r.steps.forEach(function (s) {
+            var item = el("li");
+            item.appendChild(text(s.text + " – "));
+            item.appendChild(el("span", s.status === "failed" ? "st-failed" : s.status === "not_run" ? "st-not_run" : "",
+                                s.status === "ok" ? "done" : s.status === "failed" ? "failed" + (s.error ? ": " + s.error : "") : "not run"));
+            sl.appendChild(item);
+          });
+          row("Steps", sl);
+        }
+        if (r.detail) row("Note", text(r.detail));
+        if (r.count > 1) row("Count", text("Showing the latest of " + r.count + " identical runs."));
+        ul.appendChild(li);
+      });
+      out.appendChild(ul);
+    }
+    if (rule.last_failure) out.appendChild(el("p", "hint", "Last failure: " + whenLong(rule.last_failure.when) + "."));
+    if (rule.runs_note) out.appendChild(el("p", "hint", rule.runs_note));
+    return out;
+  }
+
+  function historyView(rule) {
+    var h = rule.history || {}, out = el("div");
+    if (h.error) {
+      return add(out, add(el("section", "alert bad"), el("h2", "h", "Versions not available"), el("p", "how", h.error)));
+    }
+    var versions = h.versions || [];
+    if (!versions.length) {
+      out.appendChild(el("p", "empty", h.note || "No version of this rule is kept yet."));
+      return out;
+    }
+    if (selVer >= versions.length) selVer = 0;
+    out.appendChild(el("h2", "h", "Kept versions, newest first"));
+    var ul = el("ul", "list");
+    versions.forEach(function (v, i) {
+      var li = el("li"), b = button("vbtn", null, "ver:" + i);
+      b.setAttribute("aria-pressed", i === selVer ? "true" : "false");
+      var top = el("div", "top");
+      add(top, el("span", "n", "Version " + v.number), el("span", "src src-" + v.source, v.source), el("span", "w", whenShort(v.saved_at)));
+      if (v.number === rule.current_version) top.appendChild(el("span", "src", "loaded"));
+      add(b, top, el("div", "why", v.reason || "No reason given"));
+      b.addEventListener("click", function () { selVer = i; render(true); });
+      ul.appendChild(add(li, b));
+    });
+    out.appendChild(ul);
+    if (h.note) out.appendChild(el("p", "hint", h.note));
+    var v = versions[selVer];
+    var sec = el("section", "sec");
+    add(sec, el("h2", "h", "Version " + v.number + ": " + (SOURCE_WORD[v.source] || v.source)),
+        el("p", "swnote", v.against ? "Changes against version " + v.against + ":" : "The first kept version, so the whole rule is new:"));
+    if (v.diff && v.diff.length) sec.appendChild(diffBlock(v.diff, "Changes in version " + v.number));
+    if (v.diff_note) sec.appendChild(el("p", "hint", v.diff_note));
+    out.appendChild(sec);
+    return out;
+  }
+
+  function tabBar(rule) {
+    var bar = el("div", "tabbar");
+    bar.setAttribute("role", "tablist");
+    bar.setAttribute("aria-label", "Rule views");
+    var tabs = [["rule", "Rule"], ["runs", "Runs (" + (rule.runs_total || (rule.runs || []).length) + ")"], ["history", "History"]];
+    tabs.forEach(function (t, index) {
+      var b = button("tab", t[1], "tab:" + t[0]);
+      b.setAttribute("role", "tab");
+      b.id = "tab-" + t[0];
+      b.setAttribute("aria-controls", "tabpanel");
+      b.setAttribute("aria-selected", route.tab === t[0] ? "true" : "false");
+      b.setAttribute("tabindex", route.tab === t[0] ? "0" : "-1");
+      b.addEventListener("click", function () { go(rule.id, t[0]); });
+      b.addEventListener("keydown", function (event) {
+        var to = null;
+        if (event.key === "ArrowRight") to = (index + 1) % tabs.length;
+        else if (event.key === "ArrowLeft") to = (index + tabs.length - 1) % tabs.length;
+        if (to === null) return;
+        event.preventDefault();
+        go(rule.id, tabs[to][0]);
+        var next = byKey("tab:" + tabs[to][0]);
+        if (next) next.focus();
+      });
+      bar.appendChild(b);
+    });
+    return bar;
+  }
+
+  function renderDetail() {
+    var pane = $("detail");
+    clear(pane);
+    var back = button("back", "‹ All rules", "back");
+    back.addEventListener("click", function () { go("", "rule"); });
+    pane.appendChild(back);
+    if (!route.id) return;
+    var rule = ruleById(route.id);
+    if (!rule) {
+      add(pane, el("p", "empty", data ? "That rule is not in the data. It may have been removed." : "Waiting for the data."));
+      return;
+    }
+    add(pane, el("h1", "title", rule.name), el("div", "idline", rule.id), statusBlock(rule));
+    if (rule.lead) pane.appendChild(el("p", "lead", rule.lead));
+    if (rule.author_note) {
+      var note = el("div", "author");
+      add(note, el("h2", "h", "Author's note"), el("p", null, rule.author_note),
+          el("span", "small", "Written by the rule's author. The plugin does not check it."));
+      pane.appendChild(note);
+    }
+    var panel = route.tab === "runs" ? runsView(rule) : route.tab === "history" ? historyView(rule) : ruleView(rule);
+    panel.id = "tabpanel";
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", "tab-" + route.tab);
+    add(pane, tabBar(rule), panel);
+  }
+
+  // -- drawing ------------------------------------------------------------------------------------
   function stripTime(parsed) {
     var copy = {};
     Object.keys(parsed).forEach(function (k) { if (k !== "written_at") copy[k] = parsed[k]; });
     return copy;
   }
-
-  // A banner row takes you to the Rules tab, expands nothing, and scrolls to the rule and marks it for a moment.
-  function goToRule(ruleId) {
-    setTab("rules", true);
-    var li = ruleRefs[ruleId];
-    if (!li) return;
-    li.scrollIntoView({ block: "center" });
-    li.classList.add("flash");
-    setTimeout(function () { li.classList.remove("flash"); }, FLASH_MS);
+  function paneKey() {
+    var p = {};
+    Object.keys(pending).forEach(function (id) { p[id] = [pending[id].phase, pending[id].error]; });
+    return JSON.stringify([data ? stripTime(data) : "none", route, selVer, p, new Date().toDateString(), isStopped()]);
+  }
+  function draw(force) {
+    renderChrome();
+    var now = paneKey();
+    if (!force && now === signature) return;     // nothing changed: focus, selection and scroll are left alone
+    signature = now;
+    var scroll = window.pageYOffset, active = document.activeElement;
+    var focused = active && active.getAttribute ? active.getAttribute("data-key") : null;
+    $("app").setAttribute("data-view", route.id ? "detail" : "list");
+    renderBanners();
+    renderList();
+    renderDetail();
+    refreshConfirm();
+    window.scrollTo(0, scroll);
+    if (focused && !$("modal").firstChild) {
+      var again = byKey(focused);
+      if (again && again !== document.activeElement) again.focus({ preventScroll: true });
+    }
+  }
+  // A failure to draw is shown as the page's own problem (it is not the plugin's), and never stops what follows.
+  function render(force) {
+    try {
+      draw(force);
+      if (drawError) { drawError = ""; noticeKey = null; draw(true); }
+    } catch (err) {
+      drawError = "This page could not draw the data it loaded (" + ((err && err.message) || "unknown error") + "). That is a fault in the page, not in Majordomo; reloading may help.";
+      signature = null;
+      noticeKey = null;
+      try {
+        var box = $("notices");
+        clear(box);
+        box.appendChild(el("div", "notice bad", drawError));
+      } catch (again) { /* nothing more can be done */ }
+    }
   }
 
-  // -- loading -----------------------------------------------------------------
+  // Keep what can be used and count what cannot, so one malformed entry does not take the whole page down.
+  function normalise(parsed) {
+    var skipped = 0;
+    function onlyObjects(list) {
+      var kept = (list || []).filter(isObj);
+      skipped += (list || []).length - kept.length;
+      return kept;
+    }
+    parsed.rules = onlyObjects(parsed.rules).filter(function (r) {
+      var usable = typeof r.id === "string" && r.id !== "" && typeof r.name === "string" && !!STATUS[r.status];
+      if (!usable) skipped++;
+      return usable;
+    });
+    parsed.rules.forEach(function (r) {
+      r.others = onlyObjects(r.others).map(function (o) {
+        o.devices = Array.isArray(o.devices) ? o.devices : [];
+        return o;
+      }).filter(function (o) { return typeof o.id === "string" && typeof o.name === "string"; });
+      r.runs = onlyObjects(r.runs);
+    });
+    parsed.attention = onlyObjects(parsed.attention);
+    parsed.plugin_problems = onlyObjects(parsed.plugin_problems);
+    dropped = skipped;
+    return parsed;
+  }
+
+  // -- loading ---------------------------------------------------------------------------------------
   // One timer, cleared before it is set, and no polling while the page is hidden.
   function schedule(ms) {
     clearTimeout(pollTimer);
@@ -498,55 +1004,55 @@ pre.spec { background: var(--bg); border: 1px solid var(--line); border-radius: 
   function load() {
     if (inflight) return;
     inflight = true;
-    var controller = window.AbortController ? new AbortController() : null;
-    abortTimer = setTimeout(function () { if (controller) controller.abort(); }, TIMEOUT_MS);
-    // Same plumbing as the other Indigo pages: inside an app's web view the API key arrives as ?api-key= (or
-    // window.INDIGO_CONFIG) and is sent as a Bearer token; in an ordinary browser the signed-in session is enough.
-    var options = { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } };
-    var cfg = window.INDIGO_CONFIG || null, base = "";
-    if (cfg && cfg.apiKey) { options.headers.Authorization = "Bearer " + cfg.apiKey; base = (cfg.baseURL || "").replace(/\/+$/, ""); }
-    else {
-      var key = new URLSearchParams(location.search).get("api-key");
-      if (key) options.headers.Authorization = "Bearer " + key;
-    }
-    if (controller) options.signal = controller.signal;
-    // IWS serves static files with a long max-age, so the query string defeats the cache as well as no-store.
-    fetch(base + DATA_URL + "?t=" + Date.now(), options).then(function (res) {
-      if (res.status === 401 || res.status === 403) throw new Error("not signed in to the Indigo web server (HTTP " + res.status + ")");
-      if (!res.ok) throw new Error("the data file could not be loaded (HTTP " + res.status + ")");
-      var stamp = Date.parse(res.headers.get("Date") || "");
-      serverNow = isNaN(stamp) ? null : { server: stamp, local: Date.now() };
-      return res.text();
-    }).then(function (body) {
-      var parsed;
-      try { parsed = JSON.parse(body); } catch (e) { throw new Error("the data file is not valid JSON"); }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.rules) || !Array.isArray(parsed.recent)) {
-        throw new Error("the data file is not in the format this page expects");
-      }
-      if (parsed.version !== SUPPORTED_VERSION) {
-        throw new Error("the data file is format version " + parsed.version + ", which this page does not understand; update the page");
-      }
-      lastError = "";
-      loadedAt = Date.now();
-      data = parsed;
-      render();
-    }).catch(function (err) {
+    function failed(err) {
       var reason = err && err.name === "AbortError" ? "the data file took too long to load" : (err && err.message) || "unknown error";
       lastError = "Cannot show current data: " + reason + ".";
       render();
-    }).then(function () {
+    }
+    function done() {   // whatever happened above, the next poll is always scheduled
       clearTimeout(abortTimer);
       inflight = false;
       schedule(POLL_MS);
-    });
+    }
+    try {
+      var controller = window.AbortController ? new AbortController() : null;
+      abortTimer = setTimeout(function () { if (controller) controller.abort(); }, TIMEOUT_MS);
+      var auth = credentials();
+      var options = { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } };
+      Object.keys(auth.headers).forEach(function (k) { options.headers[k] = auth.headers[k]; });
+      if (controller) options.signal = controller.signal;
+      // IWS serves static files with a long max-age, so the query string defeats the cache as well as no-store.
+      fetch(auth.base + DATA_URL + "?t=" + Date.now(), options).then(function (res) {
+        if (res.status === 401 || res.status === 403) throw new Error("not signed in to the Indigo web server (HTTP " + res.status + ")");
+        if (!res.ok) throw new Error("the data file could not be loaded (HTTP " + res.status + ")");
+        var stamp = Date.parse(res.headers.get("Date") || "");
+        serverNow = isNaN(stamp) ? null : { server: stamp, local: Date.now() };
+        return res.text();
+      }).then(function (body) {
+        var parsed;
+        try { parsed = JSON.parse(body); } catch (e) { throw new Error("the data file is not valid JSON"); }
+        if (!isObj(parsed) || !Array.isArray(parsed.rules) || !Array.isArray(parsed.recent)) {
+          throw new Error("the data file is not in the format this page expects");
+        }
+        if (parsed.version !== SUPPORTED_VERSION) {
+          throw new Error("the data file is format version " + parsed.version + ", which this page does not understand; update the page");
+        }
+        lastError = "";
+        loadedAt = Date.now();
+        data = normalise(parsed);
+        settlePending();
+        render();       // never throws: a failure to draw is its own notice
+      }).catch(failed).catch(function () { /* failed() itself must not stop the poll */ }).then(done, done);
+    } catch (err) {
+      try { failed(err); } finally { done(); }
+    }
   }
 
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) { clearTimeout(pollTimer); pollTimer = null; } else { schedule(0); }
   });
-  setInterval(function () { if (data) renderChrome(); }, 15000);   // the "not updated" notice appears even if loads stall
-  applyTab();
-  render();
+  setInterval(function () { if (data) render(); }, 15000);   // the "not updated" notice appears even if loads stall
+  render(true);
   schedule(0);
 })();
 </script>

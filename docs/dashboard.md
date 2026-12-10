@@ -1,7 +1,9 @@
 # The dashboard
 
-A read-only page that shows your rules in plain English and what they did recently. The decision behind it is
-[ADR-0006](adr/0006-dashboard-is-a-static-page-fed-by-a-data-file.md).
+A page that shows your rules in plain English, what changed in them, and what they did recently, with one switch for
+each rule's Indigo device. The decisions behind it are
+[ADR-0006](adr/0006-dashboard-is-a-static-page-fed-by-a-data-file.md) (the page and its data file) and
+[ADR-0010](adr/0010-the-dashboard-may-switch-a-rules-device.md) (the switch, which amends ADR-0006's read-only rule).
 
 ## Opening it
 
@@ -20,6 +22,8 @@ documentation); the page is never put in the `public` folder, which is open to a
   reasons given for an unknown verdict;
 - the text of notify steps and any error text Indigo or a plugin gave when a step failed;
 - the plugin's problem messages, which can include file paths on the Indigo Mac;
+- the reasons given for each kept version of a rule, and the lines that changed between versions (with the values of
+  plugin action settings hidden, as in the spec file);
 - each rule's spec file as loaded, **with the values of plugin action settings hidden** (every setting name stays,
   every value is replaced by "…"; the page says so). Webhook addresses, tokens and phone numbers usually sit there. The
   full file is available through the `get` action.
@@ -31,59 +35,113 @@ from Indigo's Web Assets pages folder, such as dom.io, can show it and open it i
 
 ## What you see
 
-One column on a phone, the same page wider on a desktop.
+One column on a phone; on a wide screen (about 900 pixels and up) the list of rules is on the left and the open rule is
+beside it. The address remembers where you are (`#rule/<id>`, with `/runs` or `/history` for the other views), so a
+reload keeps it and back and forward work.
 
 - **Header**: the time the data was written and a count line, such as "5 rules · 3 on · 2 off".
-- **Notices and banner rows** under it, only when something needs you: the page is stale or cannot load its data, rules
-  waiting to be switched on, rules with a problem, and problems of the plugin itself. They stay visible on both tabs.
-  Tapping a rule banner switches to the Rules tab, expands nothing, and scrolls to that rule and marks it for a moment.
-- **Two tabs**, "Recently" (the page opens here) and "Rules" with its count ("Rules 7"). The choice is kept in the page
-  address (`#recently` or `#rules`), so a reload keeps it and back and forward work; the arrow keys move between the
-  tabs. The tab bar stays at the top while you scroll. On a wide screen (about 900 pixels and up) there is no tab bar:
-  Recently is on the left and Rules on the right. Open rows and the scroll position are remembered for each tab.
-- **Recently**, newest first, across all rules. Tap a row to see what set it off, each condition's verdict (true, false
-  or unknown, with the reason), and each step with what it did or its error. Consecutive runs of the same rule with the
-  same outcome are one row ("ran 12 times", with the first and last time). A row that only checked its conditions and
-  found them false is greyed: "checked, did nothing". "Show earlier" lists more.
-  The engine reports a time trigger as "missed" when its due time had passed before the rule was loaded: at startup,
-  and also when the rule is added, or edited while the plugin runs (switching a
-  rule on again does not). It cannot know whether the rule already ran. The dashboard judges it from the saved run
-  history, once, when it is recorded, and keeps that wording:
-  - the history shows that due time was handled: no row at all, the existing row tells the story. Each firing by a time
-    trigger (still running or finished) is noted by the due time the engine gave it the first time it is seen, kept for
-    about 48 hours, and a missed report is matched to it by that same text, so a run still going at shutdown, a firing
-    that was late, a pass that took seconds, or a rule with a busy second trigger all still match, and another trigger of
-    the rule does not stand in for it. A history file from an earlier build has no such list; for due times before that
-    build first loaded the rule, a firing from the due time to 15 minutes after it (the engine's grace), by either end of
-    a record, is accepted instead;
-  - the history covers the due time (it began, and the rule was known, at or before it) and this run of the plugin had
-    not yet seen the rule, so the plugin was down or still starting: **"due 12:00 while Majordomo was stopped or
-    stalled; no run is recorded"**, shown with a warning (a due time the engine noticed more than 15 minutes late is
-    worded the same way whether the plugin was stopped or stalled, so the row does not claim which);
-  - this run of the plugin was already watching the rule at the due time and noted no firing, so it did not run, and the
-    report exists because the rule was changed afterwards (or the rule is newer than the due time): **"due 12:00, before
-    this rule was loaded or changed; not run"**, shown muted like "checked, did nothing";
-  - the history began after the due time, or was lost: **"due 12:00, before run history began; it may have run"**, also
-    muted; if the due time is not known, "due earlier, before run history began; it may have run".
-  A judgement that cannot be made (a fact in the file is not what the plugin wrote) is never "no row": it is the muted
-  "may have run" row.
+- **Notices and banners** under it, only when something needs you: the page is stale or cannot load its data, rules
+  waiting to be switched on or with a problem (tap one to open it), and problems of the plugin itself.
+- **The list**, grouped "Needs you" (waiting and problem), "On", "Off". Each row has the rule's name, its status in
+  words and colour, and a short generated line saying what starts it.
+- **A rule**, in one flow:
+  - the title, the rule's id, and a status line: the status and what it means, when it last ran, and which kept version
+    is loaded;
+  - **the switch** (below);
+  - for a rule that is waiting, **What changed** directly under the status, with **Approve and switch on** directly under
+    the diff. It compares the loaded rule with the version that last ran, when the history knows it (runs record the
+    version they used, from this build on), else with the previous kept version (the plugin does not record which
+    version was last switched on, and the page says so), else, for a brand-new rule, shows the whole rule as new. Values
+    of plugin action settings are hidden in the diff, as in the spec; when only those values changed the page says that a
+    plugin action's settings changed (and in which step) and points to the `get` agent action, and it says "no change to
+    the rule itself" only for a change in layout alone;
+  - the **lead sentence**: one generated sentence saying when the rule acts and what it does, built only from the
+    rule's own starts, conditions and steps, never from its description;
+  - the **Author's note**, the rule's own `description` text, kept apart and labelled "Written by the rule's author. The plugin
+    does not check it.";
+  - three views, **Rule**, **Runs** and **History**. Rule shows **Starts**, **Only if** (absent when there are no
+    conditions) and **Does** as plain-English lines, then **Other rules that use these devices**, then the last few runs;
+  - **Other rules that use these devices** are the other rules that name any of the same Indigo devices, each with its
+    status. It matches devices named directly in the rules. It does not see variables, action groups or devices inside
+    another plugin's action settings, and the page says so. A rule whose spec is not loaded cannot be compared, and the
+    note says so;
+  - **Runs** lists the last few runs (up to 5 are kept per rule in the data; the page says how many the rule has had),
+    each with what set it off, the version it used ("Version not recorded" for a run from before versions were noted),
+    each condition's verdict (true, false or unknown, with the reason) and each step with what it did or its error;
+  - **History** lists the kept versions newest first (up to 8 are shown, of the 20 the plugin keeps; it says when some
+    are left out) with their source (`apply`, `file` or `rollback`), reason and time, and a unified diff against the
+    previous kept version. A diff is cut at 120 lines and a line at 200 characters, and the page says when it was cut. A
+    version that is not JSON is listed without a diff, with the reason. If the versions cannot be read at all the view
+    says so; it never shows an empty list instead.
+  - Status is shown by word as well as colour: on, off, waiting, problem.
 
-  A run that was still going when the plugin stopped is not lost. Every run is listed in the history file as open the
-  first time it is seen (running or queued) and removed once it is seen finished; the engine keeps nothing across a
-  restart, so a run left open in the file at the next start was cut short. It becomes a row with a warning: **"cut
-  short: Majordomo stopped during this run"**, or **"never started: Majordomo stopped while it was
-  queued"**. The row shows the steps that had run when the plugin last saw the run. It is not a failure of the rule: like a run that was stopped
-  part-way, it sets the rule's last line ("Last ran 12:01 · ✗", at the time the run started) and not its "Last
-  failure", and it is never merged with another row. After a crash (not a clean stop), a run that finished in the last
-  few seconds before it can still show as cut short, because the saved list was not yet updated.
-  The time is the Indigo server's clock. Each missed time is its own row (never merged), and a missed row does not count
-  as a run or a check, so a rule's last line ignores it.
-- **Rules**: those that are not running first (problem, waiting, off), then those that are running, the one
-  that ran most recently first. Each ends with a last line: "Last ran 16:00 today · ✓" (or ✗), or, for a rule that has
-  only been checked, "Checked 17:38 today · did nothing", or, for one that has never acted, "Has not run since <when it
-  was first seen>". These do not depend on the capped history (see below). Tap a rule for its full plain-English
-  description, its last failure, its last few runs ("Earlier runs are no longer kept." when the history holds fewer than
-  the rule has had) and its spec file as loaded. Status is shown by word as well as colour: on, off, waiting, problem.
+### The switch
+
+The page has exactly one control, decided in [ADR-0010](adr/0010-the-dashboard-may-switch-a-rules-device.md): it
+switches the rule's own Indigo device on or off, with a `POST` to Indigo's own command API (`/v2/api/command`, message
+`indigo.device.turnOn` or `indigo.device.turnOff`, the device id from the data's `device_id`), not to the plugin. It
+cannot edit, delete, apply or roll back anything.
+
+- It authenticates the way the page already reads its data: the API key an app hands it (`window.INDIGO_CONFIG`, or
+  `?api-key=` in the address) as a bearer token, otherwise the browser's signed-in session. Indigo's documentation says
+  the HTTP API takes an API key and does not say that a session alone is accepted for `/v2/api/command`; if Indigo refuses
+  it the page shows "The switch was not sent: Indigo did not accept the request (HTTP 401)..." and an API key in the
+  address works.
+- **Switching on asks you to confirm**: a dialog names the rule and repeats what it will do (the lead sentence). Cancel
+  is focused first; Escape closes it. If the rule changes while the dialog is open (its lead sentence, loaded version or
+  status), it is redrawn with the new text and a line saying so, and nothing is sent for a press until what it shows is
+  what the rule says; if the rule can no longer be switched on (it is already on, has no device, or the plugin stopped) it
+  closes with a notice and sends nothing. Switching off needs no confirmation.
+- **The page never flips a status itself.** After a press it shows "Sent to Indigo. Waiting for the plugin to confirm."
+  once, by the button (while the request is in flight it says "Sending to Indigo…"), and the status changes only when a
+  later data refresh shows it (normally within a few seconds). If nothing has changed a minute after the switch was sent
+  it says so. The request times out after 15 seconds. Indigo's documentation shows a command's reply as a JSON object and
+  describes only the error reply (an `error` key), so the page counts a JSON object without `error` as a reply it
+  recognises; a 2xx reply that is anything else (a sign-in page, an empty body) is shown as "Indigo's reply was not
+  understood, so this page cannot tell whether the switch was sent". A refusal, or a request that failed or timed out
+  ("Could not confirm the switch was sent": it may have reached Indigo with only the reply lost), is shown as such.
+- If one entry in the data is malformed, the page leaves it out and says how many it left out. A failure to draw is shown
+  as its own notice (a fault in the page, not in the plugin), and the page keeps polling.
+- A rule in the **problem** state gets no switch, only "It cannot be switched on until the problem is fixed."; a rule with
+  no Indigo device yet says so. While Majordomo is not running the switch is disabled, because nothing could confirm it.
+- It is still a soft gate (ADR-0004): it makes switching easier for a person and does nothing about an agent switching the
+  device itself.
+
+### Run rows
+
+The engine reports a time trigger as "missed" when its due time had passed before the rule was loaded: at startup,
+and also when the rule is added, or edited while the plugin runs (switching a
+rule on again does not). It cannot know whether the rule already ran. The dashboard judges it from the saved run
+history, once, when it is recorded, and keeps that wording:
+- the history shows that due time was handled: no row at all, the existing row tells the story. Each firing by a time
+  trigger (still running or finished) is noted by the due time the engine gave it the first time it is seen, kept for
+  about 48 hours, and a missed report is matched to it by that same text, so a run still going at shutdown, a firing
+  that was late, a pass that took seconds, or a rule with a busy second trigger all still match, and another trigger of
+  the rule does not stand in for it. A history file from an earlier build has no such list; for due times before that
+  build first loaded the rule, a firing from the due time to 15 minutes after it (the engine's grace), by either end of
+  a record, is accepted instead;
+- the history covers the due time (it began, and the rule was known, at or before it) and this run of the plugin had
+  not yet seen the rule, so the plugin was down or still starting: **"due 12:00 while Majordomo was stopped or
+  stalled; no run is recorded"**, shown with a warning (a due time the engine noticed more than 15 minutes late is
+  worded the same way whether the plugin was stopped or stalled, so the row does not claim which);
+- this run of the plugin was already watching the rule at the due time and noted no firing, so it did not run, and the
+  report exists because the rule was changed afterwards (or the rule is newer than the due time): **"due 12:00, before
+  this rule was loaded or changed; not run"**, shown muted like "checked, did nothing";
+- the history began after the due time, or was lost: **"due 12:00, before run history began; it may have run"**, also
+  muted; if the due time is not known, "due earlier, before run history began; it may have run".
+A judgement that cannot be made (a fact in the file is not what the plugin wrote) is never "no row": it is the muted
+"may have run" row.
+
+A run that was still going when the plugin stopped is not lost. Every run is listed in the history file as open the
+first time it is seen (running or queued) and removed once it is seen finished; the engine keeps nothing across a
+restart, so a run left open in the file at the next start was cut short. It becomes a row with a warning: **"cut
+short: Majordomo stopped during this run"**, or **"never started: Majordomo stopped while it was
+queued"**. The row shows the steps that had run when the plugin last saw the run. It is not a failure of the rule: like a run that was stopped
+part-way, it sets the rule's last line ("Last ran 12:01 · ✗", at the time the run started) and not its "Last
+failure", and it is never merged with another row. After a crash (not a clean stop), a run that finished in the last
+few seconds before it can still show as cut short, because the saved list was not yet updated.
+The time is the Indigo server's clock. Each missed time is its own row (never merged), and a missed row does not count
+as a run or a check, so a rule's last line ignores it.
 
 If the plugin wrote `running: false`, the page says "Majordomo is not running; this is how things stood at HH:MM". If the
 data is more than about a minute old without that, it says "Majordomo has not updated this page since HH:MM. It may be
@@ -92,7 +150,10 @@ be fetched or read, the page says so and keeps the last good view, marked as out
 because a load failed. The page refreshes every 5 seconds without reloading, polls only while it is visible, and rebuilds
 its lists only when the data changed, so focus, text selection and an open spec block keep their place.
 
-The page has no controls and makes one request: a GET of its data file. Every piece of data is shown as text.
+The page makes a GET of its data file, and a POST to Indigo's command API only when you press a switch (above). Every
+piece of data is shown as text, never as markup. The status line's last-run wording does not depend on the capped
+history: "Last ran 16:00 today · ✓" (or ✗), or, for a rule that has only been checked, "Checked 17:38 today · did
+nothing", or, for one that has never acted, "Has not run since <when it was first seen>".
 
 ## Settings
 
@@ -116,7 +177,7 @@ ids are always values, never keys. Times are text with a UTC offset.
 
 | Key | Meaning |
 |---|---|
-| `version` | the format version, 1. The page refuses a version it does not know |
+| `version` | the format version, 2 (2 added the per-rule fields below and a version on each run). The page refuses a version it does not know, and an older page refuses this one, with a message |
 | `written_at` | when the file was written |
 | `running` | false in the final write at shutdown |
 | `plugin_version` | the plugin's version |
@@ -126,16 +187,16 @@ ids are always values, never keys. Times are text with a UTC offset.
 | `attention` | banner rows: `kind` (`waiting`, `problem` or `plugin`), `count`, `text`, `rule_id` (the rule to jump to, empty for `plugin`) |
 | `history_lost` | null, or `since` and `message` when the run history could not be read (shown for a week) |
 | `plugin_problems` | the plugin's current problems: `key`, `message`, `since` |
-| `recent` | rows, newest first (a row is below) |
-| `rules` | each rule, already ordered: `id`, `name`, `status`, `summary` (one line), `description` (`when`, `only_if`, `steps`: lists of text) and `description_note` (empty unless a spec could not be described), `problem` (text, may be empty), `last_run` (the last run that acted: null, or `when` and `result` `ok` or `failed`), `last_check` (the last check that did nothing: null or `when`), `last_failure` (null, or `when` and `outcome`), `tracked_since` (when the plugin first saw the rule), `runs` (rows), `runs_total`, `runs_kept` and `runs_note`, `spec` (the file as loaded, pretty-printed, plugin action setting values hidden), `spec_note` (that they are hidden, or why there is no spec to show) |
+| `recent` | rows, newest first (a row is below). The page shows each rule's own `runs` instead; this is kept for other readers of the file |
+| `rules` | each rule, already ordered: `id`, `name`, `status`, `summary` (one line), `device_id` (the rule's own Indigo device, 0 when it has none: what the switch sends to), `lead` (the generated lead sentence, built only from the spec's starts, conditions and steps; empty when there is no spec or it could not be described), `trigger_summary` (what starts it, one short line), `author_note` (the spec's own `description`, shown apart), `description` (`when`, `only_if`, `steps`: plain-English lines, shown as Starts, Only if and Does) and `description_note` (empty unless a spec could not be described), `others` (other rules naming any of the same devices: `id`, `name`, `status`, `devices`, `summary`) and `others_note` (what that matching does not see, and which rules could not be compared), `current_version` (the kept version with the loaded text, 0 if none) and `current_version_note` (why, when 0), `history` (`versions`: each `number`, `saved_at`, `source`, `reason`, `against` (the version it is compared with, 0 for the first), `diff` (lines starting `+`, `-`, a space or `@@`), `diff_capped` (lines left out) and `diff_note`; and `kept`, `note` and `error`: `error` is non-empty, and `versions` empty, when the kept versions could not be read), `pending_change` (null unless the rule is waiting; else `kind` `last_ran` (against the version recorded as last running), `unchanged` (the loaded text is the one that last ran, so it is waiting because its file was unloaded or failing, not because it changed), `previous`, `new` or `unavailable` (with the reason in `note`: never null for a waiting rule), `from`, `to`, `diff`, `diff_capped`, `note`), `problem` (text, may be empty), `last_run` (the last run that acted: null, or `when` and `result` `ok` or `failed`), `last_check` (the last check that did nothing: null or `when`), `last_failure` (null, or `when` and `outcome`), `tracked_since` (when the plugin first saw the rule), `runs` (rows), `runs_total`, `runs_kept` and `runs_note`, `spec` (the file as loaded, pretty-printed, plugin action setting values hidden), `spec_note` (that they are hidden, or why there is no spec to show) |
 
 A **row** has `id` (stable while the row exists), `rule_id`, `rule_name`, `outcome` (the engine's word), `kind` (`ran`,
 `nothing`, `failed` or `attention`), `text` (such as "ran · 2 steps", "checked, did nothing", "failed at step 2"), `when`
-(the latest run), `first_when`, `count`, `trigger` (what set it off), `conditions` (a flat list of `depth`, `text`,
+(the latest run), `first_when`, `count`, `trigger` (what set it off), `version` (the kept spec version the run used, 0 when not recorded), `conditions` (a flat list of `depth`, `text`,
 `verdict`, `reason`), `steps` (`index`, `text`, `status` `ok`, `failed` or `not_run`, `error`) and `detail` (the
 engine's note).
 
-**Caps**: at most 100 rows in `recent` (`MAX_RECENT`), 5 runs per rule (`MAX_RULE_RUNS`), 20 conditions and 20 steps in one
+**Caps**: at most 8 versions per rule in `history` (`MAX_VERSIONS`), 120 lines in one diff (`MAX_DIFF_LINES`) and 200 characters in one diff line or reason (`MAX_DIFF_TEXT`), at most 100 rows in `recent` (`MAX_RECENT`), 5 runs per rule (`MAX_RULE_RUNS`), 20 conditions and 20 steps in one
 row's detail (`MAX_CONDITION_NODES`, `MAX_STEPS`), 200 characters in any one reason, error or step wording (`MAX_TEXT`),
 20000 characters of spec per rule (`MAX_SPEC_CHARS`) and 20 plugin problems. A cut list says so ("3 more not shown").
 **Rules are not capped**: the file grows with the number of rules (up to about 20 KB of spec each), so a house with a
@@ -155,7 +216,7 @@ temporary file). A final write with `running: false` is made at shutdown.
 
 ## The run history
 
-The engine keeps each rule's traces in memory only, so after a restart "Recently" would be empty. The plugin therefore
+The engine keeps each rule's traces in memory only, so after a restart a rule's runs would be empty. The plugin therefore
 keeps a bounded list of finished runs (at most 300 records; consecutive identical runs of one rule are one record with
 a count, so a rule that fires every second and finds its conditions false costs one record) in `run-history.json`. A new
 record is saved within about 5 seconds; a change that only moves counts and times is saved at most every 30 seconds; and
@@ -173,7 +234,7 @@ autumn clock change does not make the data look an hour old. The engine's own ti
 A missing file is a normal first run. A file that cannot be read, or is not what the plugin wrote (including a time that
 cannot be parsed), is reported as a problem, copied aside as `run-history.json.bad` (never over an earlier copy), and the
 list starts empty. The data then says the history was lost and since when, and the page shows that line for a week: an
-empty "Recently" after that does not mean nothing happened. If the bad file cannot be kept aside either, it is not
+empty list of runs after that does not mean nothing happened. If the bad file cannot be kept aside either, it is not
 overwritten and the history is not saved.
 
 ## When something goes wrong
@@ -197,7 +258,8 @@ python3 tests/dashboard_sample.py 8765
 ```
 
 then open `http://localhost:8765/static/pages/majordomo.html`. It serves the page and the sample data, rebuilt around the
-current time on every request (so the page does not say it is not running). Open rows are not kept between refreshes in
-this preview, because its row ids change on every request; in a real install they are stable. To see the "has not
+current time on every request (so the page does not say it is not running). It also stands in for Indigo's command API: a
+switch pressed in the preview changes the sample rule's status in the next data, so the whole press-and-confirm round
+trip can be tried. It does not say whether a real Indigo server accepts the command. To see the "has not
 updated" notice instead, serve `tests/fixtures/dashboard-sample.json` as `majordomo-dashboard.json` from any static
 server laid out as `/static/pages/`.

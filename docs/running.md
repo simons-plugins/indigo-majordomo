@@ -390,10 +390,10 @@ erroring device is treated as an ordinary value. Gate such an automation on a co
 
 ## The dashboard
 
-The plugin installs a read-only page into Indigo's Web Assets and writes the data it shows, on this same loop
+The plugin installs a page into Indigo's Web Assets (it can switch a rule's device on or off and does nothing else, ADR-0010) and writes the data it shows, on this same loop
 (guarded steps at the end of each pass, so they cannot stop a rule). The page is at
 `http(s)://<your Indigo server>/static/pages/majordomo.html`. The settings dialog has "Install and update the dashboard
-page" (default on). It also keeps the run history in `run-history.json` next to `status.json`, so "Recently" survives a
+page" (default on). It also keeps the run history in `run-history.json` next to `status.json`, so a rule's recent runs survive a
 restart. See [dashboard.md](dashboard.md).
 
 ## Not built yet
