@@ -6,8 +6,8 @@ From the engine's condition tree (`engine_conditions.py`, kept in a trace) this 
   ("Must be a weekday.", "Dishwasher Connect operationState must not be Run, DelayedStart, Pause or Finished."), `found` is
   what was found ("It was Saturday."), `met` is "yes", "no" or "unknown", and `depth` says how far in a group it sits.
   A mark always means good for the rule running: "yes" is a need that was met, "no" one that was not. The top-level `if`
-  items are each one requirement ("all of these" is never printed); `any` and a `not` over a mixed list are headed by
-  "At least one of these must be true:" and "None of these may be true:" with their checks one level in.
+  items are each one requirement ("all of these" is never printed); an `any` is headed by "At least one of these must be
+  true:" with its checks one level in, and a `not` over a list is one "must not be" line per check, no header.
 - `why`: one plain sentence saying why the rule did not run (the first need that was not met, in words a person would
   say) or why it did (the reading or two that let it, else "all N checks were met").
 
@@ -28,7 +28,6 @@ MAX_READING = 60
 MET = {"true": "yes", "false": "no", "unknown": "unknown"}
 FLIP = {"yes": "no", "no": "yes", "unknown": "unknown"}
 HEAD_ANY = "At least one of these must be true:"
-HEAD_NONE = "None of these may be true:"
 HEAD_ALL = "All of these must be true:"
 NOT_RECORDED = "it did not run, and the check that stopped it was not recorded."
 NO_CHECKS = "it has no checks."
@@ -343,16 +342,9 @@ class _Words:
                 if met == "unknown":
                     why = shown.why_unmet(False)
                 self.add(f"{leaves[0].subject} must not be {targets}.", shown.found(), met, depth, why, shown.ran)
-            else:
-                head = self.add(HEAD_NONE, "", met, depth)
-                mark = len(self.out)
+            else:  # each of these must not be so: one line each, at this depth, no header
                 for kid in _kids(child):
-                    self.not_held(kid, depth + 1)
-                kids = [c for c in self.out[mark:] if c["depth"] == depth + 1]
-                if met == "no":
-                    head["_why"] = next((c["_why"] for c in kids if c["met"] == "no" and c["_why"]), "")
-                elif met == "unknown":
-                    head["_why"] = next((c["_why"] for c in kids if c["met"] == "unknown"), "")
+                    self.forbid_one(kid, depth)
         elif kind == "all" and _kids(child):
             head = self.add(HEAD_ANY, "", met, depth)
             mark = len(self.out)
@@ -368,16 +360,15 @@ class _Words:
             leaf = _leaf(child)
             self.add(leaf.must(True), leaf.found(), met, depth, leaf.why_unmet(True), leaf.ran)
 
-    def not_held(self, node: dict, depth: int) -> None:
-        """A child of "None of these may be true:": stated as it would be if it held, marked good when it did not."""
-        kind = node.get("kind")
-        if kind in ("any", "all", "not"):
-            self.statement({"kind": "not", "verdict": _negate(node.get("verdict")), "children": [node]}, depth)
+    def forbid_one(self, kid: dict, depth: int) -> None:
+        """One child of a `not` over an `any`: it must not hold, so it is met when the child did not."""
+        if kid.get("kind") in ("any", "all", "not"):
+            self.forbid(kid, {"kind": "not", "verdict": _negate(kid.get("verdict"))}, depth)
             return
-        leaf = _leaf(node)
-        verdict = node.get("verdict")
-        met = FLIP[MET.get(verdict, "unknown")]
-        self.add(leaf.statement(False), leaf.found(), met, depth, leaf.why_unmet(True), leaf.ran)
+        leaf = _leaf(kid)
+        met = MET.get(_negate(kid.get("verdict")), "unknown")
+        self.add(leaf.must(True), leaf.found(), met, depth,
+                 leaf.why_unmet(True) if met != "unknown" else leaf.why_unmet(False), leaf.ran)
 
     def statement(self, node: dict, depth: int) -> None:
         """A check stated as a fact (under "At least one of these must be true:"), marked by whether it held."""

@@ -80,8 +80,9 @@ reload keeps it and back and forward work.
       run that did not start has no list of steps;
     - **Checks:** what the rule needs and what was found, one line each, with a mark: **✓** needed and met, **✗** needed
       and not met, **?** could not be checked ("✓ Dishwasher Connect operationState must not be Run, DelayedStart, Pause
-      or Finished. It was Ready."). A mark always means good for the rule running, so under "None of these may be true:"
-      a check that did not hold is ✓. The marks are text with labels, and ✗ is amber, not red; red is for failed runs and
+      or Finished. It was Ready."). A mark always means good for the rule running: a `not` over several checks is one
+      "must not be" line for each ("✗ houseMode must not be away. It was away." and "✓ alarmArmed must not be true. It
+      was false."), so a ✓ never sits beside a statement that could be read as true. The marks are text with labels, and ✗ is amber, not red; red is for failed runs and
       failed steps. There is no true or false anywhere.
     A card from a file written by 2026.13.x has no list of checks and no **Started by** words: it shows its stored
     sentence as the reason (anything in square brackets removed) and its trigger text.
@@ -231,11 +232,12 @@ engine's note), then, new in format 3:
     internal error or whose trigger could not be told says that instead. For a record written before these existed it
     is the stored `verdict` with anything in square brackets removed;
   * `requirements`: a list of `text` (the need, a sentence), `found` (what was found, a sentence, or empty), `met`
-    (`yes`, `no` or `unknown`: a mark means good for the rule running, so a check under "None of these may be true:"
-    that did not hold is `yes`) and `depth` (0, or how far into a group). Each top-level `if` item is one line ("all of
+    (`yes`, `no` or `unknown`: a mark means good for the rule running, so "alarmArmed must not be
+    true" with "It was false" is `yes`) and `depth` (0, or how far into a group). Each top-level `if` item is one line ("all of
     these" is never printed); `any` is "At least one of these must be true:" with its checks one level in; a `not` over
     one check is "must not be ..."; a `not` over several equals checks of one value is one line ("X must not be A, B or
-    C"); a `not` over a mixed list is "None of these may be true:" with the checks stated positively one level in. A
+    C"); a `not` over a list of other checks is one "must not be" line for each, at the same depth with no header; a `not` over
+    an `all` is "At least one of these must be true:" with each check stated negated. A
     calendar, sun or time-window check says what it needs and what the day or time was; an on/off state reads "must be
     on" and "It was off". Names are the device and variable names without their numeric ids, and state names as they are.
     Up to 30 lines, then "N more checks are not shown.". Empty for a record that has none;

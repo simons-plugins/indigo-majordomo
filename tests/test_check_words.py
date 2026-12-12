@@ -167,18 +167,27 @@ def test_a_time_window_in_clock_times_and_sun_times():
 # -- groups and marks ---------------------------------------------------------------------------------------------------
 
 
-def test_marks_always_mean_good_for_the_rule_running_in_a_mixed_not_any():
+def test_a_not_over_a_mixed_any_is_one_must_not_line_per_check_at_the_same_depth():
     mixed = {"not": {"any": [{"device": DISH, "state": "operationState", "equals": "Run"},
                              {"variable": MODE, "equals": "away"}]}}
     held = World({(DISH["id"], "operationState"): "Run"}, {MODE["id"]: "home"})
     why, reqs = words([mixed], held)
     assert why == "Dishwasher Connect was Run, and it must not be."
-    assert reqs == [req("None of these may be true:", "", "no"),
-                    req("Dishwasher Connect operationState is Run.", "It was Run.", "no", 1),  # it held: bad
-                    req("houseMode is away.", "It was home.", "yes", 1)]  # it did not hold: good
+    assert reqs == [req("Dishwasher Connect operationState must not be Run.", "It was Run.", "no"),
+                    req("houseMode must not be away.", "It was home.", "yes")]
     clear = World({(DISH["id"], "operationState"): "Ready"}, {MODE["id"]: "home"})
     why, reqs = words([mixed], clear)
-    assert [r["met"] for r in reqs] == ["yes", "yes", "yes"] and why == "its check was met."
+    assert [r["met"] for r in reqs] == ["yes", "yes"] and why == "Dishwasher Connect was Ready and houseMode was home."
+
+
+def test_the_owners_alarm_case_never_puts_a_tick_beside_a_statement_that_could_read_as_true():
+    item = {"not": {"any": [{"variable": MODE, "equals": "away"}, {"variable": {"id": 4401, "name": "alarmArmed"},
+                                                                    "equals": "true"}]}}
+    world = World(variables={MODE["id"]: "away", 4401: "false"})
+    why, reqs = words([item], world)
+    assert why == "houseMode was away, and it must not be."
+    assert reqs == [req("houseMode must not be away.", "It was away.", "no"),
+                    req("alarmArmed must not be true.", "It was false.", "yes")]
 
 
 def test_an_any_lists_its_alternatives_one_level_in_and_says_why_none_held():
@@ -200,7 +209,8 @@ def test_deeper_nesting_uses_the_same_phrases_with_more_depth():
     assert [(r["text"], r["depth"]) for r in reqs][:3] == [("At least one of these must be true:", 0),
                                                            ("All of these must be true:", 1),
                                                            ("houseMode is home.", 2)]
-    assert ("None of these may be true:", 1) in [(r["text"], r["depth"]) for r in reqs]
+    assert ("houseMode must not be away.", 1) in [(r["text"], r["depth"]) for r in reqs]
+    assert ("Lamp onOffState must not be on.", 1) in [(r["text"], r["depth"]) for r in reqs]
 
 
 def test_a_nested_all_at_the_top_is_flattened_and_never_printed():
@@ -277,7 +287,7 @@ def test_a_long_list_of_checks_is_cut_and_says_so():
 # -- nothing a person should not see, across every case ----------------------------------------------------------------
 
 
-HEADERS = {"At least one of these must be true:", "None of these may be true:", "All of these must be true:"}
+HEADERS = {"At least one of these must be true:", "All of these must be true:"}
 
 
 def all_cases():
