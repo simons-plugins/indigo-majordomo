@@ -114,6 +114,25 @@ def test_rollback_to_a_text_the_plugin_refuses_writes_nothing_and_has_no_sentenc
     assert reply["written"] is False and reply["sentence"] == "" and reply["note"] == ""
 
 
+def test_apply_refused_on_a_stale_snapshot_has_no_sentence_and_writes_nothing(loaded, indigo, clock, monkeypatch):
+    monkeypatch.setattr(agent_actions, "_write_atomic", lambda *a: pytest.fail("a file was written"))
+    clock.move(agent_actions.STALE_AFTER_SECONDS + 1)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=fresh()), False)
+    assert "stale" in reply["error"].lower()
+    assert reply["written"] is False and reply["sentence"] == "" and reply["note"] == ""
+
+
+def test_rollback_to_a_version_naming_a_device_that_is_gone_has_no_sentence_and_writes_nothing(
+        loaded, indigo, monkeypatch):
+    gone = json.dumps(variable_spec("a", then=[{"device": {"id": 77, "name": "Gone"}, "turn": "on"}]))
+    loaded._versions.save("a", gone, datetime(2026, 12, 9, tzinfo=timezone.utc), "file", "")
+    number = loaded._versions.list("a").versions[0].number
+    monkeypatch.setattr(agent_actions, "_write_atomic", lambda *a: pytest.fail("a file was written"))
+    reply = assert_envelope(call(loaded, indigo, "rollback", id="a", number=number), False)
+    assert [p["kind"] for p in reply["problems"]] == ["not_found"]
+    assert reply["written"] is False and reply["sentence"] == "" and reply["note"] == ""
+
+
 def test_a_write_that_fails_after_the_checks_has_no_sentence(loaded, indigo, monkeypatch):
     def cannot(*args):
         raise OSError(28, "full")
@@ -126,7 +145,26 @@ def test_a_write_that_fails_after_the_checks_has_no_sentence(loaded, indigo, mon
 def test_the_policy_is_not_part_of_validate_so_a_lock_rule_is_valid_and_has_its_sentence(loaded, indigo):
     lock_device(indigo)
     reply = assert_envelope(call(loaded, indigo, "validate", spec=rule(device=6, name="Back door")), True)
-    assert reply["valid"] is True and reply["sentence"] == "When variable v changes, it will turn on Back door."
+    assert reply["valid"] is True and reply["problems"] == []
+    assert reply["sentence"] == "When variable v changes, it will turn on Back door."
+    assert reply["note"] == SHOW
+
+
+# -- a spec `lead` can describe but the structure check refuses ----------------------------------------------------
+
+
+def test_a_describable_spec_with_an_unknown_key_gets_no_sentence_so_the_guard_is_not_a_swallowed_error(
+        loaded, indigo, monkeypatch):
+    spec = dict(variable_spec("fresh"), bogus=1)
+    assert lead(spec, None) == LOG  # the describer is happy with it: only the structure check refuses
+    text = json.dumps(spec)
+    validated = assert_envelope(call(loaded, indigo, "validate", spec=text), True)
+    assert validated["valid"] is False and validated["referencesChecked"] is False
+    assert validated["sentence"] == "" and validated["note"] == ""
+    monkeypatch.setattr(agent_actions, "_write_atomic", lambda *a: pytest.fail("a file was written"))
+    applied = assert_envelope(call(loaded, indigo, "apply", spec=text), False)
+    assert applied["written"] is False and applied["problemCount"] >= 1
+    assert applied["sentence"] == "" and applied["note"] == ""
 
 
 # -- apply --------------------------------------------------------------------------------------------------
@@ -235,7 +273,8 @@ def test_the_warning_for_a_rule_that_could_not_be_put_into_words_names_the_rule_
     monkeypatch.setattr(loaded._agent._log, "warning", lambda text, *a, **k: seen.append(text), raising=False)
     monkeypatch.setattr(agent_actions, "clipped_lead", raiser)
     call(loaded, indigo, "validate", spec=fresh())
-    assert len(seen) == 1 and "'fresh'" in seen[0] and "RuntimeError" in seen[0] and "cannot describe" in seen[0]
+    assert seen == ["rule 'fresh': could not put it into words for the reply's sentence "
+                    "(RuntimeError: cannot describe)"]
 
 
 # -- the sentence is bounded as the page's lead is --------------------------------------------------------------
