@@ -85,11 +85,13 @@ reload keeps it and back and forward work.
       was false."), so a ✓ never sits beside a statement that could be read as true. The marks are text with labels, and ✗ is amber, not red; red is for failed runs and
       failed steps. There is no true or false anywhere.
     A card from a file written by 2026.13.x has no list of checks and no **Started by** words: it shows its stored
-    sentence as the reason (anything in square brackets removed) and its trigger text.
+    sentence as the reason exactly as it was stored (less only the engine's "[judged on ...]" note) and its trigger text;
+    a row with no sentence at all shows its own words ("checked, did nothing"). A card whose plain words could not be made
+    says so in the data and shows that older sentence; the plugin logs it once for the rule.
     Above the list, **All / Acted / Did nothing / Failed / Other** buttons filter the cards and show the number
     of runs in each (every card falls under exactly one, so they add up to All: Other holds missed reports, runs
     skipped, conditions that could not be decided and runs cut short). They work on the runs the data holds, and the page says when that is not all of the rule's history
-    ("Showing 23 of the 60 runs since Majordomo began tracking this rule": the total is the runs kept plus the runs the history
+    ("Showing 23 of the 60 runs recorded": the total is the runs kept plus the runs the history
     recorded as dropped). A data file written by 2026.13.0, which has no `runs_dropped_until`, still draws and shows no
     note; a data file of the previous format
     (version 2) still draws: its cards have no sentence and lead with their own words, and a file newer than the page
@@ -228,20 +230,27 @@ engine's note), then, new in format 3:
   * `why`: one plain sentence, no "Passed:" or "Stopped at:" prefix, no ids, no engine notes. For a run that did not
     run it names the first need that was not met; for one that ran it gives the one or two readings that let it
     ("Dishwasher Connect was Ready."), else "all N checks were met."; a rule with no checks says "it has no checks.";
-    a check that could not be read says "a check could not be read: <reason>."; a run that was skipped, tripped, hit an
+    it is built from the checks at the top that decided the outcome, never from one inside a group that held. A check
+    that could not be read says "<check> could not be read: <reason>."; a run that was skipped, tripped, hit an
     internal error or whose trigger could not be told says that instead. For a record written before these existed it
     is the stored `verdict` with anything in square brackets removed;
   * `requirements`: a list of `text` (the need, a sentence), `found` (what was found, a sentence, or empty), `met`
     (`yes`, `no` or `unknown`: a mark means good for the rule running, so "alarmArmed must not be
-    true" with "It was false" is `yes`) and `depth` (0, or how far into a group). Each top-level `if` item is one line ("all of
+    true" with "It was false" is `yes`) and `depth` (0, or how far into a group). `met` is also `none` for the one line that is only a note ("10 more checks are
+    not shown."), which has no mark. Each top-level `if` item is one line ("all of
     these" is never printed); `any` is "At least one of these must be true:" with its checks one level in; a `not` over
     one check is "must not be ..."; a `not` over several equals checks of one value is one line ("X must not be A, B or
-    C"); a `not` over a list of other checks is one "must not be" line for each, at the same depth with no header; a `not` over
-    an `all` is "At least one of these must be true:" with each check stated negated. A
+    C"); a `not` over a list of other checks is one "must not be" line for each, at the same depth with no header, but only where
+    every check around it must hold (the top, an `all`); inside an either/or group the same list is one line, "All of
+    these must hold:", marked with the group's own result, with the "must not be" lines one level in; a `not` over an
+    `all` is "At least one of these must be true:" with each check stated negated. A group's mark always follows
+    its own checks under its own words. A
     calendar, sun or time-window check says what it needs and what the day or time was; an on/off state reads "must be
     on" and "It was off". Names are the device and variable names without their numeric ids, and state names as they are.
     Up to 30 lines, then "N more checks are not shown.". Empty for a record that has none;
-  * `started_by`: what set the run off, in words, or empty;
+  * `started_by`: what set the run off, in words ("the 22:00 time", "the 5m timer", "Dishwasher Connect operationState
+    changed to Run", "... stayed at Run for 5m"), or empty when it cannot be put in words cleanly (the page then shows
+    the older trigger text);
 * `verdict`: one plain sentence about the checks, empty when the run had none to speak of (a missed firing, say). The page
   does not show it; it is kept for other readers of the file.
   `Stopped at: Dishwasher Connect (1717661374) state operationState was 'Run', which it must not be` for a run stopped
