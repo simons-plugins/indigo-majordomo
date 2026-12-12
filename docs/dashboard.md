@@ -103,6 +103,21 @@ reload keeps it and back and forward work.
     says so; it never shows an empty list instead.
   - Status is shown by word as well as colour: on, off, waiting, problem.
 
+### Names of another plugin's actions
+
+A step that runs another plugin's action is shown with display names, as `run "Send Note" (Messenger)`: the action's
+name read from that plugin's `Actions.xml`, then the plugin's display name. The page and the run records made from now on
+use them; the `list` and `get` summary line, the device's summary and `explain` carry the ids (`explain` adds the names in
+brackets). The ids are in the rule's spec block on the same page, which is where to check them if two plugins share a
+name.
+
+- A name can lag a plugin update or removal by up to 10 minutes. A lookup that fails for a moment makes the sentence
+  fall back to ids (`run action sendNote of Messenger`, or with the plugin's id when its name is not known either), so it
+  can flip between names and ids, and an open confirm dialog may say the rule changed.
+- An action id the plugin does not list reads the same as an `Actions.xml` that could not be read:
+  `run action <id> of <Plugin>`.
+- Runs already in the history keep the words they were recorded with.
+
 ### The switch
 
 The page has exactly one control, decided in [ADR-0010](adr/0010-the-dashboard-may-switch-a-rules-device.md): it

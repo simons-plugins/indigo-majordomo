@@ -31,8 +31,22 @@ def _name(ref: dict, brief: bool) -> str:
     return ref["name"] if brief else f"{ref['name']!r} ({ref['id']})"
 
 
-def describe_step(step: dict, brief: bool = False) -> tuple:
-    """(kind, a sentence saying what the step does). Nothing is run. `brief` leaves out ids and quotes."""
+def _names_of(names, plugin_id: str, action_id: str) -> tuple:
+    """What the lookup says, or no names when there is none or it fails: the names are only a nicety, and a lookup
+    that raises must never stop a rule from loading or a step from being described."""
+    if names is None:
+        return "", ""
+    try:
+        plugin_name, action_name = names(plugin_id, action_id)
+        return plugin_name or "", action_name or ""
+    except Exception:  # a broken lookup is the same as an unknown name
+        return "", ""
+
+
+def describe_step(step: dict, brief: bool = False, names=None) -> tuple:
+    """(kind, a sentence saying what the step does). Nothing is run. `brief` leaves out ids and quotes. `names` is
+    an optional `(plugin id, action id) -> (the plugin's display name, the action's name)`, either empty, for a
+    plugin action's step; without it the step is worded with the ids alone."""
     if "delay" in step:
         return "delay", (f"wait {step['delay']}" if brief
                          else f"wait {step['delay']}, then carry on with the steps after it")
@@ -48,13 +62,20 @@ def describe_step(step: dict, brief: bool = False) -> tuple:
         return "notify", f"notify via {routes}{title}: {_clip(repr(n['message']))}"
     if "plugin_action" in step:
         a = step["plugin_action"]
+        plugin_name, action_name = _names_of(names, a["plugin_id"], a["action_id"])
         if brief:
             on = f" on {_shown_name(a['device'])}" if "device" in a else ""
-            return "plugin_action", f"run action {a['action_id']} of plugin {a['plugin_id']}{on}"
+            if action_name:
+                of = f"({plugin_name})" if plugin_name else f"(plugin {a['plugin_id']})"
+                return "plugin_action", f'run "{action_name}" {of}{on}'
+            of = plugin_name if plugin_name else f"plugin {a['plugin_id']}"
+            return "plugin_action", f"run action {a['action_id']} of {of}{on}"
         on = f" on device {_name(a['device'], False)}" if "device" in a else ""
         props = f", with {len(a['props'])} prop{'s' if len(a['props']) != 1 else ''}" if a.get("props") else ""
-        return "plugin_action", (f"ask plugin {a['plugin_id']!r} to run its action {a['action_id']!r}{on}{props} "
-                                 "(Indigo does not say whether it acted)")
+        plugin_part = f" [{plugin_name}]" if plugin_name else ""
+        action_part = f' ["{action_name}"]' if action_name else ""
+        return "plugin_action", (f"ask plugin {a['plugin_id']!r}{plugin_part} to run its action "
+                                 f"{a['action_id']!r}{action_part}{on}{props} (Indigo does not say whether it acted)")
     if "action_group" in step:
         return "action_group", f"run action group {_name(step['action_group'], brief)}"
     if "turn" in step:
@@ -246,7 +267,7 @@ def _join_steps(parts: list) -> str:
     return _join(parts, "and")
 
 
-def _step_phrases(steps: list) -> list:
+def _step_phrases(steps: list, names=None) -> list:
     """[(text, controls, how many steps it stands for)]: the brief step texts, with a run of the same turn on, off or
     toggle written once (`turn off A and B`) and repeated log, notify and delay steps written once (`... (14 times)`).
     A step controls something unless it is a log, a notify or a delay."""
@@ -263,7 +284,7 @@ def _step_phrases(steps: list) -> list:
             previous = (step["turn"], [_shown_name(step["device"])])
         else:
             previous = None
-        out.append((describe_step(step, brief=True)[1], controls, 1))
+        out.append((describe_step(step, brief=True, names=names)[1], controls, 1))
     merged: list = []
     for text, controls, n in out:  # repeated harmless steps become one phrase
         same = next((i for i, m in enumerate(merged) if not controls and not m[1] and m[3] == text), None)
@@ -326,11 +347,11 @@ def _head(spec: dict) -> str:
     return head
 
 
-def lead(spec: dict) -> str:
+def lead(spec: dict, names=None) -> str:
     """The dashboard's opening sentence for a rule, from its starts, conditions and steps only (never its
     `description`), with no length cap. Example: `At 09:00 on weekdays, it will turn off Kitchen lights and Hall
     lights.` Raises when the spec cannot be described (the caller says so instead of showing nothing)."""
-    steps = _join_steps([p[0] for p in _step_phrases(spec["then"])])
+    steps = _join_steps([p[0] for p in _step_phrases(spec["then"], names)])
     return f"{_head(spec)}, it will {steps}."
 
 
@@ -363,13 +384,13 @@ def device_refs(spec: dict) -> dict:
     return out
 
 
-def summarise(spec: dict) -> str:
+def summarise(spec: dict, names=None) -> str:
     """One line for a valid spec: when it acts, under which conditions, and what it does. At most MAX_SUMMARY
     characters. What it does is what a person approves, so when the line is too long it is the part that says when that
     is cut (and ends in `...`), and only a list of steps too long for the whole line is itself cut (also ending `...`).
     Example: `At 09:00 on weekdays: turn off Kitchen lights and Hall lights.`"""
     head = _head(spec)
-    phrases = _step_phrases(spec["then"])
+    phrases = _step_phrases(spec["then"], names)
     steps = _join_steps([p[0] for p in phrases])
     line = f"{head}: {steps}."
     if len(line) <= MAX_SUMMARY:

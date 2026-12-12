@@ -218,8 +218,9 @@ def _valid_dropped(fact: dict) -> bool:
 
 
 class RunHistory:
-    def __init__(self, path: str):
+    def __init__(self, path: str, action_names=None):
         self.path = path
+        self._action_names = action_names  # the lookup of describe.describe_step; new records only
         self.records: list = []  # oldest first
         self.facts: dict = {}  # automation id -> acted, checked, failed (each None or a mark), since, dropped, dropped_until
         self.began: str = ""  # when this history file was first made
@@ -427,7 +428,7 @@ class RunHistory:
         try:
             when = aware_of(trace.when) if aware_of else None
             record = compact_trace(trace.to_dict(), name, self._spec(auto_id, spec_text), when,
-                                   self._version(version_of, auto_id, spec_text))
+                                   self._version(version_of, auto_id, spec_text), self._action_names)
         except Exception:  # whatever is odd about the trace, the run is still listed, with less to show
             record = {"rule_id": str(auto_id), "rule_name": str(name or auto_id), "outcome": "", "count": 1,
                       "first_when": self.started, "last_when": self.started, "detail": "", "trigger": "",
@@ -442,7 +443,8 @@ class RunHistory:
         steps have run), so a run cut short shows how far it got. A change rides the normal save; the shutdown save
         carries the latest. Never raises."""
         try:
-            now = compact_trace(trace.to_dict(), name, self._spec(auto_id, spec_text), None)
+            now = compact_trace(trace.to_dict(), name, self._spec(auto_id, spec_text), None,
+                                action_names=self._action_names)
         except Exception:  # an odd trace keeps what was listed
             return
         latest = {"was": trace.outcome, "conditions": now["conditions"], "steps": now["steps"],
@@ -579,7 +581,7 @@ class RunHistory:
             version = was_open.get("spec_version") if was_open is not None else \
                 self._version(version_of, auto_id, spec_text)
             record = compact_trace(trace.to_dict(), name, self._spec(auto_id, spec_text),
-                                   aware_of(trace.when) if aware_of else None, version)
+                                   aware_of(trace.when) if aware_of else None, version, self._action_names)
             if trace.outcome == "missed":
                 decision = self._judge_missed(auto_id, trace, aware_of)
                 if decision is None:
