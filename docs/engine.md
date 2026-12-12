@@ -189,6 +189,7 @@ Every `if` item is **true**, **false** or **unknown**. Unknown is not false.
 |---|---|
 | device state or variable cannot be read | unknown (the trace holds the reason) |
 | numeric comparison on a value that is not a number | unknown |
+| `equals`, `not_equals`, `one_of` or `not_one_of` on a value that cannot be compared | unknown |
 | `sun`, or a window using sunrise/sunset, and the sun times cannot be read | unknown |
 | the world returns a value of the wrong shape (None for a time, aware next to naive) | unknown (the trace holds the reason) |
 
@@ -207,6 +208,13 @@ Every `if` item is **true**, **false** or **unknown**. Unknown is not false.
 `any` is the mirror: true if any child is true, else unknown if any child is
 unknown, else false. The top-level `if` list is an `all`; a missing or empty
 `if` is true.
+
+`unless` has no logic of its own. `conditions_of(spec)` (in `engine_conditions.py`) returns the `if` items followed,
+when the spec has an `unless`, by `{"not": {"any": [<unless items>]}}`, and every caller (a run, `explain`) evaluates
+that list with the one `evaluate`. The `not` node in the trace carries `"unless": true` so the card and `explain` can
+say where it came from; nothing else about it differs. `one_of`, `not_one_of` and `not_equals` judge each value with the
+same `same_value` as `equals` (`true` is not `1`, `"5"` is not `5`): `one_of` is true if any value is the same,
+`not_one_of` and `not_equals` are its opposite, and a value that cannot be read is unknown for all three, never true.
 
 Every item is evaluated (nothing is short-circuited), so the trace shows the
 verdict of each item as a tree mirroring the spec.

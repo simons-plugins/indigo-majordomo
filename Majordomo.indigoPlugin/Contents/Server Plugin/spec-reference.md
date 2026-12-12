@@ -21,6 +21,7 @@ Rules that apply everywhere:
 | `description` | no | string |
 | `when` | yes | non-empty list of `when` items; any one fires the automation |
 | `if` | no | list of `if` items; all must hold |
+| `unless` | no | non-empty list of `if` items (same grammar as `if`); the rule does not run if **any** of them holds (see "Excluding values and exceptions") |
 | `then` | yes | non-empty list of steps, run in order |
 | `mode` | no | `skip` (default), `restart`, `queue`: what happens if it fires while still running |
 
@@ -63,8 +64,8 @@ variable's text as a number, and if it is not a number the comparison is
 
 | Kind | Keys |
 |---|---|
-| device state | `device`, `state`, exactly one of `equals` (string, number or boolean), `above`, `below`, `at_least`, `at_most` |
-| variable | `variable`, exactly one of `equals` (a string), `above`, `below`, `at_least`, `at_most` |
+| device state | `device`, `state`, exactly one of `equals`, `not_equals` (a string, number or boolean each), `one_of`, `not_one_of` (a list of them), `above`, `below`, `at_least`, `at_most` |
+| variable | `variable`, exactly one of `equals`, `not_equals` (a string each), `one_of`, `not_one_of` (a list of strings), `above`, `below`, `at_least`, `at_most` |
 | time window | `after` and/or `before` (times); at least one |
 | sun | `sun`: `"up"` or `"down"` |
 | calendar | `calendar`: an object with at least one of `weekday`, `month`, `monthday`, `between` (see below) |
@@ -72,12 +73,74 @@ variable's text as a number, and if it is not a number the comparison is
 | all | `all`: non-empty list of `if` items; true if every one holds |
 | not | `not`: one `if` item (not a list) |
 
-`any`, `all` and `not` nest at most 16 levels deep; a deeper group is one
-error at the path where the limit is passed. `for` is not allowed in `if`.
+`any`, `all` and `not` nest at most 16 levels deep (counted from each item of `if` or `unless`); a deeper group is one
+error at the path where the limit is passed. `for` is not allowed in `if` or `unless`.
+
+Exactly one comparison per item, whichever keys: `equals` with `one_of` in one item is an error. The new keys are for
+`if` and `unless` only; `when` does not take them.
 
 A window with both `after` and `before` where `after` is later than `before`
 wraps past midnight (`"after": "22:00", "before": "06:00"` is the night).
 Identical `after` and `before` is an error: the window would be empty.
+
+## Excluding values and exceptions: `not_one_of`, `not_equals`, `unless`
+
+Three comparisons say "not these" directly, so a rule does not have to be written with `not` and `any`:
+
+| Key | Holds when the value | Value |
+|---|---|---|
+| `one_of` | equals any item | a list of 1 to 20 values, no duplicates |
+| `not_one_of` | equals none of them | a list of 1 to 20 values, no duplicates |
+| `not_equals` | is not this | one value |
+
+Values follow `equals` exactly: a string, number or boolean on a device state, a string on a variable, and the same
+equality (`5` equals `5.0`, but `true` is not `1` and `"5"` is not `5`). A list with no values, a duplicate, a nested
+list or a value of the wrong type is an error, at the path of the list item. A value that cannot be read is
+**unknown** for all three, never true: `not_one_of` and `not_equals` on a device that is offline do not pass, so the
+rule does not act.
+
+`unless` is a list of `if` items at the top of the spec. **The rule does not run if any one of them holds.** It means
+exactly `{"not": {"any": [ ...the unless items... ]}}` added to the end of `if`, and is judged by the same logic,
+including unknown: an `unless` item that cannot be read leaves the outcome unknown (the rule does not act) unless
+something else already makes it false. A spec may have `unless` without `if`. An empty list is an error.
+
+```json
+{
+  "id": "dishwasher-not-running",
+  "name": "Dishwasher is not running",
+  "when": [{ "time": "20:30" }, { "time": "22:00" }],
+  "if": [
+    { "device": { "id": 1300000012, "name": "Dishwasher Connect" }, "state": "operationState",
+      "not_one_of": ["Run", "DelayedStart", "Pause", "Finished"] }
+  ],
+  "then": [{ "notify": { "message": "The dishwasher is not running." } }]
+}
+```
+
+The page reads this as "At 20:30 or at 22:00, if Dishwasher Connect operationState is not 'Run', 'DelayedStart', 'Pause'
+or 'Finished', it will send a notification." The same exclusion written as `"unless": [{ ...the same device and state...,
+"one_of": [ ...the four values... ] }]` reads "unless Dishwasher Connect operationState is 'Run', 'DelayedStart',
+'Pause' or 'Finished'". Separate exceptions go in `unless`, one item each:
+
+```json
+"unless": [
+  { "variable": { "id": 1300000012, "name": "guests_staying" }, "equals": "true" },
+  { "variable": { "id": 1300000014, "name": "holiday" }, "equals": "true" }
+]
+```
+
+On the Runs card each item is one "must not be" line, and the reason names the one that stopped the rule
+("holiday was true, and it must not be.").
+
+**Which form to write.** Most rules can be said in more than one way; choose the first that fits:
+
+1. Excluding values of **one thing**: `not_one_of` (several values) or `not_equals` (one). Not `not` over `any` of `equals`.
+2. **Separate exceptions** (different devices or variables, a window, the sun): `unless`, one item each. Not `not`
+   over `any`.
+3. `not` only when neither fits: to negate a group (`all`, a calendar) or one check that has no inverse key.
+
+Do not write `not` over `any` at the top of `if` for what `unless` says, and do not write `not` over a single `equals`
+for what `not_equals` says.
 
 ## Calendar conditions
 
@@ -204,7 +267,7 @@ Full detail in [engine.md](engine.md). What an author needs to know:
 - **Calendar.** A `calendar` item reads a local date and weekday (the due date for a time firing, otherwise the
   date the engine handles the firing) and never returns unknown (see Calendar conditions above).
 - **Unknown is not false.** An `if` item that cannot be read or compared is
-  "unknown": `not` of unknown is unknown, `all` is false if any item is false
+  "unknown" (`unless` items included: see above): `not` of unknown is unknown, `all` is false if any item is false
   and otherwise unknown if any is, `any` is true if any item is true and
   otherwise unknown if any is. Only a true result runs the steps.
 - **One update, one firing.** When one device update changes several states an automation watches, the
