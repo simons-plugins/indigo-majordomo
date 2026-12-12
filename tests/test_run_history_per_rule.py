@@ -353,3 +353,112 @@ def test_a_loose_record_merged_with_a_new_one_stays_loose():
     assert dashboard.same_group(old, new)
     merged = dashboard.merge_pair(old, new)
     assert merged["count"] == 4 and merged["loose"] is True
+
+
+# -- merging is per rule: another rule's records in between do not keep a rule's runs apart --------------------------
+
+
+def nothing(rule, when, observed="Run"):
+    return at(rule, "conditions_false", when, conditions=tree(observed))
+
+
+def pass_of(h, *items):
+    """Ingest several rules' traces in one pass: (rule, trace) pairs."""
+    h.ingest_all([(rule, rule.upper(), [t], None) for rule, t in items], aware_of)
+
+
+def test_two_busy_rules_alternating_every_minute_for_an_hour_are_one_record_each(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    items = []
+    for minute in range(60):
+        items.append(("a", nothing("a", day(10, minute))))
+        items.append(("b", nothing("b", day(10, minute, 30))))
+    pass_of(h, *items)
+    assert sorted((r["rule_id"], r["count"]) for r in h.records) == [("a", 60), ("b", 60)]
+
+
+def test_another_rules_record_in_between_does_not_keep_a_rules_identical_runs_apart(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    pass_of(h, ("a", nothing("a", day(10, 0))), ("b", at("b", "ran", day(10, 2))), ("a", nothing("a", day(10, 5))))
+    assert [(r["rule_id"], r["count"]) for r in h.records] == [("b", 1), ("a", 2)]
+
+
+def test_a_different_outcome_of_the_same_rule_in_between_does_keep_them_apart(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    pass_of(h, ("a", nothing("a", day(10, 0))), ("a", at("a", "ran", day(10, 1))), ("a", nothing("a", day(10, 2))))
+    assert [(r["rule_id"], r["outcome"], r["count"]) for r in h.records] == \
+        [("a", "conditions_false", 1), ("a", "ran", 1), ("a", "conditions_false", 1)]
+    g = RunHistory(str(tmp_path / "g.json"))  # the same across two passes
+    pass_of(g, ("a", nothing("a", day(10, 0))))
+    pass_of(g, ("a", at("a", "ran", day(10, 1))))
+    pass_of(g, ("a", nothing("a", day(10, 2))))
+    assert len(g.records) == 3
+
+
+def test_a_merge_that_skips_over_other_rules_records_keeps_the_list_ordered_by_time_and_recent_newest_first(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    pass_of(h, ("a", nothing("a", day(10, 0))), ("b", at("b", "ran", day(10, 2))), ("c", at("c", "ran", day(10, 4))),
+            ("a", nothing("a", day(10, 6))))
+    assert [r["rule_id"] for r in h.records] == ["b", "c", "a"]
+    stamps = [r["last_when"] for r in h.records]
+    assert stamps == sorted(stamps) and h.records[-1]["first_when"].endswith("10:00:00+00:00")
+    doc = build([entry("a"), entry("b"), entry("c")], h.records, facts=h.facts)
+    assert [r["rule_id"] for r in doc["recent"]] == ["a", "c", "b"]
+    assert [r["when"] for r in doc["recent"]] == sorted((r["when"] for r in doc["recent"]), reverse=True)
+
+
+def test_a_merge_across_passes_moves_the_record_to_where_its_new_time_belongs(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    pass_of(h, ("a", nothing("a", day(10, 0))), ("b", at("b", "ran", day(10, 2))))
+    pass_of(h, ("a", nothing("a", day(10, 3))))
+    assert [(r["rule_id"], r["count"]) for r in h.records] == [("b", 1), ("a", 2)]
+    assert h.urgent is True or h.dirty  # only a count moved: still saved, never lost
+    h.urgent = False
+    pass_of(h, ("a", nothing("a", day(10, 4))))
+    assert h.urgent is False and h.records[-1]["count"] == 3  # a count alone is not an urgent save
+
+
+def test_the_per_rule_limits_still_hold_when_rules_interleave(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    items = []
+    for i in range(60):  # each firing reads a different value, so none merges
+        items.append(("a", nothing("a", day(0, 0) + timedelta(minutes=20 * i), f"v{i}")))
+        items.append(("b", nothing("b", day(0, 10) + timedelta(minutes=20 * i), f"w{i}")))
+    pass_of(h, *items)
+    for rule in ("a", "b"):
+        mine = [r for r in h.records if r["rule_id"] == rule]
+        assert len(mine) == run_history.MAX_NOTHING_PER_RULE
+    stamps = [r["last_when"] for r in h.records]
+    assert stamps == sorted(stamps)
+
+
+def test_merge_adjacent_merges_per_rule_and_orders_by_the_newer_run():
+    def rec(rule, minute, outcome="conditions_false"):
+        stamp = f"2026-12-07T10:{minute:02d}:00+00:00"
+        return dict(v1_record(rule, first=stamp, last=stamp, outcome=outcome), trigger="t")
+    merged = dashboard.merge_adjacent([rec("a", 0), rec("b", 1), rec("a", 2), rec("b", 3)])
+    assert [(r["rule_id"], r["count"]) for r in merged] == [("a", 2), ("b", 2)]
+    kept = dashboard.merge_adjacent([rec("a", 0), rec("a", 1, "ran"), rec("a", 2)])
+    assert [r["outcome"] for r in kept] == ["conditions_false", "ran", "conditions_false"]
+
+
+# -- an odd trace --------------------------------------------------------------------------------------------------
+
+
+def test_an_open_run_whose_trace_was_odd_still_says_something_honest_through_the_data_file(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    h.load(NOW)  # the plugin always loads first: that is what stamps the fallback record
+    odd = at("r", "running", day(10, 0))
+    odd.when = "not a time"  # compact_trace cannot read this: the fallback record is listed
+    h.ingest_all([("r", "R", [odd], None)], aware_of)
+    assert h.open_runs and "verdict" not in h.open_runs[0] and h.open_runs[0]["conditions"] == []
+    h.save(NOW)
+    g = RunHistory(str(tmp_path / "h.json"))
+    assert g.load(NOW) == "" and [r["outcome"] for r in g.records] == ["interrupted"]
+    row = build([entry("r")], g.records, facts=g.facts)["rules"][0]["runs"][0]
+    assert row["outcome"] == "interrupted" and row["text"] == "cut short: Majordomo stopped during this run"
+    assert row["verdict"] == ""  # no checks were ever seen for it: the words above are its whole statement
+    assert row["checks"] == "" and row["conditions"] == []
+    stopped = dict(g.records[0], outcome="conditions_false", conditions=[])
+    said = build([entry("r")], [stopped])["rules"][0]["runs"][0]["verdict"]
+    assert said == "Stopped at: the check that stopped it was not recorded"

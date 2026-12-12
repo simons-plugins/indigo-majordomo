@@ -7,7 +7,8 @@ firings it has had and since when it has been tracked. So a rule's last line nev
 separate from the engine: it only reads the traces the engine already holds (and the ones of a rule that was just
 removed), and the engine's own ring is not changed.
 
-Consecutive records of the same rule and outcome are stored as one with a count, so a rule that fires every second and
+Records that are consecutive for one rule (other rules' records between them do not keep them apart), identical and
+close together in time are stored as one with a count, so a rule that fires every second and
 finds its conditions false costs one record, not the whole list.
 
 Everything here is called from the plugin's loop only. Times are text with a UTC offset, taken from an aware clock by
@@ -23,8 +24,8 @@ import shutil
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
-from dashboard import (ACTED_OUTCOMES, FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, aware, compact_trace,
-                       merge_pair, same_group)
+from dashboard import (ACTED_OUTCOMES, FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, add_record, aware,
+                       compact_trace)
 from engine_trace import LIVE_OUTCOMES
 from engine_triggers import TIME_GRACE
 
@@ -509,7 +510,7 @@ class RunHistory:
                    version_of: Optional[Callable] = None) -> None:
         """Record the finished traces of several rules that were not recorded before, in the order they happened.
         `batch` is a list of (automation id, name, traces, spec text); `aware_of(when)` gives a naive local time as
-        text with a UTC offset. Sorting across all the rules first is what keeps A, B, A as three records, not two. A
+        text with a UTC offset. Sorting across all the rules first keeps the list in time order. A record merges into the latest record of its own rule, wherever that sits (other rules' records in between do not keep two runs apart; a run of the same rule with another outcome or result does). A
         "missed" trace is judged from the history so far (`_judge_missed`) and dropped when the history shows it was
         handled."""
         self._notice(batch, aware_of, version_of)
@@ -535,10 +536,7 @@ class RunHistory:
                     continue
                 record["missed"] = decision
             self._note(auto_id, record)
-            if self.records and same_group(self.records[-1], record):
-                self.records[-1] = merge_pair(self.records[-1], record)
-            else:
-                self.records.append(record)
+            if add_record(self.records, record):
                 self.urgent = True
         self.records[:] = limit_per_rule(self.records)
         self.dirty = True

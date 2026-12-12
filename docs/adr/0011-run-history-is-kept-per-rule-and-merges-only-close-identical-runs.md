@@ -3,7 +3,7 @@ parent: Decisions
 nav_order: 11
 title: "ADR-0011: The run history is kept per rule and merges only runs that are close together and identical"
 
-status: "proposed"
+status: "accepted"
 date: 2026-12-12
 decision-makers: Simon Clark
 consulted: none
@@ -47,7 +47,9 @@ the file, keeps each rule's runs of each kind, and never shows a time or trigger
 
 * Each rule keeps its last 20 records that acted or failed (everything but "conditions not met") and, apart, its last 20
   that checked and did nothing. The file is also bounded as a whole when read.
-* Two consecutive records are one, with a count and the first and last time, only when the outcome is the same, the
+* Two records of one rule are one, with a count and the first and last time, only when they are consecutive for that
+  rule (another rule's records in between do not keep them apart; a record of the same rule with another outcome or
+  result does), the outcome is the same, the
   result is identical (trigger text, each check's verdict and the value it read, each step and its status, spec
   version) and the later started less than 15 minutes after the earlier one's last time.
 * A record of a run whose conditions were not met says which check stopped it and the value read; a record of a run that

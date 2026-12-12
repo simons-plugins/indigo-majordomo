@@ -5,7 +5,7 @@ run records) into one plain dict, `majordomo-dashboard.json`, that the page only
 is tested; the page formats times in the browser's own zone and nothing else. The format is in docs/dashboard.md.
 
 A *record* is what is kept of a finished run (see `run_history.py`): a few facts in plain data, oldest first.
-Consecutive records of the same rule with the same outcome are one record with a `count`. A *row* is a record as the
+Records of the same rule that are consecutive for that rule (another rule's records between them do not count), with the same outcome and result, close together in time, are one record with a `count`. A *row* is a record as the
 page shows it, with its wording added.
 
 Every text that came from a rule or a log (names, summaries, reasons) is passed through unchanged as a JSON string;
@@ -190,16 +190,39 @@ def merge_pair(older: dict, newer: dict) -> dict:
     return merged
 
 
+def add_record(records: list, record: dict) -> bool:
+    """Add a record (newer than every one in `records`, oldest first) to the list. It merges into the most recent
+    record of its own rule, wherever that sits, when `same_group` holds: other rules' records in between do not keep
+    two runs of one rule apart, but a record of the same rule with another outcome or result does. The merged record
+    has the newer time, so it moves to the end and the list stays in time order. Returns True when a record was added,
+    False when only a count moved."""
+    for index in range(len(records) - 1, -1, -1):
+        if records[index]["rule_id"] == record["rule_id"]:
+            if same_group(records[index], record):
+                merged = merge_pair(records[index], record)
+                del records[index]
+                records.append(merged)
+                return False
+            break
+    records.append(record)
+    return True
+
+
 def merge_adjacent(records: list) -> list:
-    """Consecutive records of the same rule and outcome as one (oldest first, in and out). A record of another rule
-    or another outcome between them keeps them apart."""
-    out: list = []
-    for record in records:
-        if out and same_group(out[-1], record):
-            out[-1] = merge_pair(out[-1], record)
+    """Records of the same rule that are consecutive for that rule (oldest first, in and out) as one, by `same_group`:
+    a record of another rule between them does not keep them apart, a record of the same rule with another outcome or
+    result does. A merged record stands where its newer run does, so the list stays in time order."""
+    groups: list = []  # [position of its newest run, the merged record]
+    latest: dict = {}  # rule id -> its most recent entry in `groups`
+    for position, record in enumerate(records):
+        entry = latest.get(record["rule_id"])
+        if entry is not None and same_group(entry[1], record):
+            entry[0], entry[1] = position, merge_pair(entry[1], record)
         else:
-            out.append(dict(record))
-    return out
+            entry = latest[record["rule_id"]] = [position, dict(record)]
+            groups.append(entry)
+    groups.sort(key=lambda item: item[0])
+    return [item[1] for item in groups]
 
 
 # -- wording a record as a row -------------------------------------------------------------------------------------

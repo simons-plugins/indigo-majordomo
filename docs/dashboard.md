@@ -246,8 +246,9 @@ The engine keeps each rule's traces in memory only, so after a restart a rule's 
 keeps a bounded list of finished runs in `run-history.json`. Each rule keeps its last 20 records that acted or failed
 (everything but "conditions not met", missed and cut-short runs included) and, counted apart, its last 20 that checked
 and did nothing (`MAX_ACTED_PER_RULE`, `MAX_NOTHING_PER_RULE`), so neither kind can push the other out and no rule can
-push out another's. Two consecutive records are one, with a count and the first and last time, only when they are the
-same outcome, the result is identical (what set it off, each check's verdict and the value it read, each step and its
+push out another's. Two records of one rule are one, with a count and the first and last time, only when they are consecutive for that
+rule (other rules' records in between do not keep them apart, so two busy rules do not stop each other merging; a
+record of the same rule with another outcome or result does) and are the same outcome, the result is identical (what set it off, each check's verdict and the value it read, each step and its
 status, the version of the spec) and the later one started less than 15 minutes after the earlier one's last time
 (`MERGE_WITHIN`; exactly 15 is not merged). A rule that fires every second and finds the same thing costs one record per
 unchanged stretch; a rule that fires at 20:30 and again at 22:00 has two records, each with its own time and its own
