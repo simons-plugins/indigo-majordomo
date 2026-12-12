@@ -242,3 +242,26 @@ def test_open_runs_left_by_a_stopped_plugin_become_records_within_the_per_rule_l
     assert h.load(NOW) == ""
     assert len(h.records) == run_history.MAX_ACTED_PER_RULE == 20 and h.dirty and h.urgent
     assert [r["outcome"] for r in h.records] == ["interrupted"] * 20 and h.records[-1]["trigger"] == "t24"
+
+
+# -- the checks flag follows what the trace recorded -----------------------------------------------------------------
+
+
+def test_a_skipped_busy_run_whose_checks_passed_is_marked_passed_and_a_run_with_no_checks_is_not(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    feed(h, device_fired(day(11, 0, 0), 0, two_checks("home", 0, mode_verdict="true"), outcome="skipped_busy"))
+    bare = device_fired(day(12, 0, 0), 0, None, outcome="skipped_busy")
+    feed(h, bare)
+    rows = build([entry("r")], h.records, facts=h.facts)["rules"][0]["runs"]
+    passed, none = rows[1], rows[0]
+    assert passed["checks"] == "passed" and passed["verdict"].startswith("Passed:")
+    assert none["checks"] == "" and none["verdict"] == ""
+
+
+def test_checks_follow_the_recorded_verdicts_for_every_outcome_that_has_a_tree(tmp_path):
+    h = RunHistory(str(tmp_path / "h.json"))
+    feed(h, device_fired(day(11, 0, 0), 0, two_checks("away", 0), outcome="trigger_unknown"),
+         device_fired(day(12, 0, 0), 0, two_checks("home", 0, "unknown", "true") | {"verdict": "unknown"},
+                      outcome="conditions_unknown"))
+    rows = build([entry("r")], h.records, facts=h.facts)["rules"][0]["runs"]
+    assert [r["checks"] for r in rows] == ["unknown", "stopped"]

@@ -306,8 +306,20 @@ def outcome_text(record: dict) -> str:
     return base if count == 1 else f"{base} ({count} times)"
 
 
-CHECKED_OUTCOMES = {"ran": "passed", "failed": "passed", "abandoned": "passed", "conditions_false": "stopped",
-                    "conditions_unknown": "unknown"}  # outcome -> what the rule's checks did ("" for any other)
+CHECKS_OF_VERDICT = {"true": "passed", "false": "stopped", "unknown": "unknown"}
+CHECKS_OF_SENTENCE = (("Passed:", "passed"), ("Stopped at:", "stopped"), ("Could not decide:", "unknown"))
+
+
+def checks_of(record: dict, verdict: str) -> str:
+    """What the rule's checks did, from what the trace recorded, whatever the outcome: the verdict of the top of the
+    recorded checks. A record with no checks recorded says what its sentence says (a record from before sentences were
+    kept has one chosen by outcome); empty when it says nothing."""
+    conditions = record.get("conditions")
+    if isinstance(conditions, list) and conditions and isinstance(conditions[0], dict):
+        found = CHECKS_OF_VERDICT.get(conditions[0].get("verdict"))
+        if found:
+            return found
+    return next((word for prefix, word in CHECKS_OF_SENTENCE if verdict.startswith(prefix)), "")
 
 
 def _base_id(record: dict) -> str:
@@ -342,7 +354,7 @@ def make_row(record: dict, row_id: Optional[str] = None) -> dict:
         "trigger": record["trigger"], "conditions": record["conditions"], "steps": record["steps"],
         "detail": record["detail"], "version": record.get("spec_version") or 0,  # 0: the version is not recorded
         "verdict": verdict,
-        "checks": CHECKED_OUTCOMES.get(record["outcome"], ""),
+        "checks": checks_of(record, verdict),
         "close_together": not record.get("loose"),  # True: every run in a counted row came within MERGE_WITHIN of the last
     }
 

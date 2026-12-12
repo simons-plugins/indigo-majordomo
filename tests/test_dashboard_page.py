@@ -239,7 +239,9 @@ def test_the_filter_has_four_choices_counts_and_says_it_works_on_what_is_shown(h
 
 def test_a_version_two_file_is_still_drawn_and_a_newer_one_says_so(html):
     assert "var SUPPORTED_VERSION = 3;" in html and "var OLDEST_VERSION = 2;" in html
-    assert "parsed.version >= OLDEST_VERSION && parsed.version <= SUPPORTED_VERSION" in html
+    assert "parsed.version === OLDEST_VERSION || parsed.version === SUPPORTED_VERSION" in html  # exactly 2 or 3
+    assert "parsed.version >= OLDEST_VERSION" not in html  # 2.5, "3" and [3] are not versions
+    assert 'typeof parsed.version === "number" && parsed.version > SUPPORTED_VERSION' in html
     assert "which this page does not understand; update the page" in html and "the data file is newer than this page" in html
     view = runs_view(html)
     assert "if (r.verdict)" in view and 'el("p", "s", r.text)' in view  # a row with no verdict leads with its words

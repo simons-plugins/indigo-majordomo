@@ -220,8 +220,9 @@ engine's note), then, new in format 3:
   saved before sentences were kept is not worked out from what it holds: it gets a fixed sentence by outcome (`Stopped
   at: the check that stopped it was not recorded`, `Could not decide: the check was not recorded`, `Passed: all checks`
   for a run that went ahead, or none). Cut at 400 characters;
-* `checks`: what the rule's checks did, for the colour: `passed`, `stopped`, `unknown`, or empty when the outcome says
-  nothing about them;
+* `checks`: what the rule's checks did, for the colour: `passed`, `stopped`, `unknown`, taken from the verdicts the trace
+  recorded for any outcome that has them (a run skipped because the rule was busy can still have passed its checks), or
+  empty when no checks were recorded;
 * `close_together`: true when every run counted in the row came less than 15 minutes (`MERGE_WITHIN`) after the one
   before. False for a row counted by the previous format of the history, where runs were merged whatever the gap: the
   page then says how far apart they were is not known.

@@ -1127,9 +1127,9 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
         if (!isObj(parsed) || !Array.isArray(parsed.rules) || !Array.isArray(parsed.recent)) {
           throw new Error("the data file is not in the format this page expects");
         }
-        if (!(parsed.version >= OLDEST_VERSION && parsed.version <= SUPPORTED_VERSION)) {
+        if (!(parsed.version === OLDEST_VERSION || parsed.version === SUPPORTED_VERSION)) {
           throw new Error("the data file is format version " + parsed.version + ", which this page does not understand; update the page" +
-                          (parsed.version > SUPPORTED_VERSION ? " (the data file is newer than this page)" : ""));
+                          (typeof parsed.version === "number" && parsed.version > SUPPORTED_VERSION ? " (the data file is newer than this page)" : ""));
         }
         lastError = "";
         loadedAt = Date.now();
