@@ -463,6 +463,7 @@ class _Checker:
             return
         if len(value) > MAX_LIST_VALUES:
             self.add(here, f"{key} has {len(value)} values; at most {MAX_LIST_VALUES} are allowed")
+            return  # an oversized list is one problem; its entries are not walked
         first: dict = {}
         for i, one in enumerate(value):
             there = f"{here}[{i}]"

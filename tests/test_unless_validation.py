@@ -187,3 +187,11 @@ def test_the_no_comparison_message_lists_every_key_in_order():
     assert only(problems(**{"if": [dev(equals=1, one_of=[1])]}), "if[0]") == (
         "needs exactly one comparison, one of: equals, not_equals, one_of, not_one_of, above, below, at_least, at_most; "
         "found 2 (equals, one_of)")
+
+
+def test_an_oversized_list_is_one_problem_and_its_entries_are_not_walked():
+    """A list over the limit is refused for its size alone: a duplicate or a wrong type inside it adds nothing, and the
+    entries are never compared with each other (a long list of colliding numbers would make that slow)."""
+    too_many = ["same"] * (MAX_LIST_VALUES + 1) + [None, ["nested"]]
+    assert problems(**{"if": [dev(one_of=too_many)]}) == [
+        ("if[0].one_of", f"one_of has {len(too_many)} values; at most {MAX_LIST_VALUES} are allowed")]
