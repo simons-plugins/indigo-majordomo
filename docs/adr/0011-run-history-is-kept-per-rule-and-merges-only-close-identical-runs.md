@@ -1,0 +1,79 @@
+---
+parent: Decisions
+nav_order: 11
+title: "ADR-0011: The run history is kept per rule and merges only runs that are close together and identical"
+
+status: "proposed"
+date: 2026-12-12
+decision-makers: Simon Clark
+consulted: none
+informed: none
+---
+# ADR-0011: The run history is kept per rule and merges only runs that are close together and identical
+
+This amends the details of ADR-0006 that describe the run history: one bounded list in which "consecutive identical
+runs of a rule are one record with a count", and "5 runs per rule" in the data file. ADR-0006 is not edited, and its
+decision (a static page fed by a data file, a history that survives a restart and says when it was lost) stands.
+
+## Context and Problem Statement
+
+A rule ran at 20:30 and again at 22:00. The page said "Runs (2)", then "Runs, newest first (1)", then showed one card
+saying "20:30 to 22:00, ran 2 times, Fired by: At 22:00". The 20:30 firing was never shown, and the trigger shown
+belonged only to the later one. The cause was the storage: consecutive records of one rule and outcome were merged
+whatever the gap and whatever the trigger, one list of 300 records was shared by every rule, and only 5 per rule were
+published. A busy rule could also push every other rule's records out of the list.
+
+How should the history be kept so that every firing a reader sees is its own, a flood still costs little, and one
+rule cannot hide another's runs?
+
+## Decision Drivers
+
+* A card must never claim a time, or a trigger, that is not its own.
+* A rule that fires every second must not flood the file.
+* A rule that mostly checks and does nothing must not push out the runs that acted.
+* The caller reading the page, or an agent reading the file, believes what it is told.
+
+## Considered Options
+
+* Keep one shared list and raise its size.
+* Keep a list per rule, with separate limits for runs that acted or failed and runs that did nothing, and merge only
+  identical runs that are close together.
+* Store every firing, with no merging.
+
+## Decision Outcome
+
+Chosen option: "a list per rule, merging only identical runs close together", because it is the only one that bounds
+the file, keeps each rule's runs of each kind, and never shows a time or trigger that is not the card's own.
+
+* Each rule keeps its last 20 records that acted or failed (everything but "conditions not met") and, apart, its last 20
+  that checked and did nothing. The file is also bounded as a whole when read.
+* Two consecutive records are one, with a count and the first and last time, only when the outcome is the same, the
+  result is identical (trigger text, each check's verdict and the value it read, each step and its status, spec
+  version) and the later started less than 15 minutes after the earlier one's last time.
+* A record of a run whose conditions were not met says which check stopped it and the value read; a record of a run that
+  acted carries one sentence about its checks. Both are made in Python, from the engine's own condition tree, which now
+  keeps `subject`, `op` and `target` on each device-state and variable check beside the `observed` value it already had.
+* The data file is format version 3; the history file is version 2. A version 1 history is converted, with its merged
+  records left merged and marked as of unknown spacing.
+
+### Consequences
+
+* Good, because each card is one firing or a stretch of unchanged ones, with its own time and trigger.
+* Good, because a rule that checks a thousand times cannot evict its own runs that acted, or another rule's records.
+* Bad, because a rule whose trigger text carries a changing value (a variable's new value) never merges, so it uses its
+  per-kind limit of 20 records instead of one.
+* Bad, because the file can hold up to 40 records per rule (20 of each kind) rather than 300 in all.
+
+### Confirmation
+
+`tests/test_run_history_per_rule.py` pins the 14 minute, 15 minute and 90 minute cases, both limits, the version 1
+conversion and the data file; `tests/test_check_verdict.py` pins the sentences and their degradation paths.
+
+## More Information
+
+Amends the run-history details of [ADR-0006](0006-dashboard-is-a-static-page-fed-by-a-data-file.md).
+
+## For AI agents
+- DO: keep each rule's records apart; a rule's history must never depend on another rule's activity.
+- DO: say when a value was not read; an unread value is "unknown", never a guess.
+- DON'T: merge runs whose result or trigger differs, or that are 15 minutes or more apart.

@@ -65,9 +65,20 @@ reload keeps it and back and forward work.
     status. It matches devices named directly in the rules. It does not see variables, action groups or devices inside
     another plugin's action settings, and the page says so. A rule whose spec is not loaded cannot be compared, and the
     note says so;
-  - **Runs** lists the last few runs (up to 5 are kept per rule in the data; the page says how many the rule has had),
-    each with what set it off, the version it used ("Version not recorded" for a run from before versions were noted),
-    each condition's verdict (true, false or unknown, with the reason) and each step with what it did or its error;
+  - **Runs** lists one card per record, newest first, up to 20 per rule in the data. The tab says "Runs (N)" and the
+    heading "N runs, newest first", or "N runs in M rows, newest first" when some cards stand for several runs, so the
+    two numbers are always the same runs. A card for several identical runs says "first time to last time, N times,
+    less than 15 minutes apart each"; a card for one run shows its own time. Every card shows its own **Fired by**, the
+    version it used ("Version not recorded" for a run from before versions were noted) and its steps with what each did
+    or its error. Each card leads with **one sentence about the checks** (below), coloured by what happened: green when
+    the checks passed, red when they stopped the rule, amber when they could not be decided. The full list of checks is
+    behind **Show each check** (closed until you open it; it stays open across refreshes). In that list true and false
+    are plain type, not green and red, because a false check under a "not" is what lets a rule go on; unknown is amber
+    and underlined. Above the list, **All / Acted / Did nothing / Failed** buttons filter the cards and show the number
+    of runs in each. They work on the runs the data holds, and the page says when that is not all of the rule's history
+    ("Showing 23 of the 60 runs since Majordomo began tracking this rule"). A data file of the previous format
+    (version 2) still draws: its cards have no sentence and lead with their own words, and a file newer than the page
+    is refused with a message that says so;
   - **History** lists the kept versions newest first (up to 8 are shown, of the 20 the plugin keeps; it says when some
     are left out) with their source (`apply`, `file` or `rollback`), reason and time, and a unified diff against the
     previous kept version. A diff is cut at 120 lines and a line at 200 characters, and the page says when it was cut. A
@@ -177,7 +188,7 @@ ids are always values, never keys. Times are text with a UTC offset.
 
 | Key | Meaning |
 |---|---|
-| `version` | the format version, 2 (2 added the per-rule fields below and a version on each run). The page refuses a version it does not know, and an older page refuses this one, with a message |
+| `version` | the format version, 3 (3 added `verdict`, `checks` and `close_together` to a row, `reading` to each condition, and raised `runs` to 20 per rule; 2 added the per-rule fields below and a version on each run). The page draws 2 and 3 and refuses any other version, with a message; an older page refuses 3 |
 | `written_at` | when the file was written |
 | `running` | false in the final write at shutdown |
 | `plugin_version` | the plugin's version |
@@ -188,15 +199,30 @@ ids are always values, never keys. Times are text with a UTC offset.
 | `history_lost` | null, or `since` and `message` when the run history could not be read (shown for a week) |
 | `plugin_problems` | the plugin's current problems: `key`, `message`, `since` |
 | `recent` | rows, newest first (a row is below). The page shows each rule's own `runs` instead; this is kept for other readers of the file |
-| `rules` | each rule, already ordered: `id`, `name`, `status`, `summary` (one line), `device_id` (the rule's own Indigo device, 0 when it has none: what the switch sends to), `lead` (the generated lead sentence, built only from the spec's starts, conditions and steps; empty when there is no spec or it could not be described), `trigger_summary` (what starts it, one short line), `author_note` (the spec's own `description`, shown apart), `description` (`when`, `only_if`, `steps`: plain-English lines, shown as Starts, Only if and Does) and `description_note` (empty unless a spec could not be described), `others` (other rules naming any of the same devices: `id`, `name`, `status`, `devices`, `summary`) and `others_note` (what that matching does not see, and which rules could not be compared), `current_version` (the kept version with the loaded text, 0 if none) and `current_version_note` (why, when 0), `history` (`versions`: each `number`, `saved_at`, `source`, `reason`, `against` (the version it is compared with, 0 for the first), `diff` (lines starting `+`, `-`, a space or `@@`), `diff_capped` (lines left out) and `diff_note`; and `kept`, `note` and `error`: `error` is non-empty, and `versions` empty, when the kept versions could not be read), `pending_change` (null unless the rule is waiting; else `kind` `last_ran` (against the version recorded as last running), `unchanged` (the loaded text is the one that last ran, so it is waiting because its file was unloaded or failing, not because it changed), `previous`, `new` or `unavailable` (with the reason in `note`: never null for a waiting rule), `from`, `to`, `diff`, `diff_capped`, `note`), `problem` (text, may be empty), `last_run` (the last run that acted: null, or `when` and `result` `ok` or `failed`), `last_check` (the last check that did nothing: null or `when`), `last_failure` (null, or `when` and `outcome`), `tracked_since` (when the plugin first saw the rule), `runs` (rows), `runs_total`, `runs_kept` and `runs_note`, `spec` (the file as loaded, pretty-printed, plugin action setting values hidden), `spec_note` (that they are hidden, or why there is no spec to show) |
+| `rules` | each rule, already ordered: `id`, `name`, `status`, `summary` (one line), `device_id` (the rule's own Indigo device, 0 when it has none: what the switch sends to), `lead` (the generated lead sentence, built only from the spec's starts, conditions and steps; empty when there is no spec or it could not be described), `trigger_summary` (what starts it, one short line), `author_note` (the spec's own `description`, shown apart), `description` (`when`, `only_if`, `steps`: plain-English lines, shown as Starts, Only if and Does) and `description_note` (empty unless a spec could not be described), `others` (other rules naming any of the same devices: `id`, `name`, `status`, `devices`, `summary`) and `others_note` (what that matching does not see, and which rules could not be compared), `current_version` (the kept version with the loaded text, 0 if none) and `current_version_note` (why, when 0), `history` (`versions`: each `number`, `saved_at`, `source`, `reason`, `against` (the version it is compared with, 0 for the first), `diff` (lines starting `+`, `-`, a space or `@@`), `diff_capped` (lines left out) and `diff_note`; and `kept`, `note` and `error`: `error` is non-empty, and `versions` empty, when the kept versions could not be read), `pending_change` (null unless the rule is waiting; else `kind` `last_ran` (against the version recorded as last running), `unchanged` (the loaded text is the one that last ran, so it is waiting because its file was unloaded or failing, not because it changed), `previous`, `new` or `unavailable` (with the reason in `note`: never null for a waiting rule), `from`, `to`, `diff`, `diff_capped`, `note`), `problem` (text, may be empty), `last_run` (the last run that acted: null, or `when` and `result` `ok` or `failed`), `last_check` (the last check that did nothing: null or `when`), `last_failure` (null, or `when` and `outcome`), `tracked_since` (when the plugin first saw the rule), `runs` (rows, newest first, both kinds mixed by time), `runs_total` (firings since the rule was first tracked), `runs_kept` (firings the kept records stand for) and `runs_note` (empty unless something is missing: "Earlier runs are no longer kept." when `runs_kept` is below `runs_total`, and "Only the newest 20 of N kept rows are listed." when more rows are kept than listed), `spec` (the file as loaded, pretty-printed, plugin action setting values hidden), `spec_note` (that they are hidden, or why there is no spec to show) |
 
 A **row** has `id` (stable while the row exists), `rule_id`, `rule_name`, `outcome` (the engine's word), `kind` (`ran`,
 `nothing`, `failed` or `attention`), `text` (such as "ran · 2 steps", "checked, did nothing", "failed at step 2"), `when`
 (the latest run), `first_when`, `count`, `trigger` (what set it off), `version` (the kept spec version the run used, 0 when not recorded), `conditions` (a flat list of `depth`, `text`,
-`verdict`, `reason`), `steps` (`index`, `text`, `status` `ok`, `failed` or `not_run`, `error`) and `detail` (the
-engine's note).
+`verdict`, `reason` and `reading`: the value a device-state or variable check read, as text such as `'Run'` or `35`,
+or null when none was read, because it could not be, or the check is of another kind; null is never a guess), `steps` (`index`, `text`, `status` `ok`, `failed` or `not_run`, `error`) and `detail` (the
+engine's note), then, new in format 3:
 
-**Caps**: at most 8 versions per rule in `history` (`MAX_VERSIONS`), 120 lines in one diff (`MAX_DIFF_LINES`) and 200 characters in one diff line or reason (`MAX_DIFF_TEXT`), at most 100 rows in `recent` (`MAX_RECENT`), 5 runs per rule (`MAX_RULE_RUNS`), 20 conditions and 20 steps in one
+* `verdict`: one plain sentence about the checks, empty when the run had none to speak of (a missed firing, say).
+  `Stopped at: Dishwasher Connect (1717661374) state operationState was 'Run'` for a run whose conditions were not met,
+  `Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run', 'DelayedStart', 'Pause' or
+  'Finished'` for one that went ahead, `Could not decide: <check>: <why>` when a value could not be read. It is built in
+  `check_verdict.py`, from the engine's own condition tree, never from the page. A value is named only when the trace
+  holds it. Where the sentence cannot be put cleanly it is the short form: `Passed: all checks`, or `Stopped at:` and
+  the first false check. A record saved before the sentence existed gets `Stopped at: <check> (the value read was not
+  recorded)`, and one whose stopping check was not kept at all says so, never an empty reason. Cut at 400 characters;
+* `checks`: what the rule's checks did, for the colour: `passed`, `stopped`, `unknown`, or empty when the outcome says
+  nothing about them;
+* `close_together`: true when every run counted in the row came less than 15 minutes (`MERGE_WITHIN`) after the one
+  before. False for a row counted by the previous format of the history, where runs were merged whatever the gap: the
+  page then says how far apart they were is not known.
+
+**Caps**: at most 8 versions per rule in `history` (`MAX_VERSIONS`), 120 lines in one diff (`MAX_DIFF_LINES`) and 200 characters in one diff line or reason (`MAX_DIFF_TEXT`), at most 100 rows in `recent` (`MAX_RECENT`), 20 rows per rule in `runs` (`MAX_RULE_RUNS`), 20 conditions and 20 steps in one
 row's detail (`MAX_CONDITION_NODES`, `MAX_STEPS`), 200 characters in any one reason, error or step wording (`MAX_TEXT`),
 20000 characters of spec per rule (`MAX_SPEC_CHARS`) and 20 plugin problems. A cut list says so ("3 more not shown").
 **Rules are not capped**: the file grows with the number of rules (up to about 20 KB of spec each), so a house with a
@@ -217,9 +243,18 @@ temporary file). A final write with `running: false` is made at shutdown.
 ## The run history
 
 The engine keeps each rule's traces in memory only, so after a restart a rule's runs would be empty. The plugin therefore
-keeps a bounded list of finished runs (at most 300 records; consecutive identical runs of one rule are one record with
-a count, so a rule that fires every second and finds its conditions false costs one record) in `run-history.json`. A new
-record is saved within about 5 seconds; a change that only moves counts and times is saved at most every 30 seconds; and
+keeps a bounded list of finished runs in `run-history.json`. Each rule keeps its last 20 records that acted or failed
+(everything but "conditions not met", missed and cut-short runs included) and, counted apart, its last 20 that checked
+and did nothing (`MAX_ACTED_PER_RULE`, `MAX_NOTHING_PER_RULE`), so neither kind can push the other out and no rule can
+push out another's. Two consecutive records are one, with a count and the first and last time, only when they are the
+same outcome, the result is identical (what set it off, each check's verdict and the value it read, each step and its
+status, the version of the spec) and the later one started less than 15 minutes after the earlier one's last time
+(`MERGE_WITHIN`; exactly 15 is not merged). A rule that fires every second and finds the same thing costs one record per
+unchanged stretch; a rule that fires at 20:30 and again at 22:00 has two records, each with its own time and its own
+"Fired by"; a different check stopping it, or a different value read, starts a new record even inside the 15 minutes. A
+rule whose trigger text changes with each firing (a variable's new value, say) never merges, and is bounded by the
+limits instead. The file holds at most `MAX_FILE_RECORDS` records whatever it says, as a safety bound against a damaged
+file. A new record is saved within about 5 seconds; a change that only moves counts and times is saved at most every 30 seconds; and
 the history is always saved at shutdown. The engine and its trace ring are not changed.
 
 Outside that bound the file also keeps a few facts for each rule, so a rule's last line never depends on the capped
@@ -230,6 +265,11 @@ no problem entry still showing it), and never before the first scan of the autom
 
 Times are stamped from an aware clock (with a UTC offset) at the moment they are written, so the repeated hour of an
 autumn clock change does not make the data look an hour old. The engine's own times are not changed.
+
+The file's format is version 2. A version 1 file (one shared list of 300 records) is read and converted: its records
+stay exactly as they were, a merged record stays merged and keeps only the two times it ever stored (the individual times
+were never saved and are not invented), the new limits are applied, and it is written again as version 2. A file of a
+newer version is treated as unreadable, below.
 
 A missing file is a normal first run. A file that cannot be read, or is not what the plugin wrote (including a time that
 cannot be parsed), is reported as a problem, copied aside as `run-history.json.bad` (never over an earlier copy), and the
