@@ -128,8 +128,8 @@ def test_a_rule_with_no_spec_has_no_lead_and_a_note():
     assert rule["lead"] == "" and rule["author_note"] == ""
 
 
-def test_the_format_version_is_two():
-    assert dashboard.DASHBOARD_VERSION == 2
+def test_the_format_version_is_three():
+    assert dashboard.DASHBOARD_VERSION == 3
 
 
 # -- other rules that use these devices -----------------------------------------------------------------------------
@@ -660,7 +660,7 @@ def test_a_true_layout_only_change_keeps_the_layout_message(tmp_path):
 
 
 def test_a_rule_with_a_last_run_but_no_runs_kept_carries_the_totals_that_say_so(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_history, "MAX_STORED", 2)
+    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 2)
     h = RunHistory(str(tmp_path / "h.json"))
     h.observe(["a", "b"], NOW)
     h.ingest_all([("a", "A", [trace("a", "ran", 0)], None)], aware_for)

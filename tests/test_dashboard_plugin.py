@@ -38,7 +38,7 @@ def test_the_page_and_the_data_are_written_into_web_assets_at_startup(indigo, tm
     assert (pages(tmp_path) / "majordomo.html").read_bytes() == open(dashboard_files.__file__.replace(
         "Server Plugin/dashboard_files.py", "Resources/pages/majordomo.html"), "rb").read()
     doc = data(tmp_path)
-    assert doc["running"] is True and doc["version"] == 2 and doc["plugin_version"] == "2026.5.0"
+    assert doc["running"] is True and doc["version"] == 3 and doc["plugin_version"] == "2026.5.0"
     assert [r["id"] for r in doc["rules"]] == ["r"] and doc["rules"][0]["status"] == "on"
     assert sum("installed the dashboard page at http(s)://<your Indigo server>/static/pages/majordomo.html"
                in r.getMessage() for r in caplog.records) == 1
@@ -358,6 +358,14 @@ class Poke:
         fire(p, clock, f"v{self.n}", f"v{self.n - 1}")
 
 
+@pytest.fixture
+def merge_ignoring_trigger(monkeypatch):
+    """A variable rule has to see a new value to fire, and the trigger text carries it, so two of its firings are never
+    the same result. These tests are about what saving does when only a count moves, so they let the trigger text differ."""
+    import dashboard
+    monkeypatch.setattr(dashboard, "RESULT_KEYS", tuple(k for k in dashboard.RESULT_KEYS if k != "trigger"))
+
+
 def spy(monkeypatch):
     writes = []
     real = os.replace
@@ -365,7 +373,8 @@ def spy(monkeypatch):
     return writes
 
 
-def test_a_chatty_rule_does_not_rewrite_the_history_or_the_data_every_few_seconds(indigo, tmp_path, clock, monkeypatch):
+def test_a_chatty_rule_does_not_rewrite_the_history_or_the_data_every_few_seconds(
+        indigo, tmp_path, clock, monkeypatch, merge_ignoring_trigger):
     p = started(indigo, tmp_path, clock, files={"c": chatty()})
     poke = Poke()
     poke(p, clock)  # a new record: saved and written promptly
@@ -399,7 +408,7 @@ def test_a_new_record_is_still_saved_and_written_within_seconds_even_after_a_cha
     assert [r["rule_id"] for r in data(tmp_path)["recent"]][0] == "d"
 
 
-def test_shutdown_saves_a_history_that_only_moved_counts(indigo, tmp_path, clock):
+def test_shutdown_saves_a_history_that_only_moved_counts(indigo, tmp_path, clock, merge_ignoring_trigger):
     p = started(indigo, tmp_path, clock, files={"c": chatty()})
     poke = Poke()
     poke(p, clock)
@@ -413,7 +422,7 @@ def test_shutdown_saves_a_history_that_only_moved_counts(indigo, tmp_path, clock
 
 def test_a_rules_last_run_survives_the_cap_in_the_running_plugin(indigo, tmp_path, clock, monkeypatch):
     import run_history
-    monkeypatch.setattr(run_history, "MAX_STORED", 3)
+    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 0)  # no run of any rule is kept: facts must still answer
     indigo.add_variable(10, "w", "x")
     p = started(indigo, tmp_path, clock, files={"a": variable_spec("a", var_id=10, then=[
         {"device": {"id": 5, "name": "Lamp"}, "turn": "on"}])})
@@ -422,7 +431,7 @@ def test_a_rules_last_run_survives_the_cap_in_the_running_plugin(indigo, tmp_pat
     add(p, clock, "b", chatty("b"))
     add(p, clock, "c", chatty("c"))
     poke = Poke()
-    for i in range(30):  # b and c alternate their outcomes with a third so no records merge
+    for i in range(30):
         poke(p, clock)
     advance(p, clock, 6)
     rules = {r["id"]: r for r in data(tmp_path)["rules"]}

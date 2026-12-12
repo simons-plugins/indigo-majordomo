@@ -169,9 +169,10 @@ def test_a_run_a_did_nothing_check_and_a_failure_read_differently_and_carry_thei
     assert [r["text"] for r in rows] == ["ran · 2 steps", "checked, did nothing", "failed at step 2"]
     assert [r["kind"] for r in rows] == ["ran", "nothing", "failed"]
     assert rows[0]["steps"][0] == {"index": 0, "text": "write to the log", "status": "ok", "error": ""}
-    assert rows[1]["conditions"] == [{"depth": 0, "text": "all of these", "verdict": "false", "reason": ""},
+    assert rows[1]["conditions"] == [{"depth": 0, "text": "all of these", "verdict": "false", "reason": "",
+                                      "reading": None},
                                      {"depth": 1, "text": "Lamp brightness is above 50", "verdict": "false",
-                                      "reason": ""}]
+                                      "reason": "", "reading": None}]
     assert rows[2]["steps"][1]["status"] == "failed" and rows[2]["steps"][1]["error"] == "boom"
     assert rows[0]["trigger"] == "At 07:00"
 
@@ -213,10 +214,10 @@ def test_recent_is_capped_and_newest_first():
     assert doc["recent"][0]["rule_id"] != doc["recent"][1]["rule_id"]
 
 
-def test_a_rule_lists_at_most_five_runs():
-    records = [record("r", "ran" if i % 2 else "failed", minute=i) for i in range(12)]
+def test_a_rule_lists_at_most_twenty_runs():
+    records = [record("r", "ran" if i % 2 else "failed", minute=i) for i in range(30)]
     rule = build([entry("r")], records)["rules"][0]
-    assert len(rule["runs"]) == dashboard.MAX_RULE_RUNS == 5
+    assert len(rule["runs"]) == dashboard.MAX_RULE_RUNS == 20
 
 
 def test_a_run_detail_is_bounded():
@@ -329,8 +330,8 @@ def test_identical_consecutive_runs_are_one_stored_record_so_a_busy_rule_cannot_
     assert [(r["rule_id"], r["count"]) for r in h.records] == [("r", 5), ("s", 1), ("r", 1)]
 
 
-def test_the_stored_list_is_bounded(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_history, "MAX_STORED", 4)
+def test_the_stored_list_is_bounded_per_rule(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 2)
     h = RunHistory(str(tmp_path / "h.json"))
     for i in range(10):
         h.ingest("r" if i % 2 else "s", "X", [trace("r" if i % 2 else "s", "ran", i)], None)
@@ -564,11 +565,11 @@ def aware_for(when):
 
 
 def test_a_rules_last_run_does_not_depend_on_the_capped_list(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_history, "MAX_STORED", 4)
+    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 0)  # a's one run is not kept at all; its facts are
     h = RunHistory(str(tmp_path / "h.json"))
     h.observe(["a", "b", "c"], NOW)
     h.ingest_all([("a", "A", [trace("a", "ran", 0)], None)], aware_for)
-    for minute in range(1, 40):  # two other rules alternate, pushing a's run out of the 4 records kept
+    for minute in range(1, 40):  # two other rules alternate
         rule = "b" if minute % 2 else "c"
         h.ingest_all([(rule, rule.upper(), [trace(rule, "conditions_false", minute)], None)], aware_for)
     assert all(r["rule_id"] != "a" for r in h.records)
