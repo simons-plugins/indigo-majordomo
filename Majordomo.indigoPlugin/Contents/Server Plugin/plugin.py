@@ -34,7 +34,7 @@ from dashboard_files import DashboardFiles
 from engine import Engine
 from engine_world import Unreadable, device_unreadable
 from device_policy import parse_settings as parse_policy
-from indigo_world import IndigoPolicyReader, IndigoReader, IndigoResolver, IndigoWorld
+from indigo_world import IndigoPolicyReader, IndigoReader, IndigoResolver, IndigoWorld, PluginActionNames
 from problems import Problems
 from run_history import HISTORY_FILE, RunHistory
 from spec_store import SpecStore
@@ -123,6 +123,7 @@ class Plugin(indigo.PluginBase):
         self._last_history_save = None  # monotonic time of the last save of the run history
         self._versions = None  # spec_versions.SpecVersions, set in startup: kept copies of each spec (ADR-0007)
         self._dash_notes = None  # dashboard_detail.Reporter
+        self._action_names = None  # indigo_world.PluginActionNames, made in startup
         self._dash_versions = None  # dashboard_detail.DashboardVersions: the kept versions as the dashboard reads them
         self._versions_pending: dict = {}  # automation id -> (text, source, reason) not yet saved: the latest only
         self._next_versions = None  # monotonic deadline for the next retry of a pending save
@@ -138,10 +139,11 @@ class Plugin(indigo.PluginBase):
             self._prefs_folder = os.path.join(indigo.server.getInstallFolderPath(), "Preferences", "Plugins",
                                               self.pluginId)
             resolver = IndigoResolver(indigo)
+            self._action_names = PluginActionNames(indigo)
             self._devices = DeviceManager(indigo, self.logger, self.problems,
                                           os.path.join(self._prefs_folder, LEDGER_FILE),
                                           os.path.join(self._prefs_folder, "automations"),
-                                          lambda: Settings(self.pluginPrefs), lambda: self._mono())
+                                          lambda: Settings(self.pluginPrefs), lambda: self._mono(), self._action_names)
             self.engine = Engine(IndigoWorld(indigo), switch_of=self._devices.switch_wanted)
             self.reporter = TraceReporter(self.logger, self.engine)
             self._versions = SpecVersions(os.path.join(self._prefs_folder, "versions"))
@@ -162,7 +164,7 @@ class Plugin(indigo.PluginBase):
                                    self.pluginVersion, clock=lambda: self._clock(),
                                    reader_factory=lambda: IndigoReader(indigo), versions=self._versions,
                                    applied=self._applied, policy_settings=lambda: parse_policy(self.pluginPrefs),
-                                   policy_reader=IndigoPolicyReader(indigo))
+                                   policy_reader=IndigoPolicyReader(indigo), action_names=self._action_names)
         self._start_dashboard(now)
         indigo.devices.subscribeToChanges()
         indigo.variables.subscribeToChanges()
@@ -634,7 +636,7 @@ class Plugin(indigo.PluginBase):
     def _start_dashboard(self, now):
         """Load the run history and make the file helper. Nothing here may stop startup."""
         try:
-            self._history = RunHistory(os.path.join(self._prefs_folder, HISTORY_FILE))
+            self._history = RunHistory(os.path.join(self._prefs_folder, HISTORY_FILE), self._action_names)
             failure = self._history.load(self._utc_now())
             if failure:
                 self.problems.failed("run history", failure, now)
@@ -732,7 +734,8 @@ class Plugin(indigo.PluginBase):
             snapshot=snapshot, view=view, names=names, records=history.records if history else [], now=utc,
             running=running, plugin_version=self.pluginVersion, history_lost=lost,
             plugin_problems=self.problems.current(), facts=history.facts if history else {},
-            history_began=history.began if history else "", versions=self._dash_versions, report=self._dash_notes)
+            history_began=history.began if history else "", versions=self._dash_versions, report=self._dash_notes,
+            action_names=self._action_names)
 
     def _write_dashboard(self, now):
         document = self._dashboard_document(now, True)

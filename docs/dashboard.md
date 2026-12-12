@@ -60,7 +60,10 @@ reload keeps it and back and forward work.
   - the **Author's note**, the rule's own `description` text, kept apart and labelled "Written by the rule's author. The plugin
     does not check it.";
   - three views, **Rule**, **Runs** and **History**. Rule shows **Starts**, **Only if** (absent when there are no
-    conditions) and **Does** as plain-English lines, then **Other rules that use these devices**, then the last few runs;
+    conditions) and **Does** as plain-English lines (a step that runs another plugin's action reads
+    `run "Send Note" (Messenger)` when the plugin's `Actions.xml` and display name can be read, and
+    `run action sendNote of plugin com.example.messenger` when not; runs already in the history keep the words they were
+    recorded with), then **Other rules that use these devices**, then the last few runs;
   - **Other rules that use these devices** are the other rules that name any of the same Indigo devices, each with its
     status. It matches devices named directly in the rules. It does not see variables, action groups or devices inside
     another plugin's action settings, and the page says so. A rule whose spec is not loaded cannot be compared, and the

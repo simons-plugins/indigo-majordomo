@@ -263,11 +263,12 @@ class AgentActions:
     def __init__(self, get_snapshot: Callable, resolver, spec_reference: tuple, mono: Callable, logger,
                  plugin_version: str, clock: Optional[Callable] = None, reader_factory: Optional[Callable] = None,
                  versions=None, applied: Optional[AppliedTexts] = None, policy_settings: Optional[Callable] = None,
-                 policy_reader=None):
+                 policy_reader=None, action_names=None):
         self._applied = applied if applied is not None else AppliedTexts()
         self._policy_settings = policy_settings  # () -> device_policy.PolicySettings; raises PolicySettingsError
         self._policy_reader = policy_reader  # .device_facts(device_id) -> device_policy.DeviceFacts
         self._files = threading.Lock()  # one apply or delete at a time
+        self._action_names = action_names  # describe.describe_step's lookup of a plugin action's names
         self._clock = clock or datetime.now  # naive local wall time
         self._reader_factory = reader_factory  # a new read-only world per explain call; None: explain is refused
         self._version = plugin_version
@@ -481,7 +482,7 @@ class AgentActions:
                             "be explained; fix them (validate gives the same list) and call explain again",
                             {"problemCount": len(problems), "problems": [_problem(p) for p in problems]})
         world = ExplainWorld(self._reader_factory(), assumed)
-        payload = explain(data, world, at, tripped, switch)
+        payload = explain(data, world, at, tripped, switch, self._action_names)
         unused = payload["unusedAssumptions"]
         if unused or world.kind_problems:
             raise CallError("the assumptions cannot be used: " + "; ".join(unused + world.kind_problems)
@@ -505,7 +506,7 @@ class AgentActions:
                     {"path": "mode", "reason": "whether a run of this automation is already in progress, which its "
                                                "mode (skip, restart, queue) would act on"},
                     {"path": "then", "reason": "whether each step would succeed in Indigo: nothing is sent to Indigo"}]
-        line = entry.summary_line if auto_id is not None and entry.summary_line else summarise(data)
+        line = entry.summary_line if auto_id is not None and entry.summary_line else summarise(data, self._action_names)
         return dict(meta, source=source, id=data["id"], name=data["name"], tripped=tripped,
                     switch=switch or "", summaryLine=line, at=at.isoformat(), atAssumed=at_text is not None, notChecked=skipped, **payload)
 

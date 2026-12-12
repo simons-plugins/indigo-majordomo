@@ -78,7 +78,7 @@ def test_r2_1_a_file_whose_lookup_only_failed_keeps_its_upgrade_name(indigo, tmp
 
 def test_r2_2_an_accept_failure_never_leaves_the_engine_running_a_rule_every_surface_calls_off(indigo, tmp_path, clock,
                                                                                                monkeypatch):
-    def boom(spec):
+    def boom(spec, names=None):
         raise RuntimeError("summary bug")
 
     monkeypatch.setattr(automation_devices, "summarise", boom)

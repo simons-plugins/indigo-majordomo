@@ -11,8 +11,11 @@ Every step that changes something goes through `IndigoWorld._apply`, so a safety
 place to go. There is no policy here.
 """
 
+import os
+import time
+import xml.etree.ElementTree as ET
 from datetime import date, datetime
-from typing import Any, Tuple
+from typing import Any, Callable, Optional, Tuple
 
 from device_policy import DeviceFacts, is_set
 from engine_world import CannotRead, device_unreadable
@@ -60,6 +63,98 @@ def _naive_local(moment: Any, what: str) -> datetime:
     if moment.tzinfo is not None:
         moment = moment.astimezone().replace(tzinfo=None)
     return moment
+
+
+MAX_ACTIONS_BYTES = 256 * 1024  # an Actions.xml larger than this is not read
+MAX_NAME = 60  # characters of a display name shown to people
+MAX_CACHED = 256  # (plugin id, action id) pairs kept
+FOUND_TTL = 600.0  # seconds a name that was found is trusted
+FAILURE_TTL = 30.0  # seconds a lookup that found nothing is trusted, so a plugin that starts later shows soon
+
+
+def _clean_name(value: Any) -> str:
+    """Display text from another plugin: one line, no control characters, at most MAX_NAME characters. Markup is
+    left as it is (the page shows every text as text)."""
+    if not isinstance(value, str):
+        return ""
+    text = " ".join("".join(ch if ch.isprintable() or ch.isspace() else " " for ch in value).split())
+    return text[:MAX_NAME].rstrip()
+
+
+def _read_capped(path: str) -> bytes:
+    """The file's bytes, or OSError / ValueError when it is not a readable file within MAX_ACTIONS_BYTES."""
+    with open(path, "rb") as handle:
+        data = handle.read(MAX_ACTIONS_BYTES + 1)
+    if len(data) > MAX_ACTIONS_BYTES:
+        raise ValueError("file is too large")
+    return data
+
+
+class PluginActionNames:
+    """`describe`'s lookup: `(plugin id, action id) -> (the plugin's display name, the action's name)`, either empty.
+
+    Display text only, so it never raises: anything that goes wrong (the plugin is not installed, Indigo cannot say,
+    Actions.xml is missing, unreadable, too big, malformed or does not list the action, or the name is empty) gives
+    the empty name. Indigo has no call for another plugin's action names, so they are read from
+    `<pluginFolderPath>/Contents/Server Plugin/Actions.xml`, only when that resolves inside the plugin's folder.
+
+    Answers are cached per pair, a found name for FOUND_TTL seconds and an empty one for FAILURE_TTL, and at most
+    MAX_CACHED pairs are kept (the oldest goes first). `read_file` and `clock` are for the tests.
+    """
+
+    def __init__(self, indigo, read_file: Optional[Callable] = None, clock: Callable = time.monotonic):
+        self._indigo = indigo
+        self._read = read_file or _read_capped
+        self._clock = clock
+        self._cache: dict = {}  # (plugin id, action id) -> (expires, (plugin name, action name))
+
+    def __call__(self, plugin_id: str, action_id: str) -> tuple:
+        key, now = (plugin_id, action_id), self._clock()
+        hit = self._cache.get(key)
+        if hit is not None and now < hit[0]:
+            return hit[1]
+        names = self._look(plugin_id, action_id)
+        self._cache.pop(key, None)
+        self._cache[key] = (now + (FOUND_TTL if all(names) else FAILURE_TTL), names)
+        while len(self._cache) > MAX_CACHED:
+            del self._cache[next(iter(self._cache))]
+        return names
+
+    def _look(self, plugin_id: str, action_id: str) -> tuple:
+        try:
+            plugin = self._indigo.server.getPlugin(plugin_id)
+            if not plugin.isInstalled():
+                return "", ""
+        except Exception:  # whatever Indigo does, this is only a label
+            return "", ""
+        try:
+            plugin_name = _clean_name(plugin.pluginDisplayName)
+        except Exception:
+            plugin_name = ""
+        try:
+            folder = plugin.pluginFolderPath
+        except Exception:
+            folder = ""
+        return plugin_name, self._action_name(folder, action_id)
+
+    def _action_name(self, folder: Any, action_id: str) -> str:
+        if not isinstance(folder, str) or not folder:
+            return ""
+        try:
+            root = os.path.realpath(folder)
+            path = os.path.realpath(os.path.join(root, "Contents", "Server Plugin", "Actions.xml"))
+            if os.path.commonpath([root, path]) != root:
+                return ""  # a link out of the plugin's folder is not followed
+            data = self._read(path)
+            if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+                return ""
+            tree = ET.fromstring(data)
+        except (OSError, ValueError, ET.ParseError):  # unreadable, too big, or not XML
+            return ""
+        for action in tree.iter("Action"):
+            if action.get("id") == action_id:
+                return _clean_name(action.findtext("Name"))
+        return ""
 
 
 class IndigoReader:

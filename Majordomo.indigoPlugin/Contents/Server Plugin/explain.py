@@ -551,7 +551,7 @@ SWITCH_WORDS = {"off": ("switched_off", "switched off"), "waiting": ("waiting", 
 
 
 def explain(spec: dict, world: ExplainWorld, at: datetime, tripped: bool,
-            switch: Optional[str] = None) -> dict:
+            switch: Optional[str] = None, action_names=None) -> dict:
     """The payload of the explain action for a structurally valid `spec`. Reads only; acts on nothing.
 
     `switch` is the state of the rule's Indigo device (on, off, waiting, problem, none) for a loaded rule, None for a
@@ -584,7 +584,7 @@ def explain(spec: dict, world: ExplainWorld, at: datetime, tripped: bool,
                     "keeps running); making its device is being retried.")
     described = []
     for i, step in enumerate(steps):
-        kind, text = describe_step(step)
+        kind, text = describe_step(step, names=action_names)
         described.append({"index": i, "kind": kind, "description": text, "wouldRun": would_act})
     return {
         "verdict": verdict, "wouldAct": would_act, "outcome": outcome, "summary": why,

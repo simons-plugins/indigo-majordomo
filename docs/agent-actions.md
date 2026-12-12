@@ -118,6 +118,9 @@ steps that control something are always shown, repeated log, notify and delay st
 times)`), and any steps still left out are counted (`and 3 more steps`). A rule runs only when `switch` is `on` or
 `on_no_device`: the device is its only on/off, and the spec has no `enabled` key. (In `get` the object called `summary` is the trace summary, so
 the line has its own key, `summaryLine`.)
+A step that runs another plugin's action is worded with the names Indigo's plugin knows: `run "Send Note" (Messenger)`
+(the action's name from that plugin's `Actions.xml`, then the plugin's display name), or `run action sendNote of
+Messenger` when only the plugin's name is known, or `run action sendNote of plugin com.example.messenger` when neither is.
 
 ```json
 {"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "stale": false, "pluginVersion": "2026.2.0",
@@ -271,7 +274,7 @@ Keys of the reply, after `ok` and `error` (all always present):
 | `summary` | the answer as a sentence. It also says when device and variable values are as read now while `at` was given, and when the snapshot that `switch` and `tripped` came from is stale |
 | `whenJson` | JSON text, a list with one object per `when` item (below) |
 | `conditionsJson` | JSON text, the `if` tree (calendar nodes: see below the table): each node has `path` (`if[1].any[0]`; the `not` built from `unless` is at `unless` and its items at `unless[0]`, `unless[1]`, ...), `kind`, `verdict`, `detail`, `observed` (the value read), `reason` (why it is unknown) and `source` (`live`, `assumed`, `unreadable`, `clock`, or `sun_times` for a `sun` condition or a window with a sunrise or sunset end, which becomes `unreadable` when the sun times could not be read); groups have `children`. An empty `if` is true |
-| `stepsJson` | JSON text, the `then` steps in order: `index`, `kind`, `description` and `wouldRun`. They are described, never run |
+| `stepsJson` | JSON text, the `then` steps in order: `index`, `kind`, `description` and `wouldRun`. They are described, never run. A plugin action step keeps its plugin id and action id and adds the display names in brackets when known: `ask plugin 'com.example.messenger' [Messenger] to run its action 'sendNote' ["Send Note"] ...` |
 | `inputs` | every value read (a value longer than 500 characters of JSON is cut and ends with `...[truncated: ...]`, in `whenJson`, `conditionsJson` and `valueJson` alike; the comparison itself used the whole value): `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name` (for `sun`, the date the times are for), `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
 | `unusedAssumptions` | always empty when `ok`: an assumption nothing reads fails the call, and the failed reply lists them here |
 | `problemCount`, `problems` | only when a `spec` is refused: `path`, `kind`, `message` |
