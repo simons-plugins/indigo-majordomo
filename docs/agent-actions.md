@@ -118,9 +118,9 @@ steps that control something are always shown, repeated log, notify and delay st
 times)`), and any steps still left out are counted (`and 3 more steps`). A rule runs only when `switch` is `on` or
 `on_no_device`: the device is its only on/off, and the spec has no `enabled` key. (In `get` the object called `summary` is the trace summary, so
 the line has its own key, `summaryLine`.)
-A step that runs another plugin's action is worded with the names Indigo's plugin knows: `run "Send Note" (Messenger)`
-(the action's name from that plugin's `Actions.xml`, then the plugin's display name), or `run action sendNote of
-Messenger` when only the plugin's name is known, or `run action sendNote of plugin com.example.messenger` when neither is.
+In `summaryLine` a step that runs another plugin's action always carries the ids, so the line is stable and can be
+checked: `run action sendNote of plugin com.example.messenger`. (The dashboard page and new run records use display names
+instead; the same is true of the device's summary state and description, which carry ids.)
 
 ```json
 {"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "stale": false, "pluginVersion": "2026.2.0",

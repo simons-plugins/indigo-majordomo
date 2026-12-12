@@ -197,9 +197,8 @@ class Rule:
 
 class DeviceManager:
     def __init__(self, indigo, logger, problems, ledger_path: str, folder: str, get_settings: Callable,
-                 mono: Callable, action_names=None):
+                 mono: Callable):
         self._ind = indigo
-        self._action_names = action_names  # describe.describe_step's lookup of a plugin action's names
         self._log = logger
         self._problems = problems
         self._settings = get_settings
@@ -533,7 +532,7 @@ class DeviceManager:
         rule = self.rules.setdefault(auto_id, Rule(auto_id))
         try:
             rule.name = spec["name"]
-            rule.summary, rule.spec = summarise(spec, self._action_names), S_LOADED
+            rule.summary, rule.spec = summarise(spec), S_LOADED
             if decision is None:
                 raise RuntimeError("no decision was made for this load")
             rule.decision_error = decision["error"]

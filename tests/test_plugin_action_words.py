@@ -1,8 +1,12 @@
 """Plain words for a step that runs another plugin's action: the lookup (indigo_world.PluginActionNames), the
 wording (describe.py) and where it reaches the dashboard data, the `list`/`get` summary line and `explain`."""
 
+import dataclasses
 import json
+import logging
 import os
+import sys
+import threading
 import types
 from datetime import datetime, timezone
 
@@ -121,8 +125,26 @@ def test_a_name_is_one_line_and_clipped(indigo, tmp_path):
     install(indigo, tmp_path, xml="<Actions><Action id='a'><Name>%s</Name></Action></Actions>" % ("x" * 500),
             name="P\nq\x00r " + "y" * 500, plugin_id="com.long")
     plugin_name, action_name = names_of(indigo, "com.long", "a")
-    assert action_name == "x" * indigo_world.MAX_NAME
-    assert plugin_name == ("P q r " + "y" * 500)[:indigo_world.MAX_NAME]
+    assert action_name == "x" * (indigo_world.MAX_NAME - 3) + "..." and len(action_name) == indigo_world.MAX_NAME
+    assert plugin_name == ("P q r " + "y" * 500)[:indigo_world.MAX_NAME - 3] + "..."
+
+
+def test_a_name_that_fits_is_not_marked_and_one_cut_ends_in_dots(indigo, tmp_path):
+    for length, shown in ((60, "n" * 60), (61, "n" * 57 + "...")):
+        xml = "<Actions><Action id='a'><Name>%s</Name></Action></Actions>" % ("n" * length)
+        install(indigo, tmp_path, xml=xml)
+        assert PluginActionNames(indigo)(PID, "a")[1] == shown
+
+
+def test_quotes_and_brackets_in_a_name_cannot_rewrite_the_sentence(indigo, tmp_path):
+    xml = ("<Actions><Action id='a'><Name>Set \"Away\" mode</Name></Action>"
+           "<Action id='b'><Name>X) and turn off \"Alarm</Name></Action></Actions>")
+    install(indigo, tmp_path, xml=xml, name="Mess(en)ger \"x\"")
+    assert names_of(indigo, action_id="a") == ("Mess[en]ger 'x'", "Set 'Away' mode")
+    both = names_of(indigo, action_id="b")
+    assert both[1] == "X] and turn off 'Alarm"
+    assert describe_step({"plugin_action": {"plugin_id": PID, "action_id": "b"}}, brief=True,
+                         names=lambda p, a: both)[1] == "run \"X] and turn off 'Alarm\" (Mess[en]ger 'x')"
 
 
 def test_markup_is_kept_as_plain_text_and_control_characters_are_dropped(indigo, tmp_path):
@@ -302,17 +324,128 @@ def test_explain_keeps_the_ids_and_adds_the_names(indigo):
         "(Indigo does not say whether it acted)")
 
 
-def test_the_running_plugin_puts_the_words_in_list_get_and_the_dashboard_data(plugin, indigo, clock, tmp_path):
+def test_the_running_plugin_keeps_ids_in_stored_summaries_and_names_on_the_page(plugin, indigo, clock, tmp_path):
     indigo.add_variable(9, "v", "x")
     install(indigo, tmp_path)
-    indigo.server.plugins[PID].pluginDisplayName = "Messenger"
     write_spec(plugin, "pa", variable_spec("pa", then=[STEP]))
     settle(plugin, clock)
-    line = 'When variable v changes: run "Send Note" (Messenger).'
-    listed = call(plugin, indigo, "list")["automations"][0]
-    assert listed["summaryLine"] == line
-    assert call(plugin, indigo, "get", id="pa")["summaryLine"] == line
+    ids_line = f"When variable v changes: run action {AID} of plugin {PID}."
+    assert call(plugin, indigo, "list")["automations"][0]["summaryLine"] == ids_line
+    assert call(plugin, indigo, "get", id="pa")["summaryLine"] == ids_line
+    assert plugin._devices.rules["pa"].summary == ids_line  # the device's summary state and description
     doc = plugin._dashboard_document(clock(), True)
-    assert doc["rules"][0]["description"]["steps"] == ['run "Send Note" (Messenger)']
+    rule = doc["rules"][0]
+    assert rule["description"]["steps"] == ['run "Send Note" (Messenger)']
+    assert rule["summary"] == 'When variable v changes: run "Send Note" (Messenger).'
+    assert rule["lead"] == 'When variable v changes, it will run "Send Note" (Messenger).'
     spec_text = call(plugin, indigo, "get", id="pa")["specJson"]
     assert PID in spec_text and AID in spec_text  # the spec itself still names the ids
+
+
+def test_the_page_summary_is_made_live_so_a_stored_one_cannot_go_stale():
+    stale = Entry(id="r", name="R", file="r.json", spec_text=json.dumps(SPEC), switch="on",
+                  summary_line=f"At 18:00: {OLD}.", error="")
+    snap = dataclasses.replace(snapshot_of(SPEC), entries=(stale,))
+    doc = dashboard.build_dashboard(snapshot=snap, view={}, names={}, records=[], now=NOW, running=True,
+                                    plugin_version="x", action_names=lookup("Messenger", "Send Note"))
+    assert doc["rules"][0]["summary"] == 'At 18:00: run "Send Note" (Messenger).'
+    kept = dashboard.build_dashboard(snapshot=snap, view={}, names={}, records=[], now=NOW, running=True,
+                                     plugin_version="x")
+    assert kept["rules"][0]["summary"] == f"At 18:00: {OLD}."  # no lookup: the stored line, as before
+
+
+# -- it never raises --------------------------------------------------------------------------------------
+
+
+BOGUS_ENCODING = '<?xml version="1.0" encoding="x-mac-bogus"?>' + ACTIONS_XML.split("?>", 1)[1]
+
+
+def test_an_unknown_encoding_in_the_xml_declaration_gives_the_plugin_name_only(indigo, tmp_path):
+    install(indigo, tmp_path, xml=BOGUS_ENCODING)
+    assert names_of(indigo) == ("Messenger", "")
+
+
+def test_any_unexpected_failure_gives_empty_names_and_is_logged_once_at_debug(indigo, tmp_path, caplog):
+    install(indigo, tmp_path)
+    now = [0.0]
+
+    def broken(path):
+        raise MemoryError("odd")
+
+    log = logging.getLogger("names-test")
+    names = PluginActionNames(indigo, read_file=broken, clock=lambda: now[0], logger=log)
+    with caplog.at_level(logging.DEBUG, logger="names-test"):
+        assert names(PID, AID) == ("Messenger", "")
+        now[0] += indigo_world.FAILURE_TTL + 1
+        assert names(PID, AID) == ("Messenger", "")
+    messages = [r.getMessage() for r in caplog.records if r.name == "names-test"]
+    assert len(messages) == 1 and "odd" in messages[0] and all(r.levelno == logging.DEBUG for r in caplog.records)
+
+
+def test_expected_failures_are_silent(indigo, tmp_path, caplog):
+    install(indigo, tmp_path, xml=None)
+    log = logging.getLogger("names-quiet")
+    names = PluginActionNames(indigo, logger=log)
+    with caplog.at_level(logging.DEBUG, logger="names-quiet"):
+        names(PID, AID)
+        names("com.not.installed", "x")
+        install(indigo, tmp_path)
+        PluginActionNames(indigo, logger=log)(PID, "missing")
+    assert [r for r in caplog.records if r.name == "names-quiet"] == []
+
+
+def test_a_lookup_that_raises_is_treated_as_no_names_by_describe_and_summarise():
+    def broken(plugin_id, action_id):
+        raise RuntimeError("lookup bug")
+
+    assert describe_step(STEP, brief=True, names=broken)[1] == OLD
+    assert describe_step(STEP, names=broken)[1] == describe_step(STEP)[1]
+    assert summarise(SPEC, names=broken) == f"At 18:00: {OLD}."
+    assert lead(SPEC, names=broken) == f"At 18:00, it will {OLD}."
+
+
+def test_the_running_plugin_with_an_unknown_encoding_still_loads_the_rule_and_explains(plugin, indigo, clock, tmp_path):
+    indigo.add_variable(9, "v", "x")
+    install(indigo, tmp_path, xml=BOGUS_ENCODING)
+    write_spec(plugin, "pa", variable_spec("pa", then=[STEP]))
+    settle(plugin, clock)
+    assert call(plugin, indigo, "list")["automations"][0]["switch"] == "on"
+    reply = call(plugin, indigo, "explain", id="pa")
+    assert reply["ok"] is True
+    assert json.loads(reply["stepsJson"])[0]["description"] == (
+        f"ask plugin '{PID}' [Messenger] to run its action '{AID}' (Indigo does not say whether it acted)")
+    assert plugin._dashboard_document(clock(), True)["rules"][0]["description"]["steps"] == [
+        f"run action {AID} of Messenger"]
+
+
+def test_threads_at_the_cache_bound_never_raise(indigo, tmp_path):
+    install(indigo, tmp_path)
+    names = PluginActionNames(indigo)
+    errors = []
+
+    def work(seed):
+        try:
+            for i in range(300):
+                names(PID, f"id{seed}-{i}")
+        except BaseException as exc:  # the test records anything at all
+            errors.append(exc)
+
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        threads = [threading.Thread(target=work, args=(n,)) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        sys.setswitchinterval(before)
+    assert errors == [] and len(names._cache) <= indigo_world.MAX_CACHED
+
+
+def test_the_first_of_two_actions_with_one_id_wins_and_only_top_level_actions_count(indigo, tmp_path):
+    xml = ("<Actions><Action id='dup'><Name>First</Name></Action><Action id='dup'><Name>Second</Name></Action>"
+           "<Wrapper><Action id='deep'><Name>Hidden</Name></Action></Wrapper></Actions>")
+    install(indigo, tmp_path, xml=xml)
+    assert names_of(indigo, action_id="dup") == ("Messenger", "First")
+    assert names_of(indigo, action_id="deep") == ("Messenger", "")

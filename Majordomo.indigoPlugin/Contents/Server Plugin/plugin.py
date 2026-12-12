@@ -139,11 +139,11 @@ class Plugin(indigo.PluginBase):
             self._prefs_folder = os.path.join(indigo.server.getInstallFolderPath(), "Preferences", "Plugins",
                                               self.pluginId)
             resolver = IndigoResolver(indigo)
-            self._action_names = PluginActionNames(indigo)
+            self._action_names = PluginActionNames(indigo, logger=self.logger)
             self._devices = DeviceManager(indigo, self.logger, self.problems,
                                           os.path.join(self._prefs_folder, LEDGER_FILE),
                                           os.path.join(self._prefs_folder, "automations"),
-                                          lambda: Settings(self.pluginPrefs), lambda: self._mono(), self._action_names)
+                                          lambda: Settings(self.pluginPrefs), lambda: self._mono())
             self.engine = Engine(IndigoWorld(indigo), switch_of=self._devices.switch_wanted)
             self.reporter = TraceReporter(self.logger, self.engine)
             self._versions = SpecVersions(os.path.join(self._prefs_folder, "versions"))

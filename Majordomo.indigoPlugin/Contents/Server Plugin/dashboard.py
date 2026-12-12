@@ -516,11 +516,13 @@ def _rule(rule_id: str, entry, device: dict, name: str, failed: dict, records: l
     switch = device.get("switch") or (entry.switch if entry is not None else "none")
     status = _status(switch, problem)
     summary = device.get("summary") or (entry.summary_line if entry is not None else "")
-    if not summary and spec:
+    if spec and (action_names is not None or not summary):
+        # With a lookup the page makes its own line from the spec, so it agrees with the lead and the steps;
+        # without one (or if the spec cannot be described) the stored line stays.
         try:
             summary = summarise(spec, action_names)
         except Exception:
-            summary = ""
+            summary = summary if action_names is not None else ""
     mine = [r for r in records if r["rule_id"] == rule_id]
     f = facts.get(rule_id) or {}
     acted, checked, failure = f.get("acted"), f.get("checked"), f.get("failed")

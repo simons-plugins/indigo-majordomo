@@ -12,6 +12,7 @@ place to go. There is no policy here.
 """
 
 import os
+import threading
 import time
 import xml.etree.ElementTree as ET
 from datetime import date, datetime
@@ -72,13 +73,19 @@ FOUND_TTL = 600.0  # seconds a name that was found is trusted
 FAILURE_TTL = 30.0  # seconds a lookup that found nothing is trusted, so a plugin that starts later shows soon
 
 
+# The wording puts a name inside double quotes and a plugin name inside round brackets, so neither may appear in one.
+_SAFE_QUOTES = str.maketrans({'"': "'", "(": "[", ")": "]"})
+
+
 def _clean_name(value: Any) -> str:
-    """Display text from another plugin: one line, no control characters, at most MAX_NAME characters. Markup is
-    left as it is (the page shows every text as text)."""
+    """Display text from another plugin: one line, no control characters, `"` shown as `'` and round brackets as
+    square ones, at most MAX_NAME characters (a name that is cut ends in `...`). Markup is left as it is (the page
+    shows every text as text)."""
     if not isinstance(value, str):
         return ""
     text = " ".join("".join(ch if ch.isprintable() or ch.isspace() else " " for ch in value).split())
-    return text[:MAX_NAME].rstrip()
+    text = text.translate(_SAFE_QUOTES)
+    return text if len(text) <= MAX_NAME else text[:MAX_NAME - 3].rstrip() + "..."
 
 
 def _read_capped(path: str) -> bytes:
@@ -98,27 +105,56 @@ class PluginActionNames:
     the empty name. Indigo has no call for another plugin's action names, so they are read from
     `<pluginFolderPath>/Contents/Server Plugin/Actions.xml`, only when that resolves inside the plugin's folder.
 
+    Only the root's own `<Action>` children are looked at, and when two share an id the first wins.
+
     Answers are cached per pair, a found name for FOUND_TTL seconds and an empty one for FAILURE_TTL, and at most
-    MAX_CACHED pairs are kept (the oldest goes first). `read_file` and `clock` are for the tests.
+    MAX_CACHED pairs are kept (the oldest goes first); a lock guards the cache, not the lookup. Whatever goes wrong,
+    even something unexpected, gives empty names; an unexpected one is logged once per pair at debug level (the
+    expected ones, a plugin that is not installed, a file that is not there, an action not listed, are silent).
+    `read_file` and `clock` are for the tests.
     """
 
-    def __init__(self, indigo, read_file: Optional[Callable] = None, clock: Callable = time.monotonic):
+    def __init__(self, indigo, read_file: Optional[Callable] = None, clock: Callable = time.monotonic, logger=None):
         self._indigo = indigo
+        self._log = logger
+        self._lock = threading.Lock()
+        self._reported: set = set()  # pairs already logged
         self._read = read_file or _read_capped
         self._clock = clock
         self._cache: dict = {}  # (plugin id, action id) -> (expires, (plugin name, action name))
 
     def __call__(self, plugin_id: str, action_id: str) -> tuple:
-        key, now = (plugin_id, action_id), self._clock()
-        hit = self._cache.get(key)
-        if hit is not None and now < hit[0]:
-            return hit[1]
-        names = self._look(plugin_id, action_id)
-        self._cache.pop(key, None)
-        self._cache[key] = (now + (FOUND_TTL if all(names) else FAILURE_TTL), names)
-        while len(self._cache) > MAX_CACHED:
-            del self._cache[next(iter(self._cache))]
-        return names
+        key = (plugin_id, action_id)
+        try:
+            now = self._clock()
+            with self._lock:
+                hit = self._cache.get(key)
+            if hit is not None and now < hit[0]:
+                return hit[1]
+            try:
+                names = self._look(plugin_id, action_id)
+            except Exception as exc:  # display text only: nothing may escape
+                names = "", ""
+                self._unexpected(key, exc)
+            with self._lock:
+                self._cache.pop(key, None)
+                self._cache[key] = (now + (FOUND_TTL if all(names) else FAILURE_TTL), names)
+                while len(self._cache) > MAX_CACHED:
+                    del self._cache[next(iter(self._cache))]
+            return names
+        except Exception as exc:  # the clock or the cache itself failed
+            self._unexpected(key, exc)
+            return "", ""
+
+    def _unexpected(self, key: tuple, exc: BaseException) -> None:
+        """Say once per pair, at debug level, that the lookup failed in a way nobody expected."""
+        try:
+            if self._log is not None and key not in self._reported:
+                if len(self._reported) < 4 * MAX_CACHED:
+                    self._reported.add(key)
+                self._log.debug(f"no display names for action {key[1]!r} of plugin {key[0]!r}: {_what(exc)}")
+        except Exception:  # a logger that fails must not break the lookup either
+            return
 
     def _look(self, plugin_id: str, action_id: str) -> tuple:
         try:
@@ -135,9 +171,9 @@ class PluginActionNames:
             folder = plugin.pluginFolderPath
         except Exception:
             folder = ""
-        return plugin_name, self._action_name(folder, action_id)
+        return plugin_name, self._action_name(plugin_id, folder, action_id)
 
-    def _action_name(self, folder: Any, action_id: str) -> str:
+    def _action_name(self, plugin_id: str, folder: Any, action_id: str) -> str:
         if not isinstance(folder, str) or not folder:
             return ""
         try:
@@ -149,9 +185,12 @@ class PluginActionNames:
             if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
                 return ""
             tree = ET.fromstring(data)
-        except (OSError, ValueError, ET.ParseError):  # unreadable, too big, or not XML
+        except (OSError, ValueError, ET.ParseError):  # unreadable, too big, or not XML: expected, silent
             return ""
-        for action in tree.iter("Action"):
+        except Exception as exc:  # e.g. LookupError for an unknown encoding in the XML declaration
+            self._unexpected((plugin_id, action_id), exc)
+            return ""
+        for action in tree.findall("Action"):
             if action.get("id") == action_id:
                 return _clean_name(action.findtext("Name"))
         return ""

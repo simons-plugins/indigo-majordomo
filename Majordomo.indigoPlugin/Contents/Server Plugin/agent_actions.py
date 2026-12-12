@@ -506,7 +506,7 @@ class AgentActions:
                     {"path": "mode", "reason": "whether a run of this automation is already in progress, which its "
                                                "mode (skip, restart, queue) would act on"},
                     {"path": "then", "reason": "whether each step would succeed in Indigo: nothing is sent to Indigo"}]
-        line = entry.summary_line if auto_id is not None and entry.summary_line else summarise(data, self._action_names)
+        line = entry.summary_line if auto_id is not None and entry.summary_line else summarise(data)
         return dict(meta, source=source, id=data["id"], name=data["name"], tripped=tripped,
                     switch=switch or "", summaryLine=line, at=at.isoformat(), atAssumed=at_text is not None, notChecked=skipped, **payload)
 

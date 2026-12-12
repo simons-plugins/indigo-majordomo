@@ -31,8 +31,16 @@ def _name(ref: dict, brief: bool) -> str:
     return ref["name"] if brief else f"{ref['name']!r} ({ref['id']})"
 
 
-def _no_names(plugin_id: str, action_id: str) -> tuple:
-    return "", ""
+def _names_of(names, plugin_id: str, action_id: str) -> tuple:
+    """What the lookup says, or no names when there is none or it fails: the names are only a nicety, and a lookup
+    that raises must never stop a rule from loading or a step from being described."""
+    if names is None:
+        return "", ""
+    try:
+        plugin_name, action_name = names(plugin_id, action_id)
+        return plugin_name or "", action_name or ""
+    except Exception:  # a broken lookup is the same as an unknown name
+        return "", ""
 
 
 def describe_step(step: dict, brief: bool = False, names=None) -> tuple:
@@ -54,7 +62,7 @@ def describe_step(step: dict, brief: bool = False, names=None) -> tuple:
         return "notify", f"notify via {routes}{title}: {_clip(repr(n['message']))}"
     if "plugin_action" in step:
         a = step["plugin_action"]
-        plugin_name, action_name = (names or _no_names)(a["plugin_id"], a["action_id"])
+        plugin_name, action_name = _names_of(names, a["plugin_id"], a["action_id"])
         if brief:
             on = f" on {_shown_name(a['device'])}" if "device" in a else ""
             if action_name:
