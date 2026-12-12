@@ -119,3 +119,50 @@ def test_the_regression_case_a_sun_leaf_that_cannot_be_read_beside_a_not_equals(
     spec = rule(**{"if": [{"any": [dev(not_one_of=["Run", "Pause"]), {"sun": "up"}]}]})
     _, tree = evaluate(conditions_of(spec), NoSun("Ready"), NOW)
     assert explain_checks("ran", tree)[1][1]["text"] == "Dishwasher Connect operationState is not Run or Pause."
+
+
+# -- survivors of the mutation review ------------------------------------------------------------------------------------------
+
+
+def test_a_not_over_a_calendar_keeps_its_not_in_the_lead_and_the_page_line():
+    spec = rule(**{"if": [{"not": {"calendar": {"weekday": ["weekends"]}}}]})
+    assert lead(spec) == "At 20:30, if not on weekends, it will write to the log."
+    assert only_if_lines(spec) == ["not on weekends"]
+    weekdays = rule(**{"if": [{"not": {"calendar": {"weekday": ["weekdays"]}}}]})
+    assert only_if_lines(weekdays) == ["not on weekdays"]
+
+
+LOADED = ["test_agent_actions", "test_plugin"]
+
+
+def test_explain_marks_the_not_built_from_unless_and_only_that_one(loaded, indigo):
+    from bridge_check import assert_envelope
+    from test_agent_actions import call
+    data = rule(id="mark", **{"if": [{"not": {"any": [{"variable": VAR, "equals": "a"}]}}]},
+                unless=[{"variable": VAR, "equals": "b"}])
+    top = json.loads(assert_envelope(call(loaded, indigo, "explain", spec=json.dumps(data)), True)["conditionsJson"])
+    assert [(c["path"], c["kind"], c.get("unless")) for c in top["children"]] == [("if[0]", "not", None),
+                                                                                     ("unless", "not", True)]
+
+
+def test_a_damaged_record_with_a_list_comparison_whose_target_is_not_a_list_is_worded_from_its_own_text():
+    for target in ("Run", [], None):
+        tree = {"kind": "all", "verdict": "false", "children": [{
+            "kind": "device", "verdict": "false", "name": "Dishwasher Connect", "state": "operationState", "op": "one_of",
+            "target": target, "observed": "Idle", "subject": "S", "detail": "device 1 one_of damaged"}]}
+        fault: list = []
+        why, reqs = explain_checks("conditions_false", tree, fault)
+        assert fault == []
+        assert why == "device 1 one_of damaged did not hold."
+        assert reqs == [{"text": "device 1 one_of damaged.", "found": "", "met": "no", "depth": 0}]
+
+
+def test_a_top_level_not_over_any_in_if_reads_unless_in_the_lead_and_the_page_lines():
+    spec = rule(**{"if": [{"not": {"any": [{"variable": VAR, "equals": "a"}, {"variable": {"id": 10, "name": "w"}, "equals": "b"}]}}]})
+    assert lead(spec) == "At 20:30, unless variable v is 'a' or variable w is 'b', it will write to the log."
+    assert only_if_lines(spec) == ["unless variable v is 'a' or variable w is 'b'"]
+    assert summarise(spec) == "At 20:30, unless variable v is 'a' or variable w is 'b': write to the log."
+
+
+from test_agent_actions import loaded  # noqa: E402,F401
+from test_plugin import clock, plugin  # noqa: E402,F401

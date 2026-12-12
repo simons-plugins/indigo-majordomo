@@ -169,7 +169,9 @@ def test_a_calendar_inside_unless_stops_the_next_calendar_time_from_being_worked
     data = rule(id="cal", unless=[{"calendar": {"weekday": ["weekends"]}}])
     reply = assert_envelope(call(loaded, indigo, "explain", spec=json.dumps(data)), True)
     when = json.loads(reply["whenJson"])[0]
-    assert when["nextCalendarFire"] == "" and "sits in unless," in when["nextCalendarFireReason"]
+    assert when["nextCalendarFire"] == "" and when["nextCalendarFireReason"] == (
+        "a calendar condition sits in unless, so the next matching time is not worked out; nextFire is the next "
+        "occurrence only")
 
 
 # -- the page --------------------------------------------------------------------------------------------------------------
@@ -185,7 +187,7 @@ def test_the_page_lists_unless_among_the_conditions():
 def test_the_lead_and_the_summary_both_say_unless():
     spec = rule(unless=[{"variable": OTHER, "equals": "yes"}])
     assert lead(spec) == "At 20:30, unless variable guests is 'yes', it will write to the log."
-    assert "unless variable guests is 'yes'" in summarise(spec)
+    assert summarise(spec) == "At 20:30, unless variable guests is 'yes': write to the log."
 
 
 def test_the_runs_card_checks_list_says_unless_for_the_not_built_from_unless():

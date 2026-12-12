@@ -70,7 +70,8 @@ def test_an_unless_with_two_items_after_an_if():
 
 def test_unless_and_a_top_level_not_over_any_are_one_unless_clause():
     spec = rule(**{"if": [{"not": {"any": [{"variable": GUESTS, "equals": "true"}]}}], "unless": [{"variable": HOLIDAY, "equals": "true"}]})
-    assert "unless variable guests_staying is 'true' or variable holiday is 'true', it will" in lead(spec)
+    assert lead(spec) == ("At 20:30 or at 22:00, unless variable guests_staying is 'true' or variable holiday is 'true', "
+                          "it will send a notification.")
 
 
 @pytest.mark.parametrize("item, text", [
@@ -80,6 +81,7 @@ def test_unless_and_a_top_level_not_over_any_are_one_unless_clause():
     ({"not": {"variable": GUESTS, "not_one_of": ["x", "y"]}}, "variable guests_staying is 'x' or 'y'"),
     ({"not": {"device": HEAT, "state": "power", "above": 5}}, "Heat power is not above 5"),
     ({"not": {"sun": "up"}}, "the sun is not up"),
+    ({"not": {"calendar": {"weekday": ["weekends"]}}}, "not on weekends"),
     ({"not": {"after": "22:00"}}, "it is not after 22:00"),
     ({"not": {"after": "22:00", "before": "06:00"}}, "it is not between 22:00 and 06:00"),
     ({"not": {"all": [{"sun": "up"}, {"variable": GUESTS, "equals": "x"}]}}, "not (the sun is up and variable guests_staying is 'x')"),
@@ -247,4 +249,5 @@ def test_the_verdict_sentence_for_one_of_and_not_equals_and_unless():
         "Stopped at: Dishwasher Connect (1) state operationState was 'Pause', and it must be one of 'Ready' or 'Standby'")
     assert verdict(rule(**{"if": [state(not_equals="Run")]}), dish_world("Run")) == (
         "Stopped at: Dishwasher Connect (1) state operationState was 'Run', which it must not be")
-    assert verdict(UNLESS, World(variables={2: "false", 4: "true"})).startswith("Stopped at: variable holiday (4) was 'true'")
+    assert verdict(UNLESS, World(variables={2: "false", 4: "true"})) == (
+        "Stopped at: variable holiday (4) was 'true', which it must not be")

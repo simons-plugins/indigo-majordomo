@@ -49,7 +49,7 @@ def test_unless_takes_groups_and_the_new_comparisons():
 
 
 def test_an_empty_unless_is_refused():
-    assert "must not be empty" in only(problems(unless=[]), "unless")
+    assert only(problems(unless=[]), "unless") == '"unless" must not be empty'
 
 
 @pytest.mark.parametrize("value, word", [({"a": 1}, "an object"), ("x", "a string"), (None, "null")])
@@ -58,8 +58,11 @@ def test_an_unless_that_is_not_a_list_is_refused(value, word):
 
 
 def test_an_unknown_key_inside_unless_is_refused_with_its_path():
-    assert "unknown key 'equalz'" in only(problems(unless=[var(equals="a", equalz="a")]), "unless[0].equalz")
-    assert "unknown key" in only(problems(unless=[var(equals="a"), {"sun": "up", "extra": 1}]), "unless[1].extra")
+    assert only(problems(unless=[var(equals="a", equalz="a")]), "unless[0].equalz") == (
+        "unknown key 'equalz'; allowed keys here: above, at_least, at_most, below, equals, not_equals, not_one_of, one_of, "
+        "variable")
+    assert only(problems(unless=[var(equals="a"), {"sun": "up", "extra": 1}]), "unless[1].extra") == (
+        "unknown key 'extra'; allowed keys here: sun")
 
 
 def test_an_unknown_top_level_key_is_still_refused_and_unless_is_listed_as_allowed():
@@ -111,7 +114,8 @@ def test_twenty_values_are_allowed_and_twenty_one_are_not():
 
 @pytest.mark.parametrize("key", ["one_of", "not_one_of"])
 def test_an_empty_list_is_refused(key):
-    assert "must not be empty" in only(problems(**{"if": [dev(**{key: []})]}), f"if[0].{key}")
+    assert only(problems(**{"if": [dev(**{key: []})]}), f"if[0].{key}") == (
+        f"{key} must not be empty; give 1 to 20 values")
 
 
 @pytest.mark.parametrize("key", ["one_of", "not_one_of"])
@@ -124,7 +128,7 @@ def test_a_value_that_is_not_a_list_is_refused(key, value, word):
 @pytest.mark.parametrize("key", ["one_of", "not_one_of"])
 def test_a_duplicate_is_refused_at_the_later_one_naming_the_earlier(key):
     message = only(problems(**{"if": [dev(**{key: ["a", "b", "a"]})]}), f"if[0].{key}[2]")
-    assert "duplicate" in message and f"{key}[0]" in message
+    assert message == f'duplicate value "a" (the same as {key}[0]); list each value once'
 
 
 def test_duplicates_are_by_the_equality_of_equals():
@@ -173,3 +177,13 @@ def test_the_new_keys_are_refused_in_when(key, value):
     for item in ({"device": DEV, "state": "s", key: value}, {"variable": VAR, key: value}):
         found = [(p.path, p.message) for p in validate_spec(good(when=[item]))]
         assert any(p == f"when[0].{key}" and "unknown key" in m for p, m in found), found
+
+
+def test_the_no_comparison_message_lists_every_key_in_order():
+    assert only(problems(**{"if": [dev()]}), "if[0]") == (
+        "needs exactly one comparison, one of: equals, not_equals, one_of, not_one_of, above, below, at_least, at_most")
+    assert only(problems(unless=[var()]), "unless[0]") == (
+        "needs exactly one comparison, one of: equals, not_equals, one_of, not_one_of, above, below, at_least, at_most")
+    assert only(problems(**{"if": [dev(equals=1, one_of=[1])]}), "if[0]") == (
+        "needs exactly one comparison, one of: equals, not_equals, one_of, not_one_of, above, below, at_least, at_most; "
+        "found 2 (equals, one_of)")

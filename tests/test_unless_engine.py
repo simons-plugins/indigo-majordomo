@@ -144,9 +144,9 @@ def test_the_comparisons_on_a_device_string(value, one_of, not_one_of, not_equal
 def test_one_of_uses_exactly_the_equality_of_equals(value, target, expect):
     w = World({(1, "operationState"): value})
     assert verdict_of(spec_of(**{"if": [dish(one_of=target)]}), w)[0] == expect
-    same = verdict_of(spec_of(**{"if": [dish(equals=target[0])]}), w)[0]
-    assert (same == "true") <= (expect == "true")  # one_of holds whenever the first item's equals does
-    assert (same == "unknown") == (expect == "unknown") or len(target) > 1
+    singles = [verdict_of(spec_of(**{"if": [dish(equals=t)]}), w)[0] for t in target]
+    # one_of is true when some single equals is, unknown when any is of another kind, else false
+    assert expect == ("unknown" if "unknown" in singles else "true" if "true" in singles else "false")
 
 
 @pytest.mark.parametrize("value, expect", [(5, "false"), (7, "true"), ("5", "unknown"), (True, "unknown")])
