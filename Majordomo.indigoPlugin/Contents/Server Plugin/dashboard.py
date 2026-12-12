@@ -5,28 +5,33 @@ run records) into one plain dict, `majordomo-dashboard.json`, that the page only
 is tested; the page formats times in the browser's own zone and nothing else. The format is in docs/dashboard.md.
 
 A *record* is what is kept of a finished run (see `run_history.py`): a few facts in plain data, oldest first.
-Consecutive records of the same rule with the same outcome are one record with a `count`. A *row* is a record as the
+Records of the same rule that are consecutive for that rule (another rule's records between them do not count), with the same outcome and result, close together in time, are one record with a `count` (merged once, when the run is recorded: never again when the data is built). A *row* is a record as the
 page shows it, with its wording added.
 
 Every text that came from a rule or a log (names, summaries, reasons) is passed through unchanged as a JSON string;
 the page puts it on screen as text, never as markup.
 """
 
+import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from automation_devices import RUN_OUTCOMES
+from check_verdict import reading_text, unrecorded_verdict, verdict_for
 from dashboard_detail import NO_STORE, DashboardVersions, other_rules, pending_unavailable, redact_spec
 from describe import describe_condition, describe_step, describe_when, lead, summarise
 
-DASHBOARD_VERSION = 2  # 2: lead, author_note, device_id, others, history, pending_change, a version on each run
+DASHBOARD_VERSION = 3  # 3: a verdict sentence and a checks flag on each run, a reading on each check, 20 runs per rule
+# (2: lead, author_note, device_id, others, history, pending_change, a version on each run)
 
 # Caps, so the file stays small however busy the house is.
 MAX_RECENT = 100  # rows in "recent", after collapsing
-MAX_RULE_RUNS = 5  # runs listed under one rule
+MAX_RULE_RUNS = 20  # rows listed under one rule for each kind of record (see `kind_of`), newest first
 MAX_CONDITION_NODES = 20  # conditions listed in one run's detail
 MAX_STEPS = 20  # steps listed in one run's detail
+MAX_VERDICT = 400  # characters of the sentence that says what the checks did
+MERGE_WITHIN = timedelta(minutes=15)  # runs this close together, and identical, are one record with a count
 MAX_TEXT = 200  # characters of any one text that came from outside (a reason, an error, a step's wording)
 MAX_SPEC_CHARS = 20000  # characters of a rule's spec file shown
 MAX_DESCRIPTION_ITEMS = 30  # lines in each part of a rule's description
@@ -72,7 +77,8 @@ def aware(moment: datetime) -> str:
 # -- turning one finished trace into a record ----------------------------------------------------------------------
 
 
-def _trigger_text(fired_by: dict, spec: Optional[dict]) -> str:
+def _trigger_base(fired_by: dict, spec: Optional[dict]) -> str:
+    """What set a run off, without the value it carried."""
     item = None
     index = fired_by.get("when_index")
     if spec and isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(spec.get("when", [])):
@@ -87,15 +93,47 @@ def _trigger_text(fired_by: dict, spec: Optional[dict]) -> str:
         kind = fired_by.get("kind")
         base = {"time": f"at {fired_by.get('time', '?')}", "every": f"every {fired_by.get('every', '?')}"}.get(
             kind, f"a {kind} changed" if kind in ("device", "variable") else "something happened")
-    text = base[:1].upper() + base[1:]
+    return base[:1].upper() + base[1:]
+
+
+def _trigger_text(fired_by: dict, spec: Optional[dict]) -> str:
+    text = _trigger_base(fired_by, spec)
     if "new" in fired_by:
         text += f" (now {_shown(fired_by['new'])})"
     return _clip(text)
 
 
+def _trigger_key(fired_by: dict, spec: Optional[dict]) -> str:
+    """Which `when` item fired, not the value it carried: two firings of one item have the same key."""
+    index = fired_by.get("when_index")
+    return _clip(f"{index if isinstance(index, int) and not isinstance(index, bool) else '?'}:"
+                 f"{_trigger_base(fired_by, spec)}")
+
+
+MAX_SHAPE_NODES = 500  # nodes of one condition tree that go into its shape
+
+
+def check_shape(tree) -> str:
+    """The checks of a run and what each said, without the values read: every node's depth, kind, wording and verdict,
+    as a short digest. Two runs with the same shape stopped (or passed) at the same checks, whatever the readings."""
+    parts: list = []
+
+    def walk(node, depth):
+        if not isinstance(node, dict) or len(parts) >= MAX_SHAPE_NODES:
+            return
+        parts.append(f"{depth}|{node.get('kind')}|{node.get('detail')}|{node.get('verdict')}")
+        for child in node.get("children") or []:
+            walk(child, depth + 1)
+
+    walk(tree, 0)
+    return hashlib.sha1("\n".join(parts).encode("utf-8", "replace")).hexdigest()[:16]
+
+
 def flatten_conditions(tree) -> list:
-    """The engine's condition tree as a flat list of {depth, text, verdict, reason}. A verdict is true, false or
-    unknown, as the trace says (never turned into false); a node with none is unknown. Cut at MAX_CONDITION_NODES."""
+    """The engine's condition tree as a flat list of {depth, text, verdict, reason, reading}. A verdict is true, false
+    or unknown, as the trace says (never turned into false); a node with none is unknown. `reading` is the value a
+    device-state or variable check read, as text, or None when none was (it could not be read, or this is another kind
+    of check): None is never a guess. Cut at MAX_CONDITION_NODES."""
     out: list = []
     cut = [0]
 
@@ -109,13 +147,13 @@ def flatten_conditions(tree) -> list:
         text = node.get("detail") or {"all": "all of these", "any": "any of these", "not": "not this"}.get(kind, kind)
         verdict = node.get("verdict")
         out.append({"depth": depth, "text": _clip(text), "verdict": verdict if verdict in VERDICTS else "unknown",
-                    "reason": _clip(node.get("reason") or "")})
+                    "reason": _clip(node.get("reason") or ""), "reading": reading_text(node)})
         for child in node.get("children") or []:
             walk(child, depth + 1)
 
     walk(tree, 0)
     if cut[0]:
-        out.append({"depth": 0, "text": f"{cut[0]} more not shown", "verdict": "", "reason": ""})
+        out.append({"depth": 0, "text": f"{cut[0]} more not shown", "verdict": "", "reason": "", "reading": None})
     return out
 
 
@@ -144,6 +182,8 @@ def compact_trace(trace: dict, name: str, spec: Optional[dict] = None, when: Opt
         "outcome": str(trace["outcome"]), "count": 1, "first_when": when, "last_when": when,
         "detail": _clip(trace.get("detail") or ""), "trigger": _trigger_text(trace.get("fired_by") or {}, spec),
         "conditions": flatten_conditions(trace.get("conditions")), "steps": compact_steps(trace.get("steps")),
+        "verdict": _clip(verdict_for(str(trace["outcome"]), trace.get("conditions")), MAX_VERDICT),
+        "trigger_key": _trigger_key(trace.get("fired_by") or {}, spec), "shape": check_shape(trace.get("conditions")),
         "step_count": len(trace.get("steps") or []),
     }
     if version is not None:
@@ -151,29 +191,74 @@ def compact_trace(trace: dict, name: str, spec: Optional[dict] = None, when: Opt
     return record
 
 
+def _identity(record: dict) -> tuple:
+    """What two runs must share to be one row, apart from the time: the outcome, the version of the spec, the engine's
+    note, the steps and their statuses, which `when` item fired (without its value) and the checks with what each said
+    (without the values read). A record saved before the last two were kept is compared on its trigger text and its
+    list of checks instead, and so never equals a record that has them."""
+    steps = tuple((s.get("index"), s.get("text"), s.get("status")) for s in record.get("steps") or []
+                  if isinstance(s, dict))
+    base = (record.get("outcome"), record.get("spec_version"), record.get("detail"), record.get("step_count"), steps)
+    if "trigger_key" in record and "shape" in record:
+        return base + ("keyed", record["trigger_key"], record["shape"])
+    return base + ("text", record.get("trigger"), json.dumps(record.get("conditions"), sort_keys=True, default=str))
+
+
+def _close_together(older: dict, newer: dict) -> bool:
+    """The newer record starts less than MERGE_WITHIN after the older one's last time (exactly that is too far)."""
+    try:
+        gap = datetime.fromisoformat(newer["first_when"]) - datetime.fromisoformat(older["last_when"])
+    except (KeyError, TypeError, ValueError):
+        return False  # a time that cannot be read or compared is never "close"
+    return timedelta(0) <= gap < MERGE_WITHIN
+
+
 def same_group(older: dict, newer: dict) -> bool:
-    """Two records of one rule and outcome are one row, except "missed" (each has a due time of its own) and
-    "interrupted" (each is a run that was cut short). Runs of different versions of the spec (or one of a version
-    that is not recorded) are not one row."""
+    """Two records of one rule are one row (a count) only when `_identity` is the same and the newer one started less
+    than MERGE_WITHIN after the older one's last time. Never "missed" (each has a due time of its own) or
+    "interrupted" (each is a run that was cut short). The merged record keeps the newest run's values."""
     return older["outcome"] not in ("missed", "interrupted") and older["rule_id"] == newer["rule_id"] \
-        and older["outcome"] == newer["outcome"] and older.get("spec_version") == newer.get("spec_version")
+        and _identity(older) == _identity(newer) and _close_together(older, newer)
 
 
 def merge_pair(older: dict, newer: dict) -> dict:
-    """One record for two of the same rule and outcome: the count adds up, the detail is the newer one's."""
-    return dict(newer, count=older["count"] + newer["count"], first_when=older["first_when"])
+    """One record for two of the same rule and outcome: the count adds up, the detail is the newer one's. A record that
+    stands for runs counted by the previous format (`loose`) stays loose: how far apart those runs were is not known."""
+    merged = dict(newer, count=older["count"] + newer["count"], first_when=older["first_when"])
+    if older.get("loose") or newer.get("loose"):
+        merged["loose"] = True
+    return merged
 
 
-def merge_adjacent(records: list) -> list:
-    """Consecutive records of the same rule and outcome as one (oldest first, in and out). A record of another rule
-    or another outcome between them keeps them apart."""
-    out: list = []
-    for record in records:
-        if out and same_group(out[-1], record):
-            out[-1] = merge_pair(out[-1], record)
-        else:
-            out.append(dict(record))
-    return out
+ACTED_KIND = ("ran", "failed", "engine_error", "tripped", "interrupted", "abandoned")
+
+
+def kind_of(record: dict) -> str:
+    """Which of a rule's three limits a record counts against: "acted" (the run started or failed), "nothing" (its
+    conditions were not met) or "other" (a missed report, a trigger that could not be told, a run skipped because the
+    rule was busy, conditions that could not be decided, anything not recognised)."""
+    outcome = record.get("outcome")
+    if outcome == "conditions_false":
+        return "nothing"
+    return "acted" if outcome in ACTED_KIND else "other"
+
+
+def add_record(records: list, record: dict) -> bool:
+    """Add a record (newer than every one in `records`, oldest first) to the list. It merges into the most recent
+    record of its own rule, wherever that sits, when `same_group` holds: other rules' records in between do not keep
+    two runs of one rule apart, but a record of the same rule with another outcome or result does. The merged record
+    has the newer time, so it moves to the end and the list stays in time order. Returns True when a record was added,
+    False when only a count moved."""
+    for index in range(len(records) - 1, -1, -1):
+        if records[index]["rule_id"] == record["rule_id"]:
+            if same_group(records[index], record):
+                merged = merge_pair(records[index], record)
+                del records[index]
+                records.append(merged)
+                return False
+            break
+    records.append(record)
+    return True
 
 
 # -- wording a record as a row -------------------------------------------------------------------------------------
@@ -221,19 +306,56 @@ def outcome_text(record: dict) -> str:
     return base if count == 1 else f"{base} ({count} times)"
 
 
-def make_row(record: dict) -> dict:
-    kind = KIND_OF.get(record["outcome"], "attention")
+CHECKS_OF_VERDICT = {"true": "passed", "false": "stopped", "unknown": "unknown"}
+CHECKS_OF_SENTENCE = (("Passed:", "passed"), ("Stopped at:", "stopped"), ("Could not decide:", "unknown"))
+
+
+def checks_of(record: dict, verdict: str) -> str:
+    """What the rule's checks did, from what the trace recorded, whatever the outcome: the verdict of the top of the
+    recorded checks. A record with no checks recorded says what its sentence says (a record from before sentences were
+    kept has one chosen by outcome); empty when it says nothing."""
+    conditions = record.get("conditions")
+    if isinstance(conditions, list) and conditions and isinstance(conditions[0], dict):
+        found = CHECKS_OF_VERDICT.get(conditions[0].get("verdict"))
+        if found:
+            return found
+    return next((word for prefix, word in CHECKS_OF_SENTENCE if verdict.startswith(prefix)), "")
+
+
+def _base_id(record: dict) -> str:
     row_id = f"{record['rule_id']}|{record['first_when']}|{record['outcome']}"
+    if record["outcome"] == "missed":
+        row_id += "|" + str((record.get("missed") or {}).get("due", ""))
+    return row_id
+
+
+def unique_ids(records: list) -> dict:
+    """A row id for each record (by `id(record)`): the time to the second, so two rows of one rule can share it; the
+    later one (in the order of the list, which is time order) gets `|2`, the next `|3`. Stable while the records are."""
+    seen: dict = {}
+    out: dict = {}
+    for record in records:
+        base = _base_id(record)
+        seen[base] = seen.get(base, 0) + 1
+        out[id(record)] = base if seen[base] == 1 else f"{base}|{seen[base]}"
+    return out
+
+
+def make_row(record: dict, row_id: Optional[str] = None) -> dict:
+    kind = KIND_OF.get(record["outcome"], "attention")
     if record["outcome"] == "missed":  # a missed firing that may well have run is not a warning
         kind = "attention" if (record.get("missed") or {}).get("kind") == "stopped" else "nothing"
-        row_id += "|" + str((record.get("missed") or {}).get("due", ""))
+    verdict = record.get("verdict") if isinstance(record.get("verdict"), str) else unrecorded_verdict(record["outcome"])
     return {
-        "id": row_id,
+        "id": row_id or _base_id(record),
         "rule_id": record["rule_id"], "rule_name": record["rule_name"], "outcome": record["outcome"],
         "kind": kind, "text": outcome_text(record),
         "when": record["last_when"], "first_when": record["first_when"], "count": record["count"],
         "trigger": record["trigger"], "conditions": record["conditions"], "steps": record["steps"],
         "detail": record["detail"], "version": record.get("spec_version") or 0,  # 0: the version is not recorded
+        "verdict": verdict,
+        "checks": checks_of(record, verdict),
+        "close_together": not record.get("loose"),  # True: every run in a counted row came within MERGE_WITHIN of the last
     }
 
 
@@ -303,6 +425,8 @@ def facts_from_records(records: list) -> dict:
     """Per-rule facts worked out from a list of records (used when the caller keeps none of its own)."""
     facts: dict = {}
     for record in records:
+        if record["outcome"] == "missed":  # not a firing: neither a run nor a check
+            continue
         f = facts.setdefault(record["rule_id"], {"acted": None, "checked": None, "failed": None, "total": 0,
                                                  "since": ""})
         f["total"] += record["count"]
@@ -371,7 +495,7 @@ def _versions_for(rule_id: str, entry, status: str, facts: dict, versions) -> di
 
 
 def _rule(rule_id: str, entry, device: dict, name: str, failed: dict, records: list, facts: dict, began: str,
-          versions=None, report=None) -> dict:
+          versions=None, report=None, row_ids: Optional[dict] = None) -> dict:
     spec = _parse(entry.spec_text) if entry is not None else None
     problem = device.get("problem") or (entry.error if entry is not None else "")
     switch = device.get("switch") or (entry.switch if entry is not None else "none")
@@ -385,8 +509,13 @@ def _rule(rule_id: str, entry, device: dict, name: str, failed: dict, records: l
     mine = [r for r in records if r["rule_id"] == rule_id]
     f = facts.get(rule_id) or {}
     acted, checked, failure = f.get("acted"), f.get("checked"), f.get("failed")
-    runs = [make_row(r) for r in reversed(merge_adjacent(mine))][:MAX_RULE_RUNS]
-    kept, total = sum(r["count"] for r in mine), max(f.get("total", 0), sum(r["count"] for r in mine))
+    row_ids = row_ids if row_ids is not None else unique_ids(records)
+    position = {id(r): i for i, r in enumerate(mine)}
+    listed = [r for kind in ("acted", "nothing", "other") for r in [x for x in mine if kind_of(x) == kind][-MAX_RULE_RUNS:]]
+    listed.sort(key=lambda r: position[id(r)])  # both kinds mixed by time, as they were recorded
+    runs = [make_row(r, row_ids.get(id(r))) for r in reversed(listed)]
+    kept = sum(r["count"] for r in mine if r["outcome"] != "missed")  # a missed report is not a firing
+    total = max(f.get("total", 0), kept)
     note = ""
     if entry is None or entry.error:
         note = failed.get(rule_id, "") or "Its spec file is not loaded, so there is nothing to show here."
@@ -474,9 +603,10 @@ def build_dashboard(*, snapshot, view: dict, names: dict, records: list, now: da
               for f in snapshot.failed_files}
     problems = [{"key": p["key"], "message": _clip(p["message"], 400), "since": p["since"]}
                 for p in list(plugin_problems)[:MAX_PROBLEMS]]
+    row_ids = unique_ids(records)
     rules = [_rule(rid, entries.get(rid), view.get(rid, {}),
                    entries[rid].name if rid in entries else names.get(rid, ""), failed, records, facts, history_began,
-                   versions, report)
+                   versions, report, row_ids)
              for rid in set(entries) | set(view)]
     specs = {r["id"]: (_parse(entries[r["id"]].spec_text) if r["id"] in entries else None) for r in rules}
     info = {r["id"]: {"name": r["name"], "status": r["status"], "summary": r["summary"]} for r in rules}
@@ -484,13 +614,13 @@ def build_dashboard(*, snapshot, view: dict, names: dict, records: list, now: da
         rule["others"], rule["others_note"] = other_rules(rule["id"], specs, info)
     rules.sort(key=_rule_order)
     counts = _counts(rules)
-    rows = [make_row(r) for r in reversed(merge_adjacent(records))]
+    rows = [make_row(r, row_ids[id(r)]) for r in reversed(records[-MAX_RECENT:])]
     return {
         "version": DASHBOARD_VERSION, "written_at": aware(now), "running": bool(running),
         "plugin_version": plugin_version, "starting": not snapshot.first_scan_done,
         "headline": _headline(counts), "counts": counts, "attention": _attention(rules, problems),
         "history_lost": history_lost, "plugin_problems": problems,
-        "recent": rows[:MAX_RECENT], "rules": rules,
+        "recent": rows, "rules": rules,
     }
 
 

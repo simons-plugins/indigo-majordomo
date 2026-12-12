@@ -84,11 +84,26 @@ def _listing(rule_id):
     return Listing(list(reversed(made)), [])
 
 
+def _sun(text, verdict):
+    return {"kind": "sun", "detail": text, "verdict": verdict}
+
+
+def _value(subject, op, target, observed, verdict, reason=""):
+    """A device-state or variable check as the engine keeps it, with the value it read (none when `observed` is None
+    and a reason is given: the value could not be read)."""
+    node = {"kind": "variable" if subject.startswith("variable ") else "device",
+            "detail": f"{subject} {op} {target!r}", "subject": subject, "op": op, "target": target, "verdict": verdict}
+    if reason:
+        node["reason"] = reason
+    else:
+        node["observed"] = observed
+    return node
+
+
 def _tree(*leaves):
-    verdicts = [v for _text, v, _r in leaves]
+    verdicts = [leaf["verdict"] for leaf in leaves]
     top = "false" if "false" in verdicts else "unknown" if "unknown" in verdicts else "true"
-    return {"kind": "all", "verdict": top, "children": [
-        dict({"kind": "item", "detail": text, "verdict": v}, **({"reason": r} if r else {})) for text, v, r in leaves]}
+    return {"kind": "all", "verdict": top, "children": list(leaves)}
 
 
 def _record(rule, minutes_ago, outcome, now, count=1, span=0, fired_by=None, conditions=None, errors=None, detail=None,
@@ -128,29 +143,32 @@ def build_sample(now: datetime = SAMPLE_NOW) -> dict:
 def _build(now: datetime) -> dict:
     day = 24 * 60
     changed = {"when_index": 0, "kind": "device", "device": 210, "state": "waterLevel", "new": 35, "previous": 36}
-    dark = _tree(("sun is down", "true", ""), ("variable house_mode is 'home'", "true", ""))
-    light = _tree(("sun is down", "false", ""), ("variable house_mode is 'home'", "true", ""))
-    unsure = _tree(("Coffee machine waterLevel is below 20", "unknown", "cannot read: Coffee machine is not responding"))
+    mode = "variable house_mode (300)"
+    dark = _tree(_sun("sun is down", "true"), _value(mode, "equals", "home", "home", "true"))
+    light = _tree(_sun("sun is down", "false"), _value(mode, "equals", "home", "home", "true"))
+    unsure = _tree(_value("Coffee machine (210) state waterLevel", "below", 20, None, "unknown",
+                          "cannot read: Coffee machine is not responding"))
+    enough = _tree(_value("Coffee machine (210) state waterLevel", "below", 20, 35, "false"))
     every = {"when_index": 0, "kind": "every", "every": "5m"}
     xmas = {"when_index": 1, "kind": "time", "time": "16:00"}
     records = [  # oldest first; a run before versions were noted carries none ("version not recorded")
         _record("waiting-demo", 3000, "ran", now, version=1),
         _record("xmas-trees-on", 2082, "ran", now, fired_by={"when_index": 0, "kind": "time", "time": "07:00"}),
-        _record("coffee-tank-low", 2012, "conditions_false", now, fired_by=changed),
+        _record("coffee-tank-low", 2012, "conditions_false", now, fired_by=changed, conditions=enough),
         _record("xmas-trees-on", 1542, "ran", now, fired_by=xmas, version=1),
         _record("garage-heater", 1452, "ran", now, version=1),
-        _record("coffee-tank-low", 1332, "conditions_false", now, fired_by=changed),
+        _record("coffee-tank-low", 1332, "conditions_false", now, fired_by=changed, conditions=enough),
         _record("garage-heater", 672, "ran", now, version=2),
         _record("xmas-trees-on", 642, "failed", now, errors={1: "Tree plug right did not answer"}),
         _record("coffee-tank-low", 568, "conditions_unknown", now, fired_by=changed, conditions=unsure),
         _record("porch-when-dark", 522, "conditions_false", now, count=6, span=25, fired_by=every, conditions=light),
-        _record("coffee-tank-low", 312, "conditions_false", now, fired_by=changed),
+        _record("coffee-tank-low", 312, "conditions_false", now, fired_by=changed, conditions=enough),
         _record("porch-when-dark", 107, "conditions_false", now, count=36, span=175, fired_by=every, conditions=light),
         _record("xmas-trees-on", 102, "ran", now, fired_by=xmas, version=1),
         _record("porch-when-dark", 47, "ran", now, count=12, span=55, fired_by=every, conditions=dark),
-        _record("coffee-tank-low", 27, "conditions_false", now, fired_by=changed),
+        _record("coffee-tank-low", 27, "conditions_false", now, fired_by=changed, conditions=enough),
         _record("garage-heater", 12, "ran", now, version=2),
-        _record("coffee-tank-low", 4, "conditions_false", now, fired_by=changed),
+        _record("coffee-tank-low", 4, "conditions_false", now, fired_by=changed, conditions=enough),
     ]
     entries, view = [], {}
     for rule_id, spec in SPECS.items():

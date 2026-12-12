@@ -7,8 +7,13 @@ firings it has had and since when it has been tracked. So a rule's last line nev
 separate from the engine: it only reads the traces the engine already holds (and the ones of a rule that was just
 removed), and the engine's own ring is not changed.
 
-Consecutive records of the same rule and outcome are stored as one with a count, so a rule that fires every second and
-finds its conditions false costs one record, not the whole list.
+Each rule keeps its last 20 records of each of three kinds (see `dashboard.kind_of`): runs that started or failed,
+checks that did nothing, and the rest. Two records of one rule are stored as one with a count when they are consecutive
+for that rule (other rules' records between them do not keep them apart) and share an identity (see
+`dashboard._identity`: the outcome, the spec version, the engine's note, the steps and their statuses, which `when`
+item fired without its value, and the checks with their verdicts without the values read) and the later starts less
+than 15 minutes after the earlier ends. The merged record keeps the newest run's values. So a rule that fires every
+second and keeps being stopped by the same check costs one record, not the whole list.
 
 Everything here is called from the plugin's loop only. Times are text with a UTC offset, taken from an aware clock by
 the caller. A file that does not exist is a normal first run. A file that cannot be read, or is not what this plugin
@@ -23,14 +28,17 @@ import shutil
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
-from dashboard import (ACTED_OUTCOMES, FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, aware, compact_trace,
-                       merge_pair, same_group)
+from dashboard import (ACTED_OUTCOMES, FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, add_record, aware,
+                       compact_trace, kind_of)
 from engine_trace import LIVE_OUTCOMES
 from engine_triggers import TIME_GRACE
 
 HISTORY_FILE = "run-history.json"
-HISTORY_VERSION = 1
-MAX_STORED = 300  # records kept (each is a run, or a count of identical consecutive ones)
+HISTORY_VERSION = 2  # 1: one shared list of 300 records; 2: per-rule limits, a verdict on each record
+MAX_ACTED_PER_RULE = 20  # records kept per rule whose run started or failed (ran, failed, abandoned ...)
+MAX_NOTHING_PER_RULE = 20  # records kept per rule that checked and did nothing, counted apart from the above
+MAX_OTHER_PER_RULE = 20  # records kept per rule of the rest (missed, unknown, skipped ...), counted apart from both
+MAX_FILE_RECORDS = 20000  # a safety bound on what is read from or kept in a file (so also on the rules it holds)
 LOST_NOTICE = timedelta(days=7)  # how long the dashboard says the history was lost
 MAX_FIRED = 50  # firing times a file of the previous build kept per rule (read only, for `legacy_before`)
 OCCURRENCES_KEPT = timedelta(hours=48)  # how long the due time of a handled time firing is remembered
@@ -39,6 +47,22 @@ AHEAD_LIMIT = timedelta(days=1)  # an occurrence this far ahead of the one being
 MAX_OPEN = 50  # open runs read from a file (a plugin has a few at a time)
 NOT_HANDLED = ("missed", "trigger_unknown")  # outcomes that say the due time was not acted on
 KINDS = ("stopped", "unrecorded", "loaded")  # the judgements a missed row can carry
+
+
+def limit_per_rule(records: list) -> list:
+    """The records (oldest first) with each rule's oldest ones of each kind dropped past its limit, and the whole list
+    cut to the safety bound. Neither kind of one rule, nor any other rule, can push a record out."""
+    limits = {"nothing": MAX_NOTHING_PER_RULE, "acted": MAX_ACTED_PER_RULE, "other": MAX_OTHER_PER_RULE}
+    seen: dict = {}
+    keep = []
+    for record in reversed(records[-MAX_FILE_RECORDS:]):
+        key = (record["rule_id"], kind_of(record))
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] <= limits[key[1]]:
+            keep.append(record)
+    keep.reverse()
+    return keep
+
 
 _TEXT_KEYS = ("rule_id", "rule_name", "outcome", "first_when", "last_when", "detail", "trigger")
 
@@ -58,7 +82,8 @@ def _whole(value) -> bool:
 def _valid_record(record) -> bool:
     try:
         return (isinstance(record, dict) and all(isinstance(record.get(k), str) for k in _TEXT_KEYS)
-                and _whole(record.get("count")) and record["count"] >= 1 and _whole(record.get("step_count"))
+                and isinstance(record.get("verdict", ""), str)
+                and isinstance(record.get("trigger_key", ""), str) and isinstance(record.get("shape", ""), str) and _whole(record.get("count")) and record["count"] >= 1 and _whole(record.get("step_count"))
                 and isinstance(record.get("conditions"), list) and len(record["conditions"]) <= MAX_CONDITION_NODES + 1
                 and all(isinstance(c, dict) for c in record["conditions"])
                 and isinstance(record.get("steps"), list) and len(record["steps"]) <= MAX_STEPS
@@ -187,7 +212,7 @@ class RunHistory:
         try:
             with open(self.path, encoding="utf-8") as handle:
                 data = json.load(handle)
-            if not isinstance(data, dict) or not _whole(data.get("version")) or \
+            if not isinstance(data, dict) or not _whole(data.get("version")) or data["version"] < 1 or \
                     not isinstance(data.get("records"), list):
                 raise ValueError("not a run history this plugin wrote")
             if data["version"] > HISTORY_VERSION:
@@ -207,11 +232,17 @@ class RunHistory:
                     raise ValueError("its notice of lost history is not valid")
                 _aware_time(lost["since"])
             _tidy_facts(facts, now)
-            records = data["records"][-MAX_STORED:]
+            records = limit_per_rule(data["records"])  # a version 1 file is converted here: records stay as they are
+            if data["version"] < 2:  # runs counted by version 1 were merged whatever the gap: say that is not known
+                for record in records:
+                    if record["count"] > 1:
+                        record["loose"] = True
             self.records = records
             self.facts = facts
             self._interrupted(_open_runs(data.get("open_runs")))
             self.began = began or aware(now)
+            if data["version"] < HISTORY_VERSION or len(records) < len(data["records"]):
+                self.dirty = self.urgent = True  # written again in the current format, within the current limits
             self.lost = lost if lost is not None and 0 <= (now - _aware_time(lost["since"])).total_seconds() \
                 < LOST_NOTICE.total_seconds() else None
             return ""
@@ -392,7 +423,7 @@ class RunHistory:
             self._note(run["rule_id"], record)
             self.records.append(record)
         self.records.sort(key=lambda r: _aware_time(r["last_when"]))  # stable: equal times keep their order
-        del self.records[:-MAX_STORED]
+        self.records[:] = limit_per_rule(self.records)
         self.dirty = self.urgent = True
 
     def _note_occurrence(self, auto_id: str, due_text: str, at_text: str) -> None:
@@ -481,7 +512,7 @@ class RunHistory:
                    version_of: Optional[Callable] = None) -> None:
         """Record the finished traces of several rules that were not recorded before, in the order they happened.
         `batch` is a list of (automation id, name, traces, spec text); `aware_of(when)` gives a naive local time as
-        text with a UTC offset. Sorting across all the rules first is what keeps A, B, A as three records, not two. A
+        text with a UTC offset. Sorting across all the rules first keeps the list in time order. A record merges into the latest record of its own rule, wherever that sits (other rules' records in between do not keep two runs apart; a run of the same rule with another outcome or result does). A
         "missed" trace is judged from the history so far (`_judge_missed`) and dropped when the history shows it was
         handled."""
         self._notice(batch, aware_of, version_of)
@@ -507,12 +538,9 @@ class RunHistory:
                     continue
                 record["missed"] = decision
             self._note(auto_id, record)
-            if self.records and same_group(self.records[-1], record):
-                self.records[-1] = merge_pair(self.records[-1], record)
-            else:
-                self.records.append(record)
+            if add_record(self.records, record):
                 self.urgent = True
-        del self.records[:-MAX_STORED]
+        self.records[:] = limit_per_rule(self.records)
         self.dirty = True
 
     def ingest(self, auto_id: str, name: str, traces: list, spec_text: Optional[str],
@@ -538,6 +566,10 @@ class RunHistory:
         """Drop the facts of rules that no longer exist (the caller says which do, once it knows them all)."""
         for auto_id in set(self.facts) - set(keep):
             del self.facts[auto_id]
+            self.dirty = True
+        gone = [r for r in self.records if r["rule_id"] not in keep]  # a deleted rule's records go with its facts
+        if gone:
+            self.records[:] = [r for r in self.records if r["rule_id"] in keep]
             self.dirty = True
 
     # -- saving ----------------------------------------------------------------------------------------------------

@@ -16,5 +16,6 @@ An Accepted ADR is never edited; a new ADR supersedes it.
 * [ADR-0008](0008-the-device-is-a-rules-only-switch.md) - A rule's Indigo device is its only switch; the spec's enabled field is removed (accepted; amends the "both must be on" rule in ADR-0004)
 * [ADR-0009](0009-device-policy-at-the-apply-boundary.md) - The device policy is enforced at the apply boundary, and ships with the first write action (accepted)
 * [ADR-0010](0010-the-dashboard-may-switch-a-rules-device.md) - The dashboard may switch a rule's device on or off, and does nothing else (accepted; amends the read-only rule in ADR-0006)
+* [ADR-0011](0011-run-history-is-kept-per-rule-and-merges-only-close-identical-runs.md) - The run history is kept per rule and merges only runs that are close together and identical (accepted; amends the run-history details of ADR-0006)
 
 <!-- adrlogstop -->

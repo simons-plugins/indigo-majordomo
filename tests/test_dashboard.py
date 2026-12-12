@@ -13,7 +13,7 @@ import dashboard
 import dashboard_files
 import run_history
 from agent_snapshot import Entry, FailedFile, Snapshot
-from dashboard import build_dashboard, compact_trace, merge_adjacent
+from dashboard import add_record, build_dashboard, compact_trace
 from dashboard_sample import SAMPLE_NOW, SPECS, build_sample
 from engine_trace import Trace
 from run_history import RunHistory
@@ -122,8 +122,16 @@ def test_the_stopped_flag_and_version_fields():
 # -- collapsing -----------------------------------------------------------------------------------------------------
 
 
+def merged(*records):
+    """The records as the history stores them: merged once, as each run is recorded."""
+    out: list = []
+    for rec in records:
+        add_record(out, dict(rec))
+    return out
+
+
 def test_consecutive_runs_of_one_rule_with_one_outcome_are_one_row_with_a_count_and_a_range():
-    records = [record("r", minute=m) for m in (0, 1, 2)]
+    records = merged(*[record("r", minute=m) for m in (0, 1, 2)])
     doc = build([entry("r")], records)
     assert len(doc["recent"]) == 1
     row = doc["recent"][0]
@@ -136,19 +144,19 @@ def test_a_different_outcome_between_two_runs_keeps_them_apart():
     assert [r["kind"] for r in doc["recent"]] == ["ran", "failed", "ran"]
 
 
-def test_a_run_of_another_rule_between_two_runs_keeps_them_apart_in_recent_but_not_in_the_rule_list():
+def test_a_run_of_another_rule_between_two_runs_does_not_keep_them_apart_in_recent_or_in_the_rule_list():
     entries = [entry("r"), entry("s")]
-    doc = build(entries, [record("r", minute=0), record("s", minute=1), record("r", minute=2)])
-    assert [r["rule_id"] for r in doc["recent"]] == ["r", "s", "r"]
+    doc = build(entries, merged(record("r", minute=0), record("s", minute=1), record("r", minute=2)))
+    assert [(r["rule_id"], r["count"]) for r in doc["recent"]] == [("r", 2), ("s", 1)]  # newest first: r at minute 2
     rule_r = next(r for r in doc["rules"] if r["id"] == "r")
     assert len(rule_r["runs"]) == 1 and rule_r["runs"][0]["count"] == 2  # within the rule they are consecutive
 
 
-def test_merge_adjacent_does_not_change_its_input_and_is_idempotent():
-    records = [record("r", minute=0), record("r", minute=1)]
-    before = json.dumps(records)
-    once = merge_adjacent(records)
-    assert json.dumps(records) == before and merge_adjacent(once) == once and once[0]["count"] == 2
+def test_add_record_merges_the_next_run_into_the_rules_latest_record():
+    stored = []
+    assert add_record(stored, record("r", minute=0)) is True
+    assert add_record(stored, record("r", minute=1)) is False
+    assert len(stored) == 1 and stored[0]["count"] == 2
 
 
 # -- rows and their detail ------------------------------------------------------------------------------------------
@@ -169,9 +177,10 @@ def test_a_run_a_did_nothing_check_and_a_failure_read_differently_and_carry_thei
     assert [r["text"] for r in rows] == ["ran · 2 steps", "checked, did nothing", "failed at step 2"]
     assert [r["kind"] for r in rows] == ["ran", "nothing", "failed"]
     assert rows[0]["steps"][0] == {"index": 0, "text": "write to the log", "status": "ok", "error": ""}
-    assert rows[1]["conditions"] == [{"depth": 0, "text": "all of these", "verdict": "false", "reason": ""},
+    assert rows[1]["conditions"] == [{"depth": 0, "text": "all of these", "verdict": "false", "reason": "",
+                                      "reading": None},
                                      {"depth": 1, "text": "Lamp brightness is above 50", "verdict": "false",
-                                      "reason": ""}]
+                                      "reason": "", "reading": None}]
     assert rows[2]["steps"][1]["status"] == "failed" and rows[2]["steps"][1]["error"] == "boom"
     assert rows[0]["trigger"] == "At 07:00"
 
@@ -207,16 +216,17 @@ def test_what_set_a_run_off_uses_the_specs_wording_and_falls_back_without_a_spec
 
 
 def test_recent_is_capped_and_newest_first():
-    records = [record("r" if i % 2 else "s", minute=i % 60) for i in range(dashboard.MAX_RECENT + 50)]
+    records = [record("r" if i % 2 else "s", minute=i % 60, fired_by={"kind": "time", "time": str(i)})
+               for i in range(dashboard.MAX_RECENT + 50)]
     doc = build([entry("r"), entry("s")], records)
     assert len(doc["recent"]) == dashboard.MAX_RECENT
     assert doc["recent"][0]["rule_id"] != doc["recent"][1]["rule_id"]
 
 
-def test_a_rule_lists_at_most_five_runs():
-    records = [record("r", "ran" if i % 2 else "failed", minute=i) for i in range(12)]
+def test_a_rule_lists_at_most_twenty_runs():
+    records = [record("r", "ran" if i % 2 else "failed", minute=i) for i in range(30)]
     rule = build([entry("r")], records)["rules"][0]
-    assert len(rule["runs"]) == dashboard.MAX_RULE_RUNS == 5
+    assert len(rule["runs"]) == dashboard.MAX_RULE_RUNS == 20
 
 
 def test_a_run_detail_is_bounded():
@@ -326,14 +336,15 @@ def test_identical_consecutive_runs_are_one_stored_record_so_a_busy_rule_cannot_
     h.ingest("r", "R", traces, None)
     h.ingest("s", "S", [trace("s", "ran", 6)], None)
     h.ingest("r", "R", [trace("r", "conditions_false", 7)], None)
-    assert [(r["rule_id"], r["count"]) for r in h.records] == [("r", 5), ("s", 1), ("r", 1)]
+    assert [(r["rule_id"], r["count"]) for r in h.records] == [("s", 1), ("r", 6)]  # another rule's run does not split r
 
 
-def test_the_stored_list_is_bounded(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_history, "MAX_STORED", 4)
+def test_the_stored_list_is_bounded_per_rule(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 2)
     h = RunHistory(str(tmp_path / "h.json"))
     for i in range(10):
-        h.ingest("r" if i % 2 else "s", "X", [trace("r" if i % 2 else "s", "ran", i)], None)
+        rule = "r" if i % 2 else "s"
+        h.ingest(rule, "X", [trace(rule, "ran", i, fired_by={"kind": "time", "time": str(i)})], None)
     assert len(h.records) == 4
 
 
@@ -564,11 +575,11 @@ def aware_for(when):
 
 
 def test_a_rules_last_run_does_not_depend_on_the_capped_list(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_history, "MAX_STORED", 4)
+    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 0)  # a's one run is not kept at all; its facts are
     h = RunHistory(str(tmp_path / "h.json"))
     h.observe(["a", "b", "c"], NOW)
     h.ingest_all([("a", "A", [trace("a", "ran", 0)], None)], aware_for)
-    for minute in range(1, 40):  # two other rules alternate, pushing a's run out of the 4 records kept
+    for minute in range(1, 40):  # two other rules alternate
         rule = "b" if minute % 2 else "c"
         h.ingest_all([(rule, rule.upper(), [trace(rule, "conditions_false", minute)], None)], aware_for)
     assert all(r["rule_id"] != "a" for r in h.records)
@@ -653,13 +664,13 @@ def test_a_record_with_an_unparseable_time_is_lost_history(tmp_path):
 # -- review round: the order of one pass ---------------------------------------------------------------------------
 
 
-def test_one_pass_across_rules_is_recorded_in_time_order_and_merges_only_what_is_adjacent(tmp_path):
+def test_one_pass_across_rules_is_recorded_in_time_order_and_merges_each_rules_own_consecutive_runs(tmp_path):
     h = RunHistory(str(tmp_path / "h.json"))
     batch = [("a", "A", [trace("a", "ran", 0), trace("a", "ran", 2)], None), ("b", "B", [trace("b", "ran", 1)], None)]
     h.ingest_all(batch, aware_for)
-    assert [(r["rule_id"], r["count"]) for r in h.records] == [("a", 1), ("b", 1), ("a", 1)]
+    assert [(r["rule_id"], r["count"]) for r in h.records] == [("b", 1), ("a", 2)]
     doc = build([entry("a"), entry("b")], h.records)
-    assert [r["rule_id"] for r in doc["recent"]] == ["a", "b", "a"]  # newest first: a at 12:02
+    assert [r["rule_id"] for r in doc["recent"]] == ["a", "b"]  # newest first: a's latest run is at 12:02
 
 
 # -- review round: privacy -------------------------------------------------------------------------------------------

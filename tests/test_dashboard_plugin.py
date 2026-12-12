@@ -38,7 +38,7 @@ def test_the_page_and_the_data_are_written_into_web_assets_at_startup(indigo, tm
     assert (pages(tmp_path) / "majordomo.html").read_bytes() == open(dashboard_files.__file__.replace(
         "Server Plugin/dashboard_files.py", "Resources/pages/majordomo.html"), "rb").read()
     doc = data(tmp_path)
-    assert doc["running"] is True and doc["version"] == 2 and doc["plugin_version"] == "2026.5.0"
+    assert doc["running"] is True and doc["version"] == 3 and doc["plugin_version"] == "2026.5.0"
     assert [r["id"] for r in doc["rules"]] == ["r"] and doc["rules"][0]["status"] == "on"
     assert sum("installed the dashboard page at http(s)://<your Indigo server>/static/pages/majordomo.html"
                in r.getMessage() for r in caplog.records) == 1
@@ -365,7 +365,8 @@ def spy(monkeypatch):
     return writes
 
 
-def test_a_chatty_rule_does_not_rewrite_the_history_or_the_data_every_few_seconds(indigo, tmp_path, clock, monkeypatch):
+def test_a_chatty_rule_does_not_rewrite_the_history_or_the_data_every_few_seconds(
+        indigo, tmp_path, clock, monkeypatch):
     p = started(indigo, tmp_path, clock, files={"c": chatty()})
     poke = Poke()
     poke(p, clock)  # a new record: saved and written promptly
@@ -413,7 +414,7 @@ def test_shutdown_saves_a_history_that_only_moved_counts(indigo, tmp_path, clock
 
 def test_a_rules_last_run_survives_the_cap_in_the_running_plugin(indigo, tmp_path, clock, monkeypatch):
     import run_history
-    monkeypatch.setattr(run_history, "MAX_STORED", 3)
+    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 0)  # no run of any rule is kept: facts must still answer
     indigo.add_variable(10, "w", "x")
     p = started(indigo, tmp_path, clock, files={"a": variable_spec("a", var_id=10, then=[
         {"device": {"id": 5, "name": "Lamp"}, "turn": "on"}])})
@@ -422,7 +423,7 @@ def test_a_rules_last_run_survives_the_cap_in_the_running_plugin(indigo, tmp_pat
     add(p, clock, "b", chatty("b"))
     add(p, clock, "c", chatty("c"))
     poke = Poke()
-    for i in range(30):  # b and c alternate their outcomes with a third so no records merge
+    for i in range(30):
         poke(p, clock)
     advance(p, clock, 6)
     rules = {r["id"]: r for r in data(tmp_path)["rules"]}

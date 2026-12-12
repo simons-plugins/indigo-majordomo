@@ -167,6 +167,13 @@ the fields described in [engine.md](engine.md). An automation that has not fired
 with `total` 0 and `ok: true`: that is a true answer, but it says nothing about firings before `loadedAt` or
 before `startedAt` (traces are not kept across a plugin restart).
 
+In a trace's `conditions` tree, each device-state and variable check carries `subject` (such as
+`Dishwasher Connect (1717661374) state operationState`, or `variable Mode (5)`), `op` (`equals`, `above`, `below`,
+`at_least` or `at_most`), `target` (the value it is compared with) and `observed` (the value read). `observed` is
+absent when the value could not be read; the node's `verdict` is then `unknown` and `reason` says why, so an absent
+`observed` is never a value. `subject`, `op` and `target` were added in 2026.13.0; `observed` was there before, and a
+trace from a plugin of an earlier version has no `subject`, `op` or `target`.
+
 ```json
 {"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "startedAt": "2026-12-07T12:00:00+00:00",
  "stale": false, "id": "123", "loadedAt": "2026-12-07T12:00:05+00:00", "total": 1, "returned": 1, "tracesJson": "[{\"automation_id\": \"123\", \"when\": \"2026-12-07T12:00:10\", ... \"outcome\": \"ran\"}]"}

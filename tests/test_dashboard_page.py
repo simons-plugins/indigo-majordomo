@@ -187,3 +187,110 @@ def test_a_refresh_that_shows_the_new_status_answers_a_press_even_while_it_is_in
     assert 'pending[rule.id] !== p || p.phase === "other"' in send  # an answered press ignores the late reply
     # the 15 second deadline is only cleared by settle(), which runs after the reply body has been read
     assert send.count("clearTimeout(timer)") == 1 and "function settle" in send.split("clearTimeout(timer)")[0]
+
+
+# -- the Runs view: one card per record, a verdict first, the checks behind a toggle, a filter -------------------------
+
+
+def runs_view(html):
+    return html[html.index("  function checksTree"):html.index("  function historyView")]
+
+
+def test_each_card_leads_with_the_verdict_and_the_checks_are_behind_a_real_closed_toggle(html):
+    view = runs_view(html)
+    assert 'el("details", "checks")' in view and 'el("summary", null, "Show each check")' in view
+    assert "d.open = openChecks[r.id] === true" in view  # closed unless the person opened it
+    assert view.index("r.verdict") < view.index("li.appendChild(checksToggle(r))") and 'el("p", "vd c-"' in view
+    assert 'row("Fired by", text(r.trigger))' in view  # every card has its own
+
+
+def test_a_false_inside_the_tree_is_neutral_and_unknown_is_distinct(html):
+    assert '"n-" + c.verdict' in html
+    css = html[:html.index("</style>")]
+    assert re.search(r"\.n-true,\.n-false \{ color:var\(--text\)", css) and ".n-unknown { color:var(--waiting)" in css
+    assert ".v-false" not in css and ".v-true" not in css  # no per-node red and green any more
+    assert ".vd.c-passed { color:var(--on)" in css and ".vd.c-stopped { color:var(--problem)" in css
+    assert "Inside a \\\"not\\\", a false check is one that let the rule go on." in html
+
+
+def test_the_tab_and_the_heading_count_the_same_runs_and_say_what_they_count(html):
+    assert '"Runs (" + runCount(rule) + ")"' in html and "function runsHeading" in html
+    heading = html[html.index("function runsHeading"):html.index("function mergedLine")]
+    assert 'plural(n, "run", "runs")' in heading and '" in " + plural(rows, "row", "rows")' in heading
+    assert '", newest first"' in heading
+    assert "(rule.runs_total ||" not in html  # the tab no longer shows the all-time total beside a shorter list
+    assert '"See all runs (" + runCount(rule) + ") ›"' in html
+
+
+def test_a_merged_card_says_how_far_apart_only_when_the_data_promises_it(html):
+    merged = html[html.index("function mergedLine"):html.index("function filterOf")]
+    assert 'r.close_together === true' in merged and "less than " in merged and "is not known" in merged
+    assert "var MERGE_MINUTES = 15" in html
+
+
+def test_the_filter_has_four_choices_counts_and_says_it_works_on_what_is_shown(html):
+    assert ('var FILTERS = [["all", "All"], ["acted", "Acted"], ["nothing", "Did nothing"], ["failed", "Failed"], '
+            '["other", "Other"]]') in html
+    bar = html[html.index("function filterBar"):html.index("function runsView")]
+    assert "aria-pressed" in bar and 'button("chip"' in bar and "runsIn(runs, f[0])" in bar
+    assert "The filter works on these " in html and "not on the whole history" in html
+    assert "runFilter" in html[html.index("function paneKey"):html.index("function draw")]  # a change redraws
+
+
+def test_a_version_two_file_is_still_drawn_and_a_newer_one_says_so(html):
+    assert "var SUPPORTED_VERSION = 3;" in html and "var OLDEST_VERSION = 2;" in html
+    assert "parsed.version === OLDEST_VERSION || parsed.version === SUPPORTED_VERSION" in html  # exactly 2 or 3
+    assert "parsed.version >= OLDEST_VERSION" not in html  # 2.5, "3" and [3] are not versions
+    assert 'typeof parsed.version === "number" && parsed.version > SUPPORTED_VERSION' in html
+    assert "which this page does not understand; update the page" in html and "the data file is newer than this page" in html
+    view = runs_view(html)
+    assert "if (r.verdict)" in view and 'el("p", "s", r.text)' in view  # a row with no verdict leads with its words
+
+
+def test_malformed_run_rows_are_dropped_and_counted_and_the_page_keeps_its_rules(html):
+    norm = html[html.index("function normalise"):html.index("// -- loading")]
+    assert 'typeof x.id === "string"' in norm and "skipped++" in norm and "x.conditions = onlyObjects(x.conditions)" in norm
+    assert "dropped = skipped" in norm
+    load = html[html.index("function load()"):html.index('document.addEventListener("visibilitychange"')]
+    assert ".then(done, done)" in load and "schedule(POLL_MS)" in load
+    assert "function render(force)" in html and "draw(force);" in html
+
+
+def test_the_new_row_keys_are_in_the_sample_and_the_page_reads_only_keys_the_data_has(html):
+    doc = build_sample()
+    row = doc["rules"][0]["runs"][0] if doc["rules"][0]["runs"] else doc["recent"][0]
+    for key in ("verdict", "checks", "close_together", "count", "first_when", "when", "id"):
+        assert key in row, key
+    used = set(re.findall(r"\br\.([a-z_]+)", runs_view(html)))
+    assert used <= set(row) | {"conditions", "steps"}, used - set(row)
+    assert all("reading" in c for r in doc["recent"] for c in r["conditions"])
+
+
+def test_a_run_card_shows_its_time_to_the_second_and_other_times_stay_to_the_minute(html):
+    exact = html[html.index("function whenSeconds"):html.index("function whenLong")]
+    assert 'second: "2-digit"' in exact and "dayDiff(d) === 0" in exact and "dateWord(d)" in exact
+    card = html[html.index("function runCard"):html.index("function filterBar")]
+    assert 'el("span", "when", runWhenExact(r))' in card and "runWhen(r)" not in card
+    both = html[html.index("function runWhenExact"):html.index("function runCount")]
+    assert "whenSeconds(row.first_when)" in both and "whenSeconds(row.when)" in both
+    assert 'second: "2-digit"' not in html.replace(exact, "")  # the status line, list, History and clock are unchanged
+
+
+def test_every_row_falls_under_exactly_one_filter_so_the_counts_add_up_to_all(html):
+    func = html[html.index("function filterOf"):html.index("function runsIn")]
+    assert '"acted"' in func and '"nothing"' in func and '"failed"' in func and ': "other"' in func
+    assert 'return ""' not in func and 'ran' in func  # nothing is left without a filter
+    assert "r.outcome !== \"missed\"" in html  # the "of the total" hint counts firings, and a missed report is not one
+
+
+def test_a_merged_card_says_its_values_are_the_latest(html):
+    merged = html[html.index("function mergedLine"):html.index("function filterOf")]
+    assert "the values shown are from the latest" in merged
+    assert merged.count("the values shown are from the latest") == 1 and merged.count("+ latest") == 2  # both wordings
+
+
+def test_a_row_with_no_usable_count_or_a_verdict_that_is_not_text_is_dropped_and_counted_not_repaired(html):
+    norm = html[html.index("function normalise"):html.index("// -- loading")]
+    assert "typeof x.count === \"number\"" in norm and "x.count > 0" in norm and "Math.floor(x.count) === x.count" in norm
+    assert "x.verdict === undefined || typeof x.verdict === \"string\"" in norm  # a version 2 row has none: that is fine
+    assert "x.count = 1" not in norm and "skipped++" in norm
