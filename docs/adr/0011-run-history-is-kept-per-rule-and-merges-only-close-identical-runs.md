@@ -45,15 +45,19 @@ rule cannot hide another's runs?
 Chosen option: "a list per rule, merging only identical runs close together", because it is the only one that bounds
 the file, keeps each rule's runs of each kind, and never shows a time or trigger that is not the card's own.
 
-* Each rule keeps its last 20 records that acted or failed (everything but "conditions not met") and, apart, its last 20
-  that checked and did nothing. The file is also bounded as a whole when read.
-* Two records of one rule are one, with a count and the first and last time, only when they are consecutive for that
-  rule (another rule's records in between do not keep them apart; a record of the same rule with another outcome or
-  result does), the outcome is the same, the
-  result is identical (trigger text, each check's verdict and the value it read, each step and its status, spec
-  version) and the later started less than 15 minutes after the earlier one's last time.
+* Each rule keeps its last 20 records of each of three kinds: runs that started or failed, checks that did nothing, and
+  the rest (missed reports, unknown, skipped). No kind pushes out another, and the file is also bounded as a whole when
+  read.
+* Two records of one rule are one, with a count and the first and last time, when they are consecutive for that rule
+  (another rule's records in between do not keep them apart; a record of the same rule that is not identical does), the
+  later started less than 15 minutes after the earlier one's last time, and they share the outcome, the spec version,
+  the engine's note, the steps and their statuses, which `when` item fired (without the value it carried) and the same
+  checks with the same true, false or unknown verdicts (without the values read). Both of the last two are stored keys
+  worked out when the record is made. The merged record keeps the newest run's values, and the page says so.
+* Merging happens once, at ingest. The data file is built from the stored records and never joins them again.
 * A record of a run whose conditions were not met says which check stopped it and the value read; a record of a run that
-  acted carries one sentence about its checks. Both are made in Python, from the engine's own condition tree, which now
+  acted carries one sentence about its checks. A record saved before sentences were kept gets a fixed sentence by
+  outcome only. Both are made in Python, from the engine's own condition tree, which now
   keeps `subject`, `op` and `target` on each device-state and variable check beside the `observed` value it already had.
 * The data file is format version 3; the history file is version 2. A version 1 history is converted, with its merged
   records left merged and marked as of unknown spacing.
@@ -62,9 +66,10 @@ the file, keeps each rule's runs of each kind, and never shows a time or trigger
 
 * Good, because each card is one firing or a stretch of unchanged ones, with its own time and trigger.
 * Good, because a rule that checks a thousand times cannot evict its own runs that acted, or another rule's records.
-* Bad, because a rule whose trigger text carries a changing value (a variable's new value) never merges, so it uses its
-  per-kind limit of 20 records instead of one.
-* Bad, because the file can hold up to 40 records per rule (20 of each kind) rather than 300 in all.
+* Good, because a device- or variable-triggered rule whose same check keeps stopping it is one record however its
+  values move, so it neither fills its 20 slots nor causes a rewrite of the files on every firing.
+* Bad, because a merged card shows the newest values only; the earlier readings in it are not kept.
+* Bad, because the file can hold up to 60 records per rule (20 of each kind) rather than 300 in all.
 
 ### Confirmation
 
