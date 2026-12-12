@@ -662,14 +662,13 @@ def test_a_true_layout_only_change_keeps_the_layout_message(tmp_path):
 
 
 def test_a_rule_with_a_last_run_but_no_runs_kept_carries_the_totals_that_say_so(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 2)
+    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 0)  # no run is kept: each one ingested is dropped, and counted
     h = RunHistory(str(tmp_path / "h.json"))
     h.observe(["a", "b"], NOW)
     h.ingest_all([("a", "A", [trace("a", "ran", 0)], None)], aware_for)
     for minute in range(1, 6):
         h.ingest_all([("b", "B", [trace("b", "ran", minute)], None)], aware_for)
         h.ingest_all([("a" if minute % 2 else "b", "X", [], None)], aware_for)
-    h.records[:] = [r for r in h.records if r["rule_id"] == "b"]
     rule = rule_of(build([entry(spec_of("a", "A")), entry(spec_of("b", "B"))], records=h.records, facts=h.facts), "a")
     assert rule["runs"] == [] and rule["runs_total"] == 1 and rule["runs_kept"] == 0
     assert rule["last_run"] is not None and "no longer kept" in rule["runs_note"]

@@ -117,8 +117,8 @@ def firing(rule, outcome, n, **extra):
     return rec
 
 
-def facts_of(total):
-    return {"r": {"acted": None, "checked": None, "failed": None, "total": total, "since": "x"}}
+def facts_of(dropped):
+    return {"r": {"acted": None, "checked": None, "failed": None, "dropped": dropped, "since": "x"}}
 
 
 def test_the_third_kind_has_its_own_named_limit_of_twenty():
@@ -129,18 +129,19 @@ def test_fifteen_missed_reports_cannot_evict_ten_real_runs_and_the_counts_say_so
     records = [firing("r", "ran", n) for n in range(10)] + [firing("r", "missed", 10 + n) for n in range(15)]
     kept = run_history.limit_per_rule(records)
     assert [r["outcome"] for r in kept].count("ran") == 10
-    rule = build([entry("r")], kept, facts=facts_of(10))["rules"][0]
+    rule = build([entry("r")], kept, facts=facts_of(0))["rules"][0]
     assert (rule["runs_total"], rule["runs_kept"], rule["runs_note"]) == (10, 10, "")  # missed are not firings
 
 
 def test_a_real_run_that_is_no_longer_kept_always_gets_the_note_even_with_missed_records_present(monkeypatch):
     monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 5)
     records = [firing("r", "ran", n) for n in range(10)] + [firing("r", "missed", 10 + n) for n in range(15)]
-    kept = run_history.limit_per_rule(records)
+    kept, dropped = run_history.split_by_limit(records)
     assert [r["outcome"] for r in kept].count("ran") == 5
-    rule = build([entry("r")], kept, facts=facts_of(10))["rules"][0]
+    assert [r["outcome"] for r in dropped] == ["ran"] * 5  # the missed reports fit their own limit
+    rule = build([entry("r")], kept, facts=facts_of(5))["rules"][0]  # the history counts the five runs, not the missed
     assert (rule["runs_total"], rule["runs_kept"]) == (10, 5)
-    assert rule["runs_note"] == "Earlier runs are no longer kept."
+    assert rule["runs_note"] == "5 earlier runs are no longer kept."
 
 
 # -- every kept row is published --------------------------------------------------------------------------------------

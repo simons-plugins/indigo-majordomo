@@ -790,13 +790,21 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
       " since Majordomo began tracking it" + (rule.last_run ? "; the last run was " + whenLong(rule.last_run.when) : "") + ").";
   }
 
+  // The data file says in words how many earlier runs were dropped to stay within the limits (empty when none were) and,
+  // as its own time, when the newest of them ran; the time is formatted here like every other time on the page.
+  function retentionNote(rule) {
+    var note = String(rule.runs_note || "");
+    if (!note || !rule.runs_dropped_until) return note;
+    return note.replace(/\.$/, "") + ", the latest from " + whenLong(rule.runs_dropped_until) + ".";
+  }
+
   function recentSection(rule) {
     var sec = el("section", "sec");
     sec.appendChild(el("h2", "h", "Recent runs"));
     var runs = rule.runs || [];
     if (!runs.length) {
       sec.appendChild(el("p", "empty", noRunsText(rule)));
-      if (rule.runs_note) sec.appendChild(el("p", "hint", rule.runs_note));
+      if (rule.runs_note) sec.appendChild(el("p", "hint", retentionNote(rule)));
       return sec;
     }
     var ul = el("ul", "list");
@@ -910,7 +918,7 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
       out.appendChild(ul);
     }
     if (rule.last_failure) out.appendChild(el("p", "hint", "Last failure: " + whenLong(rule.last_failure.when) + "."));
-    if (rule.runs_note) out.appendChild(el("p", "hint", rule.runs_note));
+    if (rule.runs_note) out.appendChild(el("p", "hint", retentionNote(rule)));
     return out;
   }
 

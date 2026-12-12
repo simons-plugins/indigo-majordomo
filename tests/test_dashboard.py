@@ -622,10 +622,11 @@ def test_facts_survive_a_restart_and_are_dropped_for_rules_that_no_longer_exist(
     assert again.facts["keep"]["since"] == h.facts["keep"]["since"] and again.began == h.began
 
 
-def test_a_run_that_raised_the_count_of_a_merged_record_still_counts_in_the_total(tmp_path):
+def test_a_merged_record_counts_all_its_runs_in_the_total_and_nothing_is_dropped(tmp_path):
     h = RunHistory(str(tmp_path / "h.json"))
     h.ingest_all([("r", "R", [trace("r", "conditions_false", m) for m in range(5)], None)], aware_for)
-    assert h.facts["r"]["total"] == 5 and h.records[0]["count"] == 5
+    rule = build([entry("r")], h.records, facts=h.facts)["rules"][0]
+    assert h.records[0]["count"] == 5 and (rule["runs_total"], rule["runs_kept"], rule["runs_note"]) == (5, 5, "")
 
 
 # -- review round: a file that cannot be parsed never raises ---------------------------------------------------------
@@ -644,7 +645,7 @@ def good_file(**changes):
     good_file(rules=[1]),
     good_file(rules={"r": {"acted": {"when": "garbage", "outcome": "ran"}, "checked": None, "failed": None,
                            "total": 1, "since": "2026-12-07T10:00:00+00:00"}}),
-    good_file(rules={"r": {"acted": None, "checked": None, "failed": None, "total": -1, "since": "x"}}),
+    good_file(rules={"r": {"acted": None, "checked": None, "failed": None, "dropped": -1, "since": "x"}}),
 ])
 def test_unparseable_times_and_facts_are_lost_history_not_an_exception(tmp_path, content):
     path = tmp_path / "h.json"
@@ -817,7 +818,7 @@ def test_a_rule_that_ran_at_the_due_time_gets_no_missed_row_after_a_restart(tmp_
     path = tmp_path / "h.json"
     session(path, at_utc(2026, 12, 7, 11, 0), [("r", "R", [fired()], None)])  # ran at 12:00:30 ... saved
     h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
-    assert [r["outcome"] for r in h.records] == ["ran"] and h.facts["r"]["total"] == 1  # nothing added, nothing counted
+    assert [r["outcome"] for r in h.records] == ["ran"] and len(h.records) == 1  # nothing added
 
 
 @pytest.mark.parametrize("outcome", ["ran", "failed", "conditions_false", "conditions_unknown", "skipped_busy",
@@ -842,7 +843,7 @@ def test_history_that_covers_the_due_time_with_no_record_says_it_was_stopped(tmp
     h, _ = session(path, at_utc(2026, 12, 7, 12, 14), [("r", "R", [missed()], None)])
     row = rows_of(h)[0]
     assert row["text"] == "due 12:00 while Majordomo was stopped or stalled; no run is recorded" and row["kind"] == "attention"
-    assert row["outcome"] == "missed" and h.facts["r"]["total"] == 0
+    assert row["outcome"] == "missed" and h.facts["r"]["acted"] is None
 
 
 def test_history_that_began_after_the_due_time_says_it_may_have_run(tmp_path):
@@ -1242,7 +1243,7 @@ def test_a_run_that_was_running_at_shutdown_is_recorded_as_cut_short_at_the_next
     row = rows_of(h)[0]
     assert row["outcome"] == "interrupted" and row["kind"] == "attention"
     assert row["text"] == "cut short: Majordomo stopped during this run"
-    assert h.facts["r"]["failed"] is None and h.facts["r"]["total"] == 1  # an ordinary restart is not a failure
+    assert h.facts["r"]["failed"] is None  # an ordinary restart is not a failure
     assert h.facts["r"]["acted"]["outcome"] == "interrupted"  # as for "abandoned": it started, and did not finish
     assert json.loads(path.read_text())["open_runs"] == []  # cleared once recorded (saved by the restart session)
 

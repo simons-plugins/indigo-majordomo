@@ -427,9 +427,7 @@ def facts_from_records(records: list) -> dict:
     for record in records:
         if record["outcome"] == "missed":  # not a firing: neither a run nor a check
             continue
-        f = facts.setdefault(record["rule_id"], {"acted": None, "checked": None, "failed": None, "total": 0,
-                                                 "since": ""})
-        f["total"] += record["count"]
+        f = facts.setdefault(record["rule_id"], {"acted": None, "checked": None, "failed": None, "since": ""})
         mark = {"when": record["last_when"], "outcome": record["outcome"]}
         if record.get("spec_version") is not None:
             mark["spec_version"] = record["spec_version"]
@@ -515,7 +513,8 @@ def _rule(rule_id: str, entry, device: dict, name: str, failed: dict, records: l
     listed.sort(key=lambda r: position[id(r)])  # both kinds mixed by time, as they were recorded
     runs = [make_row(r, row_ids.get(id(r))) for r in reversed(listed)]
     kept = sum(r["count"] for r in mine if r["outcome"] != "missed")  # a missed report is not a firing
-    total = max(f.get("total", 0), kept)
+    dropped = f.get("dropped", 0)  # runs the history recorded as removed to stay within its limits
+    total = kept + dropped
     note = ""
     if entry is None or entry.error:
         note = failed.get(rule_id, "") or "Its spec file is not loaded, so there is nothing to show here."
@@ -536,7 +535,8 @@ def _rule(rule_id: str, entry, device: dict, name: str, failed: dict, records: l
         "last_failure": {"when": failure["when"], "outcome": failure["outcome"]} if failure else None,
         "tracked_since": f.get("since") or (entry.loaded_at if entry is not None else "") or began,
         "runs": runs, "runs_total": total, "runs_kept": kept,
-        "runs_note": "Earlier runs are no longer kept." if kept < total else "",
+        "runs_note": f"{dropped} earlier {'run is' if dropped == 1 else 'runs are'} no longer kept." if dropped else "",
+        "runs_dropped_until": (f.get("dropped_until") or "") if dropped else "",
         "spec": spec_text, "spec_note": " ".join(n for n in (spec_note, _clip(note, 400)) if n),
     }
 

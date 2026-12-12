@@ -178,6 +178,8 @@ def test_an_empty_run_list_is_not_called_never_ran_when_the_totals_say_it_did(ht
     assert "rule.runs_total > 0" in text and "It has not run since Majordomo began tracking it." in text
     assert "No runs are kept for this rule now (it has fired " in text and "the last run was " in text
     assert "rule.runs_note" in html  # the retention note is kept
+    assert html.count("retentionNote(rule)") == 3 and "rule.runs_dropped_until" in html  # both places use the one function
+    assert '", the latest from " + whenLong(rule.runs_dropped_until)' in html  # the time is formatted like the others
 
 
 def test_a_refresh_that_shows_the_new_status_answers_a_press_even_while_it_is_in_flight(html):
