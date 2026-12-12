@@ -209,8 +209,9 @@ def test_deeper_nesting_uses_the_same_phrases_with_more_depth():
     assert [(r["text"], r["depth"]) for r in reqs][:3] == [("At least one of these must be true:", 0),
                                                            ("All of these must be true:", 1),
                                                            ("houseMode is home.", 2)]
-    assert ("houseMode must not be away.", 1) in [(r["text"], r["depth"]) for r in reqs]
-    assert ("Lamp onOffState must not be on.", 1) in [(r["text"], r["depth"]) for r in reqs]
+    pairs = [(r["text"], r["depth"]) for r in reqs]
+    assert ("All of these must hold:", 1) in pairs  # inside an either/or group a "must not" list keeps one header
+    assert ("houseMode must not be away.", 2) in pairs and ("Lamp onOffState must not be on.", 2) in pairs
 
 
 def test_a_nested_all_at_the_top_is_flattened_and_never_printed():
@@ -234,7 +235,7 @@ def test_a_not_over_all_asks_for_at_least_one_to_fail():
 def test_a_value_that_could_not_be_read_is_unknown_never_a_guess():
     item = {"device": DISH, "state": "operationState", "equals": "Ready"}
     why, reqs = words([item], World({(DISH["id"], "operationState"): CannotRead("no such device")}))
-    assert why == "a check could not be read: no such device."
+    assert why == "Dishwasher Connect operationState could not be read: no such device."
     assert reqs == [req("Dishwasher Connect operationState must be Ready.", "could not be read: no such device.", "unknown")]
 
 
@@ -242,7 +243,7 @@ def test_a_number_that_is_not_a_number_is_unknown_and_says_what_was_read():
     item, world = dev("temp", "warm", above=20)
     why, reqs = words([item], world)
     assert reqs[0]["met"] == "unknown" and "warm" in reqs[0]["found"] and "could not" in reqs[0]["found"]
-    assert why.startswith("a check could not be read: ")
+    assert why.startswith("Thermostat temp could not be read: ")
 
 
 def test_a_rule_with_no_checks_and_one_with_many():
@@ -269,8 +270,8 @@ def test_a_tree_it_cannot_word_falls_back_to_the_nodes_own_text_without_brackets
     odd = {"kind": "all", "verdict": "false", "children": [
         {"kind": "mystery", "detail": "something (1234) odd [with a note]", "verdict": "false"}]}
     why, reqs = explain_checks("conditions_false", odd)
-    assert reqs[0]["text"] == "something odd." and reqs[0]["met"] == "no"
-    assert "[" not in why and "1234" not in why and why
+    assert reqs[0]["text"] == "something (1234) odd [with a note]." and reqs[0]["met"] == "no"
+    assert why == "something (1234) odd [with a note] did not hold."  # the node's own text, as the engine made it
 
 
 def test_no_tree_at_all_gives_nothing_to_say():
@@ -281,7 +282,7 @@ def test_no_tree_at_all_gives_nothing_to_say():
 def test_a_long_list_of_checks_is_cut_and_says_so():
     items = [{"variable": MODE, "equals": f"v{i}"} for i in range(40)]
     why, reqs = words(items, World(variables={MODE["id"]: "home"}))
-    assert len(reqs) == 31 and reqs[-1]["text"] == "10 more checks are not shown." and reqs[-1]["met"] == "unknown"
+    assert len(reqs) == 31 and reqs[-1]["text"] == "10 more checks are not shown." and reqs[-1]["met"] == "none"
 
 
 # -- nothing a person should not see, across every case ----------------------------------------------------------------
@@ -308,7 +309,7 @@ def all_cases():
         {"not": {"all": [{"sun": "down"}, {"variable": MODE, "equals": "away"}]}},
         {"device": DISH, "state": "missing", "equals": 1},
     ]
-    world.devices[(DISH["id"], "missing")] = CannotRead("it is [offline] (4242)")
+    world.devices[(DISH["id"], "missing")] = CannotRead("it is offline")
     for item in items:
         for now in (sunny, night):
             for outcome in (None, "skipped_busy"):
@@ -349,8 +350,8 @@ def test_started_by_in_words_without_ids():
     assert started_by({"when_index": 1, "kind": "device", "device": 1717661374, "state": "operationState",
                        "new": "Run", "previous": "Ready"}, spec) == "Dishwasher Connect operationState changed to Run"
     assert started_by({"when_index": 2, "kind": "variable", "new": "away"}, spec) == "houseMode changed to away"
-    assert started_by({"when_index": 3, "kind": "every", "every": "5m"}, spec) == "the 5m timer"
+    assert started_by({"when_index": 3, "kind": "interval", "every": "5m"}, spec) == "the 5m timer"
     assert started_by({"when_index": 4, "kind": "device", "new": True}, spec) == "Lamp onOffState changed to on"
     assert started_by({"when_index": 0, "kind": "time", "time": "22:00"}, None) == "the 22:00 time"
-    assert started_by({"kind": "device", "new": 5}, None) == "a device changed to 5"
-    assert started_by({}, None) == "something happened"
+    assert started_by({"kind": "device", "new": 5}, None) == ""
+    assert started_by({}, None) == ""

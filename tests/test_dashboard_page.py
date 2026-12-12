@@ -175,8 +175,9 @@ def test_an_empty_run_list_is_not_called_never_ran_when_the_totals_say_it_did(ht
     assert html.count("noRunsText(rule)") == 3  # the definition and the two empty states
     assert "function noRunsText" in html
     text = html[html.index("function noRunsText"):html.index("function recentSection")]
-    assert "rule.runs_total > 0" in text and "It has not run since Majordomo began tracking it." in text
-    assert "No runs are kept for this rule now (it has fired " in text and "the last run was " in text
+    assert "rule.runs_total > 0" in text and "No runs are recorded for it." in text and "began tracking" not in text
+    assert "No runs are kept for this rule now (" in text and '"run was", "runs were") + " recorded for it"' in text
+    assert "the last run was " in text
     assert "rule.runs_note" in html  # the retention note is kept
     assert html.count("retentionNote(rule)") == 3 and "rule.runs_dropped_until" in html  # both places use the one function
     assert '", the latest from " + whenLong(rule.runs_dropped_until)' in html  # the time is formatted like the others
@@ -305,3 +306,14 @@ def test_a_row_with_no_usable_count_or_a_verdict_that_is_not_text_is_dropped_and
     assert "typeof x.count === \"number\"" in norm and "x.count > 0" in norm and "Math.floor(x.count) === x.count" in norm
     assert "x.verdict === undefined || typeof x.verdict === \"string\"" in norm  # a version 2 row has none: that is fine
     assert "x.count = 1" not in norm and "skipped++" in norm
+
+
+def test_the_page_only_claims_what_the_data_knows_about_how_many_runs_there_are(html):
+    assert "Showing " in html and ' runs recorded. The filter works on these "' in html
+    assert "since Majordomo began tracking" not in html.replace("rule.tracked_since", "")
+
+
+def test_a_line_that_is_only_a_note_has_no_mark_and_a_row_with_no_why_shows_its_text(html):
+    view = runs_view(html)
+    assert 'q.met === "none" ? null : MARKS.unknown' in view and "if (mark) {" in view
+    assert '!r.why || (r.outcome !== "ran" && r.outcome !== "conditions_false")' in view and "r.why ? \"m\" : \"s\"" in view

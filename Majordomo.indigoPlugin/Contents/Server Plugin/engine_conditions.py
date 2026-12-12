@@ -179,7 +179,7 @@ def _calendar(value: dict, now: datetime, due: Optional[date]) -> dict:
     return {"kind": "calendar", "detail": f"calendar {shown}", "verdict": TRUE if all(ok for _, ok in parts) else FALSE,
             "observed": f"{DAY_NAMES[day.weekday()]} {day.isoformat()}", "calendar": plain(value),
             "parts": [{"name": name, "ok": ok} for name, ok in parts], "date": day.isoformat(),
-            "weekday": DAY_NAMES[day.weekday()]}
+            "weekday": DAY_NAMES[day.weekday()], "due": bool(due), "handled": now.date().isoformat()}
 
 
 def _sun(want: str, world, now: datetime) -> dict:

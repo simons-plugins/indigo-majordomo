@@ -783,9 +783,9 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
 
   // An empty list of runs is not always "never ran": other rules can fill the capped history. The totals say which.
   function noRunsText(rule) {
-    if (!(rule.runs_total > 0)) return "It has not run since Majordomo began tracking it.";
-    return "No runs are kept for this rule now (it has fired " + plural(rule.runs_total, "time", "times") +
-      " since Majordomo began tracking it" + (rule.last_run ? "; the last run was " + whenLong(rule.last_run.when) : "") + ").";
+    if (!(rule.runs_total > 0)) return "No runs are recorded for it.";
+    return "No runs are kept for this rule now (" + plural(rule.runs_total, "run was", "runs were") + " recorded for it" +
+      (rule.last_run ? "; the last run was " + whenLong(rule.last_run.when) : "") + ").";
   }
 
   // The data file says in words how many earlier runs were dropped to stay within the limits (empty when none were) and,
@@ -837,11 +837,15 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   function requirementsList(r) {   // what the rule needs and what was found; a mark always means good for the rule running
     var ul = el("ul", "reqs");
     r.requirements.forEach(function (q) {
-      var li = el("li"), mark = MARKS[q.met] || MARKS.unknown, mk = el("span", "mk mk-" + (MARKS[q.met] ? q.met : "unknown"), mark[0]);
-      mk.setAttribute("role", "img");
-      mk.setAttribute("aria-label", mark[1]);
+      var li = el("li"), mark = MARKS[q.met] || (q.met === "none" ? null : MARKS.unknown);
       li.style.marginLeft = (Math.min(q.depth || 0, 6) * 16) + "px";
-      add(li, mk, text(" " + q.text + (q.found ? " " + q.found : "")));
+      if (mark) {   // a line that is only a note ("10 more checks are not shown.") has no mark
+        var mk = el("span", "mk mk-" + (MARKS[q.met] ? q.met : "unknown"), mark[0]);
+        mk.setAttribute("role", "img");
+        mk.setAttribute("aria-label", mark[1]);
+        li.appendChild(mk);
+      }
+      li.appendChild(text((mark ? " " : "") + q.text + (q.found ? " " + q.found : "")));
       ul.appendChild(li);
     });
     return ul;
@@ -852,7 +856,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     add(li, add(el("div", "rt"), runPill(r), el("span", "when", timeLine(r))));
     if (r.count > 1) li.appendChild(el("div", "m", "Details are from the latest run."));
     if (r.why) li.appendChild(el("p", "why", "Why: " + r.why));
-    if (r.outcome !== "ran" && r.outcome !== "conditions_false") li.appendChild(el("p", "m", r.text));
+    if (!r.why || (r.outcome !== "ran" && r.outcome !== "conditions_false")) li.appendChild(el("p", r.why ? "m" : "s", r.text));
     li.appendChild(el("div", "m", (startedBy(r) ? "Started by: " + startedBy(r) + ". " : "") + versionWord(r) + "."));
     if (STARTED_OUTCOMES.indexOf(r.outcome) >= 0 && r.steps && r.steps.length) {
       var sl = el("ol", "did");
@@ -894,7 +898,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
         return n + (r.outcome !== "missed" ? r.count : 0);
       }, 0);
       if (total > shown) {
-        out.appendChild(el("p", "hint", "Showing " + shown + " of the " + total + " runs since Majordomo began tracking this rule. The filter works on these " + shown + " only, not on the whole history."));
+        out.appendChild(el("p", "hint", "Showing " + shown + " of the " + total + " runs recorded. The filter works on these " + shown + " only, not on the whole history."));
       }
       var listed = runs.filter(function (r) { return runFilter === "all" || filterOf(r) === runFilter; });
       if (!listed.length) out.appendChild(el("p", "empty", "None of the runs shown here are of this kind."));

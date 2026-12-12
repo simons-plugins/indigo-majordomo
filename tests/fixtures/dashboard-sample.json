@@ -40,7 +40,7 @@
      "depth": 1,
      "reading": "35",
      "reason": "",
-     "text": "Coffee machine (210) state waterLevel below 20",
+     "text": "device Coffee machine (210) state waterLevel below 20",
      "verdict": "false"
     }
    ],
@@ -53,9 +53,9 @@
    "requirements": [
     {
      "depth": 0,
-     "found": "",
+     "found": "It was 35.",
      "met": "no",
-     "text": "Coffee machine state waterLevel below 20."
+     "text": "Coffee machine waterLevel must be below 20."
     }
    ],
    "rule_id": "coffee-tank-low",
@@ -74,7 +74,7 @@
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-07T17:38:00+00:00",
-   "why": "Coffee machine state waterLevel below 20 did not hold."
+   "why": "Coffee machine was 35, and it must be below 20."
   },
   {
    "checks": "",
@@ -120,7 +120,7 @@
      "depth": 1,
      "reading": "35",
      "reason": "",
-     "text": "Coffee machine (210) state waterLevel below 20",
+     "text": "device Coffee machine (210) state waterLevel below 20",
      "verdict": "false"
     }
    ],
@@ -133,9 +133,9 @@
    "requirements": [
     {
      "depth": 0,
-     "found": "",
+     "found": "It was 35.",
      "met": "no",
-     "text": "Coffee machine state waterLevel below 20."
+     "text": "Coffee machine waterLevel must be below 20."
     }
    ],
    "rule_id": "coffee-tank-low",
@@ -154,7 +154,7 @@
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-07T17:15:00+00:00",
-   "why": "Coffee machine state waterLevel below 20 did not hold."
+   "why": "Coffee machine was 35, and it must be below 20."
   },
   {
    "checks": "passed",
@@ -191,15 +191,15 @@
    "requirements": [
     {
      "depth": 0,
-     "found": "",
+     "found": "It was after sunset.",
      "met": "yes",
-     "text": "sun is down."
+     "text": "The sun must be down."
     },
     {
      "depth": 0,
-     "found": "",
+     "found": "It was home.",
      "met": "yes",
-     "text": "variable house_mode equals 'home'."
+     "text": "house_mode must be home."
     }
    ],
    "rule_id": "porch-when-dark",
@@ -218,7 +218,7 @@
    "verdict": "Passed: sun is down; variable house_mode (300) was 'home'",
    "version": 0,
    "when": "2026-12-07T16:55:00+00:00",
-   "why": "both checks were met."
+   "why": "it was after sunset and house_mode was home."
   },
   {
    "checks": "",
@@ -290,15 +290,15 @@
    "requirements": [
     {
      "depth": 0,
-     "found": "",
+     "found": "It was daytime.",
      "met": "no",
-     "text": "sun is down."
+     "text": "The sun must be down."
     },
     {
      "depth": 0,
-     "found": "",
+     "found": "It was home.",
      "met": "yes",
-     "text": "variable house_mode equals 'home'."
+     "text": "house_mode must be home."
     }
    ],
    "rule_id": "porch-when-dark",
@@ -317,7 +317,7 @@
    "verdict": "Stopped at: sun is down (false)",
    "version": 0,
    "when": "2026-12-07T15:55:00+00:00",
-   "why": "sun is down did not hold."
+   "why": "it only runs while the sun is down, and it was daytime."
   },
   {
    "checks": "stopped",
@@ -334,7 +334,7 @@
      "depth": 1,
      "reading": "35",
      "reason": "",
-     "text": "Coffee machine (210) state waterLevel below 20",
+     "text": "device Coffee machine (210) state waterLevel below 20",
      "verdict": "false"
     }
    ],
@@ -347,9 +347,9 @@
    "requirements": [
     {
      "depth": 0,
-     "found": "",
+     "found": "It was 35.",
      "met": "no",
-     "text": "Coffee machine state waterLevel below 20."
+     "text": "Coffee machine waterLevel must be below 20."
     }
    ],
    "rule_id": "coffee-tank-low",
@@ -368,7 +368,7 @@
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-07T12:30:00+00:00",
-   "why": "Coffee machine state waterLevel below 20 did not hold."
+   "why": "Coffee machine was 35, and it must be below 20."
   },
   {
    "checks": "stopped",
@@ -405,15 +405,15 @@
    "requirements": [
     {
      "depth": 0,
-     "found": "",
+     "found": "It was daytime.",
      "met": "no",
-     "text": "sun is down."
+     "text": "The sun must be down."
     },
     {
      "depth": 0,
-     "found": "",
+     "found": "It was home.",
      "met": "yes",
-     "text": "variable house_mode equals 'home'."
+     "text": "house_mode must be home."
     }
    ],
    "rule_id": "porch-when-dark",
@@ -432,7 +432,7 @@
    "verdict": "Stopped at: sun is down (false)",
    "version": 0,
    "when": "2026-12-07T09:00:00+00:00",
-   "why": "sun is down did not hold."
+   "why": "it only runs while the sun is down, and it was daytime."
   },
   {
    "checks": "unknown",
@@ -441,7 +441,7 @@
     {
      "depth": 0,
      "reading": null,
-     "reason": "",
+     "reason": "a condition inside is unknown",
      "text": "all of these",
      "verdict": "unknown"
     },
@@ -449,7 +449,7 @@
      "depth": 1,
      "reading": null,
      "reason": "cannot read: Coffee machine is not responding",
-     "text": "Coffee machine (210) state waterLevel below 20",
+     "text": "device Coffee machine (210) state waterLevel below 20",
      "verdict": "unknown"
     }
    ],
@@ -462,9 +462,9 @@
    "requirements": [
     {
      "depth": 0,
-     "found": "",
+     "found": "could not be read: Coffee machine is not responding.",
      "met": "unknown",
-     "text": "Coffee machine state waterLevel below 20."
+     "text": "Coffee machine waterLevel must be below 20."
     }
    ],
    "rule_id": "coffee-tank-low",
@@ -483,7 +483,7 @@
    "verdict": "Could not decide: Coffee machine (210) state waterLevel: cannot read: Coffee machine is not responding",
    "version": 0,
    "when": "2026-12-07T08:14:00+00:00",
-   "why": "a check could not be read: cannot read: Coffee machine is not responding."
+   "why": "Coffee machine waterLevel could not be read: Coffee machine is not responding."
   },
   {
    "checks": "",
@@ -650,7 +650,7 @@
      "depth": 1,
      "reading": "35",
      "reason": "",
-     "text": "Coffee machine (210) state waterLevel below 20",
+     "text": "device Coffee machine (210) state waterLevel below 20",
      "verdict": "false"
     }
    ],
@@ -663,9 +663,9 @@
    "requirements": [
     {
      "depth": 0,
-     "found": "",
+     "found": "It was 35.",
      "met": "no",
-     "text": "Coffee machine state waterLevel below 20."
+     "text": "Coffee machine waterLevel must be below 20."
     }
    ],
    "rule_id": "coffee-tank-low",
@@ -684,7 +684,7 @@
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-06T19:30:00+00:00",
-   "why": "Coffee machine state waterLevel below 20 did not hold."
+   "why": "Coffee machine was 35, and it must be below 20."
   },
   {
    "checks": "",
@@ -765,7 +765,7 @@
      "depth": 1,
      "reading": "35",
      "reason": "",
-     "text": "Coffee machine (210) state waterLevel below 20",
+     "text": "device Coffee machine (210) state waterLevel below 20",
      "verdict": "false"
     }
    ],
@@ -778,9 +778,9 @@
    "requirements": [
     {
      "depth": 0,
-     "found": "",
+     "found": "It was 35.",
      "met": "no",
-     "text": "Coffee machine state waterLevel below 20."
+     "text": "Coffee machine waterLevel must be below 20."
     }
    ],
    "rule_id": "coffee-tank-low",
@@ -799,7 +799,7 @@
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-06T08:10:00+00:00",
-   "why": "Coffee machine state waterLevel below 20 did not hold."
+   "why": "Coffee machine was 35, and it must be below 20."
   },
   {
    "checks": "",
@@ -1495,15 +1495,15 @@
      "requirements": [
       {
        "depth": 0,
-       "found": "",
+       "found": "It was after sunset.",
        "met": "yes",
-       "text": "sun is down."
+       "text": "The sun must be down."
       },
       {
        "depth": 0,
-       "found": "",
+       "found": "It was home.",
        "met": "yes",
-       "text": "variable house_mode equals 'home'."
+       "text": "house_mode must be home."
       }
      ],
      "rule_id": "porch-when-dark",
@@ -1522,7 +1522,7 @@
      "verdict": "Passed: sun is down; variable house_mode (300) was 'home'",
      "version": 0,
      "when": "2026-12-07T16:55:00+00:00",
-     "why": "both checks were met."
+     "why": "it was after sunset and house_mode was home."
     },
     {
      "checks": "stopped",
@@ -1559,15 +1559,15 @@
      "requirements": [
       {
        "depth": 0,
-       "found": "",
+       "found": "It was daytime.",
        "met": "no",
-       "text": "sun is down."
+       "text": "The sun must be down."
       },
       {
        "depth": 0,
-       "found": "",
+       "found": "It was home.",
        "met": "yes",
-       "text": "variable house_mode equals 'home'."
+       "text": "house_mode must be home."
       }
      ],
      "rule_id": "porch-when-dark",
@@ -1586,7 +1586,7 @@
      "verdict": "Stopped at: sun is down (false)",
      "version": 0,
      "when": "2026-12-07T15:55:00+00:00",
-     "why": "sun is down did not hold."
+     "why": "it only runs while the sun is down, and it was daytime."
     },
     {
      "checks": "stopped",
@@ -1623,15 +1623,15 @@
      "requirements": [
       {
        "depth": 0,
-       "found": "",
+       "found": "It was daytime.",
        "met": "no",
-       "text": "sun is down."
+       "text": "The sun must be down."
       },
       {
        "depth": 0,
-       "found": "",
+       "found": "It was home.",
        "met": "yes",
-       "text": "variable house_mode equals 'home'."
+       "text": "house_mode must be home."
       }
      ],
      "rule_id": "porch-when-dark",
@@ -1650,7 +1650,7 @@
      "verdict": "Stopped at: sun is down (false)",
      "version": 0,
      "when": "2026-12-07T09:00:00+00:00",
-     "why": "sun is down did not hold."
+     "why": "it only runs while the sun is down, and it was daytime."
     }
    ],
    "runs_dropped_until": "",
@@ -2037,7 +2037,9 @@
    "current_version": 1,
    "current_version_note": "",
    "description": {
-    "only_if": [],
+    "only_if": [
+     "Coffee machine waterLevel is below 20"
+    ],
     "steps": [
      "send a notification"
     ],
@@ -2059,6 +2061,16 @@
        "+  \"id\": \"coffee-tank-low\",",
        "+  \"name\": \"Coffee tank low\",",
        "+  \"when\": [",
+       "+    {",
+       "+      \"device\": {",
+       "+        \"id\": 210,",
+       "+        \"name\": \"Coffee machine\"",
+       "+      },",
+       "+      \"state\": \"waterLevel\",",
+       "+      \"below\": 20",
+       "+    }",
+       "+  ],",
+       "+  \"if\": [",
        "+    {",
        "+      \"device\": {",
        "+        \"id\": 210,",
@@ -2093,7 +2105,7 @@
    },
    "last_failure": null,
    "last_run": null,
-   "lead": "When Coffee machine waterLevel goes below 20, it will send a notification.",
+   "lead": "When Coffee machine waterLevel goes below 20, if Coffee machine waterLevel is below 20, it will send a notification.",
    "name": "Coffee tank low",
    "others": [],
    "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
@@ -2115,7 +2127,7 @@
        "depth": 1,
        "reading": "35",
        "reason": "",
-       "text": "Coffee machine (210) state waterLevel below 20",
+       "text": "device Coffee machine (210) state waterLevel below 20",
        "verdict": "false"
       }
      ],
@@ -2128,9 +2140,9 @@
      "requirements": [
       {
        "depth": 0,
-       "found": "",
+       "found": "It was 35.",
        "met": "no",
-       "text": "Coffee machine state waterLevel below 20."
+       "text": "Coffee machine waterLevel must be below 20."
       }
      ],
      "rule_id": "coffee-tank-low",
@@ -2149,7 +2161,7 @@
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
      "when": "2026-12-07T17:38:00+00:00",
-     "why": "Coffee machine state waterLevel below 20 did not hold."
+     "why": "Coffee machine was 35, and it must be below 20."
     },
     {
      "checks": "stopped",
@@ -2166,7 +2178,7 @@
        "depth": 1,
        "reading": "35",
        "reason": "",
-       "text": "Coffee machine (210) state waterLevel below 20",
+       "text": "device Coffee machine (210) state waterLevel below 20",
        "verdict": "false"
       }
      ],
@@ -2179,9 +2191,9 @@
      "requirements": [
       {
        "depth": 0,
-       "found": "",
+       "found": "It was 35.",
        "met": "no",
-       "text": "Coffee machine state waterLevel below 20."
+       "text": "Coffee machine waterLevel must be below 20."
       }
      ],
      "rule_id": "coffee-tank-low",
@@ -2200,7 +2212,7 @@
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
      "when": "2026-12-07T17:15:00+00:00",
-     "why": "Coffee machine state waterLevel below 20 did not hold."
+     "why": "Coffee machine was 35, and it must be below 20."
     },
     {
      "checks": "stopped",
@@ -2217,7 +2229,7 @@
        "depth": 1,
        "reading": "35",
        "reason": "",
-       "text": "Coffee machine (210) state waterLevel below 20",
+       "text": "device Coffee machine (210) state waterLevel below 20",
        "verdict": "false"
       }
      ],
@@ -2230,9 +2242,9 @@
      "requirements": [
       {
        "depth": 0,
-       "found": "",
+       "found": "It was 35.",
        "met": "no",
-       "text": "Coffee machine state waterLevel below 20."
+       "text": "Coffee machine waterLevel must be below 20."
       }
      ],
      "rule_id": "coffee-tank-low",
@@ -2251,7 +2263,7 @@
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
      "when": "2026-12-07T12:30:00+00:00",
-     "why": "Coffee machine state waterLevel below 20 did not hold."
+     "why": "Coffee machine was 35, and it must be below 20."
     },
     {
      "checks": "unknown",
@@ -2260,7 +2272,7 @@
       {
        "depth": 0,
        "reading": null,
-       "reason": "",
+       "reason": "a condition inside is unknown",
        "text": "all of these",
        "verdict": "unknown"
       },
@@ -2268,7 +2280,7 @@
        "depth": 1,
        "reading": null,
        "reason": "cannot read: Coffee machine is not responding",
-       "text": "Coffee machine (210) state waterLevel below 20",
+       "text": "device Coffee machine (210) state waterLevel below 20",
        "verdict": "unknown"
       }
      ],
@@ -2281,9 +2293,9 @@
      "requirements": [
       {
        "depth": 0,
-       "found": "",
+       "found": "could not be read: Coffee machine is not responding.",
        "met": "unknown",
-       "text": "Coffee machine state waterLevel below 20."
+       "text": "Coffee machine waterLevel must be below 20."
       }
      ],
      "rule_id": "coffee-tank-low",
@@ -2302,7 +2314,7 @@
      "verdict": "Could not decide: Coffee machine (210) state waterLevel: cannot read: Coffee machine is not responding",
      "version": 0,
      "when": "2026-12-07T08:14:00+00:00",
-     "why": "a check could not be read: cannot read: Coffee machine is not responding."
+     "why": "Coffee machine waterLevel could not be read: Coffee machine is not responding."
     },
     {
      "checks": "stopped",
@@ -2319,7 +2331,7 @@
        "depth": 1,
        "reading": "35",
        "reason": "",
-       "text": "Coffee machine (210) state waterLevel below 20",
+       "text": "device Coffee machine (210) state waterLevel below 20",
        "verdict": "false"
       }
      ],
@@ -2332,9 +2344,9 @@
      "requirements": [
       {
        "depth": 0,
-       "found": "",
+       "found": "It was 35.",
        "met": "no",
-       "text": "Coffee machine state waterLevel below 20."
+       "text": "Coffee machine waterLevel must be below 20."
       }
      ],
      "rule_id": "coffee-tank-low",
@@ -2353,7 +2365,7 @@
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
      "when": "2026-12-06T19:30:00+00:00",
-     "why": "Coffee machine state waterLevel below 20 did not hold."
+     "why": "Coffee machine was 35, and it must be below 20."
     },
     {
      "checks": "stopped",
@@ -2370,7 +2382,7 @@
        "depth": 1,
        "reading": "35",
        "reason": "",
-       "text": "Coffee machine (210) state waterLevel below 20",
+       "text": "device Coffee machine (210) state waterLevel below 20",
        "verdict": "false"
       }
      ],
@@ -2383,9 +2395,9 @@
      "requirements": [
       {
        "depth": 0,
-       "found": "",
+       "found": "It was 35.",
        "met": "no",
-       "text": "Coffee machine state waterLevel below 20."
+       "text": "Coffee machine waterLevel must be below 20."
       }
      ],
      "rule_id": "coffee-tank-low",
@@ -2404,17 +2416,17 @@
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
      "when": "2026-12-06T08:10:00+00:00",
-     "why": "Coffee machine state waterLevel below 20 did not hold."
+     "why": "Coffee machine was 35, and it must be below 20."
     }
    ],
    "runs_dropped_until": "",
    "runs_kept": 6,
    "runs_note": "",
    "runs_total": 6,
-   "spec": "{\n  \"id\": \"coffee-tank-low\",\n  \"name\": \"Coffee tank low\",\n  \"when\": [\n    {\n      \"device\": {\n        \"id\": 210,\n        \"name\": \"Coffee machine\"\n      },\n      \"state\": \"waterLevel\",\n      \"below\": 20\n    }\n  ],\n  \"then\": [\n    {\n      \"notify\": {\n        \"message\": \"The coffee tank is low\",\n        \"via\": \"log\"\n      }\n    }\n  ]\n}",
+   "spec": "{\n  \"id\": \"coffee-tank-low\",\n  \"name\": \"Coffee tank low\",\n  \"when\": [\n    {\n      \"device\": {\n        \"id\": 210,\n        \"name\": \"Coffee machine\"\n      },\n      \"state\": \"waterLevel\",\n      \"below\": 20\n    }\n  ],\n  \"if\": [\n    {\n      \"device\": {\n        \"id\": 210,\n        \"name\": \"Coffee machine\"\n      },\n      \"state\": \"waterLevel\",\n      \"below\": 20\n    }\n  ],\n  \"then\": [\n    {\n      \"notify\": {\n        \"message\": \"The coffee tank is low\",\n        \"via\": \"log\"\n      }\n    }\n  ]\n}",
    "spec_note": "",
    "status": "on",
-   "summary": "When Coffee machine waterLevel goes below 20: send a notification.",
+   "summary": "When Coffee machine waterLevel goes below 20, if Coffee machine waterLevel is below 20: send a notification.",
    "tracked_since": "2026-12-05T09:00:00+00:00",
    "trigger_summary": "when Coffee machine waterLevel goes below 20"
   },

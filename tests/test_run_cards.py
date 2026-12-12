@@ -63,7 +63,8 @@ def test_a_record_written_by_2026_13_shows_its_stored_sentence_as_the_reason_and
     assert row["why"] == "Stopped at: Must be calendar weekday" and "[" not in row["why"] and "judged" not in row["why"]
     assert row["requirements"] == [] and row["started_by"] == "" and row["verdict"] == old["verdict"]
     bare = dict(v1_record(outcome="conditions_false"))  # no stored sentence at all
-    assert build([entry("r")], [bare])["rules"][0]["runs"][0]["why"] == "Stopped at: the check that stopped it was not recorded"
+    row = build([entry("r")], [bare])["rules"][0]["runs"][0]  # no stored sentence: no why, the page shows its text
+    assert row["why"] == "" and row["text"] == "checked, did nothing"
 
 
 def test_a_missed_row_and_a_row_with_nothing_to_say_have_an_empty_why():
