@@ -14,10 +14,12 @@ from typing import Any, Optional
 
 from engine_trace import plain, safe_repr
 from engine_world import reason_of
-from spec_validation import DAY_NAMES, TimeOfDay, calendar_parts, parse_time
+from spec_validation import DAY_NAMES, IF_COMPARISONS, TimeOfDay, calendar_parts, parse_time
 
 TRUE, FALSE, UNKNOWN = "true", "false", "unknown"
+UNLESS_MARK = "unless"  # on the built `not` item, and on its trace node
 
+EQUALITY_OPS = ("equals", "not_equals", "one_of", "not_one_of")  # all judged by `same_value`, item by item
 NUMERIC_OPS = {"above": operator.gt, "below": operator.lt, "at_least": operator.ge, "at_most": operator.le}
 
 
@@ -68,6 +70,18 @@ def nominal_seconds(tod: TimeOfDay) -> int:
     if tod.anchor == "clock":
         return tod.hour * 3600 + tod.minute * 60
     return (6 if tod.anchor == "sunrise" else 18) * 3600 + tod.offset_seconds
+
+
+def conditions_of(spec: dict) -> list:
+    """The `if` items to evaluate for a spec: its `if` list, then, when it has an `unless`, the one item that means it,
+    `{"not": {"any": [<unless items>]}}`, marked so the trace can say where it came from. The spec is not changed.
+    Every caller that evaluates or walks a spec's conditions goes through here, so `unless` has no evaluation path of
+    its own: it is this tree, judged by `evaluate` like any other."""
+    items = list(spec.get("if") or [])
+    unless = spec.get("unless")
+    if isinstance(unless, list) and unless:
+        items.append({"not": {"any": list(unless)}, UNLESS_MARK: True})
+    return items
 
 
 def combine_all(verdicts: list) -> str:
@@ -124,7 +138,10 @@ def _item(item: dict, world, now: datetime, day: Optional[date]) -> dict:
         return _group("any", children, combine_any(verdicts))
     if "not" in item:
         child = _item(item["not"], world, now, day)
-        return _group("not", [child], negate(child["verdict"]))
+        node = _group("not", [child], negate(child["verdict"]))
+        if item.get(UNLESS_MARK):
+            node[UNLESS_MARK] = True
+        return node
     if "sun" in item:
         return _sun(item["sun"], world, now)
     if "calendar" in item:
@@ -135,7 +152,7 @@ def _item(item: dict, world, now: datetime, day: Optional[date]) -> dict:
 
 
 def _value(item: dict, world) -> dict:
-    op = next(k for k in ("equals", "above", "below", "at_least", "at_most") if k in item)
+    op = next(k for k in IF_COMPARISONS if k in item)
     target = item[op]
     if "device" in item:
         label = f"device {_ref(item['device'])} state {item['state']} {op} {target!r}"
@@ -155,8 +172,10 @@ def _value(item: dict, world) -> dict:
         return node
     node["observed"] = plain(value)
     try:
-        if op == "equals":
-            node["verdict"] = TRUE if same_value(value, target) else FALSE
+        if op in EQUALITY_OPS:
+            targets = target if op in ("one_of", "not_one_of") else [target]
+            held = any(same_value(value, t) for t in targets)
+            node["verdict"] = TRUE if held == (op in ("equals", "one_of")) else FALSE
             return node
         number = as_number(value, is_text)
         if number is None:
