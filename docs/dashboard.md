@@ -65,16 +65,27 @@ reload keeps it and back and forward work.
     status. It matches devices named directly in the rules. It does not see variables, action groups or devices inside
     another plugin's action settings, and the page says so. A rule whose spec is not loaded cannot be compared, and the
     note says so;
-  - **Runs** lists one card per record, newest first, up to 20 per rule in the data. The tab says "Runs (N)" and the
-    heading "N runs, newest first", or "N runs in M rows, newest first" when some cards stand for several runs, so the
-    two numbers are always the same runs. A card for several identical runs says "first time to last time, N times,
-    less than 15 minutes apart each; the values shown are from the latest"; a card for one run shows its own time. The Runs view shows times to the second ("11:09:41", "yesterday 20:30:00"), at both ends of a merged card, so runs seconds apart are told apart; every other time on the page stays to the minute. Every card shows its own **Fired by**, the
-    version it used ("Version not recorded" for a run from before versions were noted) and its steps with what each did
-    or its error. Each card leads with **one sentence about the checks** (below), coloured by what happened: green when
-    the checks passed, red when they stopped the rule, amber when they could not be decided. The full list of checks is
-    behind **Show each check** (closed until you open it; it stays open across refreshes). In that list true and false
-    are plain type, not green and red, because a false check under a "not" is what lets a rule go on; unknown is amber
-    and underlined. Above the list, **All / Acted / Did nothing / Failed / Other** buttons filter the cards and show the number
+  - **Runs** lists one card per record, newest first, up to 20 of each kind per rule in the data. The tab says
+    "Runs (N)" and the heading "N runs, newest first", or "N runs in M rows, newest first" when some cards stand for
+    several runs, so the two numbers are always the same runs. Each card reads, top to bottom:
+    - the outcome (**Ran**, **Did not run**, **Failed** ...) and the time, to the second ("11:09:41", "yesterday
+      20:30:00"; every other time on the page stays to the minute). A card for one run shows its time; for two runs "A and
+      B"; for more "N runs between A and B", and, when the plugin kept them as runs less than 15 minutes apart, "each less
+      than 15 minutes after the one before". A card for several runs adds "Details are from the latest run.";
+    - **Why:** one plain sentence, made by the plugin: why the rule did not run ("it only runs on weekdays, and it was
+      Saturday.", "houseMode was away, and it must not be.") or what let it run ("Dishwasher Connect was Ready.");
+    - **Started by:** what set it off, in words ("the 22:00 time", "Dishwasher Connect operationState changed to Run"),
+      and the version it used ("Version not recorded" for a run from before versions were noted);
+    - **Did:** the steps, with what each did or its error, only on a card whose run started (ran, failed, cut short). A
+      run that did not start has no list of steps;
+    - **Checks:** what the rule needs and what was found, one line each, with a mark: **✓** needed and met, **✗** needed
+      and not met, **?** could not be checked ("✓ Dishwasher Connect operationState must not be Run, DelayedStart, Pause
+      or Finished. It was Ready."). A mark always means good for the rule running, so under "None of these may be true:"
+      a check that did not hold is ✓. The marks are text with labels, and ✗ is amber, not red; red is for failed runs and
+      failed steps. There is no true or false anywhere.
+    A card from a file written by 2026.13.x has no list of checks and no **Started by** words: it shows its stored
+    sentence as the reason (anything in square brackets removed) and its trigger text.
+    Above the list, **All / Acted / Did nothing / Failed / Other** buttons filter the cards and show the number
     of runs in each (every card falls under exactly one, so they add up to All: Other holds missed reports, runs
     skipped, conditions that could not be decided and runs cut short). They work on the runs the data holds, and the page says when that is not all of the rule's history
     ("Showing 23 of the 60 runs since Majordomo began tracking this rule": the total is the runs kept plus the runs the history
@@ -211,7 +222,26 @@ A **row** has `id` (the rule, the first time to the second and the outcome; a se
 or null when none was read, because it could not be, or the check is of another kind; null is never a guess), `steps` (`index`, `text`, `status` `ok`, `failed` or `not_run`, `error`) and `detail` (the
 engine's note), then, new in format 3:
 
-* `verdict`: one plain sentence about the checks, empty when the run had none to speak of (a missed firing, say).
+* `why`, `requirements` and `started_by` (all optional: a file whose rows lack them still draws, and the format version
+  stays 3):
+  * `why`: one plain sentence, no "Passed:" or "Stopped at:" prefix, no ids, no engine notes. For a run that did not
+    run it names the first need that was not met; for one that ran it gives the one or two readings that let it
+    ("Dishwasher Connect was Ready."), else "all N checks were met."; a rule with no checks says "it has no checks.";
+    a check that could not be read says "a check could not be read: <reason>."; a run that was skipped, tripped, hit an
+    internal error or whose trigger could not be told says that instead. For a record written before these existed it
+    is the stored `verdict` with anything in square brackets removed;
+  * `requirements`: a list of `text` (the need, a sentence), `found` (what was found, a sentence, or empty), `met`
+    (`yes`, `no` or `unknown`: a mark means good for the rule running, so a check under "None of these may be true:"
+    that did not hold is `yes`) and `depth` (0, or how far into a group). Each top-level `if` item is one line ("all of
+    these" is never printed); `any` is "At least one of these must be true:" with its checks one level in; a `not` over
+    one check is "must not be ..."; a `not` over several equals checks of one value is one line ("X must not be A, B or
+    C"); a `not` over a mixed list is "None of these may be true:" with the checks stated positively one level in. A
+    calendar, sun or time-window check says what it needs and what the day or time was; an on/off state reads "must be
+    on" and "It was off". Names are the device and variable names without their numeric ids, and state names as they are.
+    Up to 30 lines, then "N more checks are not shown.". Empty for a record that has none;
+  * `started_by`: what set the run off, in words, or empty;
+* `verdict`: one plain sentence about the checks, empty when the run had none to speak of (a missed firing, say). The page
+  does not show it; it is kept for other readers of the file.
   `Stopped at: Dishwasher Connect (1717661374) state operationState was 'Run', which it must not be` for a run stopped
   by a "not", `Stopped at: <subject> was 15, not above 20` for a check that was not met,
   `Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run', 'DelayedStart', 'Pause' or
@@ -264,7 +294,7 @@ checks saying the same true, false or unknown (`shape`: every check and its verd
 later one started less than 15 minutes after the earlier one's last time (`MERGE_WITHIN`; exactly 15 is not merged). Both
 keys are worked out when the record is made, in Python, not read back out of text. So a rule that fires every second
 because a device level keeps moving costs one record while the same check keeps stopping it, even though the value in
-"Fired by" and the readings change; the merged record keeps the newest run's trigger text, readings and sentence, and
+"Started by" and the readings change; the merged record keeps the newest run's trigger text, readings and sentence, and
 the page says the values shown are from the latest. A different check stopping the rule, a changed verdict, a
 different engine note or a different step result starts a new record. A rule that fires at 20:30 and again at 22:00 has
 two records, each with its own time. Records are merged once, as each run is recorded; the data file is built from the
