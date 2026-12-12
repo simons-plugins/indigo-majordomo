@@ -586,6 +586,8 @@ def test_a_run_still_open_is_recorded_with_the_names_and_keeps_them_as_it_is_upd
     write_spec(plugin, "pa", variable_spec("pa", then=[STEP, {"delay": "5m"}, {"log": "later"}]))
     settle(plugin, clock)
     fire_variable(plugin, clock)
+    listed = list(plugin._history.open_runs)  # as first listed, before any update
+    assert [r["steps"][0]["text"] for r in listed] == ['run "Send Note" (Messenger)']
     advance(plugin, clock, 3, 2)  # the first step has run and the delay is holding the run open
     assert len(plugin._history.open_runs) == 1
     assert plugin._history.open_runs[0]["steps"][0]["text"] == 'run "Send Note" (Messenger)'
