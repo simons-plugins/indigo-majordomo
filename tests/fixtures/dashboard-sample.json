@@ -15,12 +15,12 @@
  ],
  "counts": {
   "off": 1,
-  "on": 4,
+  "on": 6,
   "problem": 1,
-  "total": 7,
+  "total": 9,
   "waiting": 1
  },
- "headline": "7 rules · 4 on · 1 off · 1 waiting · 1 problem",
+ "headline": "9 rules · 6 on · 1 off · 1 waiting · 1 problem",
  "history_lost": null,
  "plugin_problems": [],
  "plugin_version": "2026.7.0",
@@ -50,8 +50,17 @@
    "id": "coffee-tank-low|2026-12-07T17:38:00+00:00|conditions_false",
    "kind": "nothing",
    "outcome": "conditions_false",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "",
+     "met": "no",
+     "text": "Coffee machine state waterLevel below 20."
+    }
+   ],
    "rule_id": "coffee-tank-low",
    "rule_name": "Coffee tank low",
+   "started_by": "Coffee machine waterLevel changed to 35",
    "steps": [
     {
      "error": "",
@@ -64,7 +73,8 @@
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
-   "when": "2026-12-07T17:38:00+00:00"
+   "when": "2026-12-07T17:38:00+00:00",
+   "why": "Coffee machine state waterLevel below 20 did not hold."
   },
   {
    "checks": "",
@@ -76,8 +86,10 @@
    "id": "garage-heater|2026-12-07T17:30:00+00:00|ran",
    "kind": "ran",
    "outcome": "ran",
+   "requirements": [],
    "rule_id": "garage-heater",
    "rule_name": "Garage heater",
+   "started_by": "the 07:00 time",
    "steps": [
     {
      "error": "",
@@ -90,7 +102,8 @@
    "trigger": "At 06:30",
    "verdict": "",
    "version": 2,
-   "when": "2026-12-07T17:30:00+00:00"
+   "when": "2026-12-07T17:30:00+00:00",
+   "why": ""
   },
   {
    "checks": "stopped",
@@ -117,8 +130,17 @@
    "id": "coffee-tank-low|2026-12-07T17:15:00+00:00|conditions_false",
    "kind": "nothing",
    "outcome": "conditions_false",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "",
+     "met": "no",
+     "text": "Coffee machine state waterLevel below 20."
+    }
+   ],
    "rule_id": "coffee-tank-low",
    "rule_name": "Coffee tank low",
+   "started_by": "Coffee machine waterLevel changed to 35",
    "steps": [
     {
      "error": "",
@@ -131,7 +153,8 @@
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
-   "when": "2026-12-07T17:15:00+00:00"
+   "when": "2026-12-07T17:15:00+00:00",
+   "why": "Coffee machine state waterLevel below 20 did not hold."
   },
   {
    "checks": "passed",
@@ -165,8 +188,23 @@
    "id": "porch-when-dark|2026-12-07T16:00:00+00:00|ran",
    "kind": "ran",
    "outcome": "ran",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "",
+     "met": "yes",
+     "text": "sun is down."
+    },
+    {
+     "depth": 0,
+     "found": "",
+     "met": "yes",
+     "text": "variable house_mode equals 'home'."
+    }
+   ],
    "rule_id": "porch-when-dark",
    "rule_name": "Porch light when dark",
+   "started_by": "the 5m timer",
    "steps": [
     {
      "error": "",
@@ -179,7 +217,8 @@
    "trigger": "Every 5m",
    "verdict": "Passed: sun is down; variable house_mode (300) was 'home'",
    "version": 0,
-   "when": "2026-12-07T16:55:00+00:00"
+   "when": "2026-12-07T16:55:00+00:00",
+   "why": "both checks were met."
   },
   {
    "checks": "",
@@ -191,8 +230,10 @@
    "id": "xmas-trees-on|2026-12-07T16:00:00+00:00|ran",
    "kind": "ran",
    "outcome": "ran",
+   "requirements": [],
    "rule_id": "xmas-trees-on",
    "rule_name": "Xmas trees on",
+   "started_by": "the 16:00 time",
    "steps": [
     {
      "error": "",
@@ -211,7 +252,8 @@
    "trigger": "At 16:00",
    "verdict": "",
    "version": 1,
-   "when": "2026-12-07T16:00:00+00:00"
+   "when": "2026-12-07T16:00:00+00:00",
+   "why": ""
   },
   {
    "checks": "stopped",
@@ -245,8 +287,23 @@
    "id": "porch-when-dark|2026-12-07T13:00:00+00:00|conditions_false",
    "kind": "nothing",
    "outcome": "conditions_false",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "",
+     "met": "no",
+     "text": "sun is down."
+    },
+    {
+     "depth": 0,
+     "found": "",
+     "met": "yes",
+     "text": "variable house_mode equals 'home'."
+    }
+   ],
    "rule_id": "porch-when-dark",
    "rule_name": "Porch light when dark",
+   "started_by": "the 5m timer",
    "steps": [
     {
      "error": "",
@@ -259,7 +316,8 @@
    "trigger": "Every 5m",
    "verdict": "Stopped at: sun is down (false)",
    "version": 0,
-   "when": "2026-12-07T15:55:00+00:00"
+   "when": "2026-12-07T15:55:00+00:00",
+   "why": "sun is down did not hold."
   },
   {
    "checks": "stopped",
@@ -286,8 +344,17 @@
    "id": "coffee-tank-low|2026-12-07T12:30:00+00:00|conditions_false",
    "kind": "nothing",
    "outcome": "conditions_false",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "",
+     "met": "no",
+     "text": "Coffee machine state waterLevel below 20."
+    }
+   ],
    "rule_id": "coffee-tank-low",
    "rule_name": "Coffee tank low",
+   "started_by": "Coffee machine waterLevel changed to 35",
    "steps": [
     {
      "error": "",
@@ -300,7 +367,8 @@
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
-   "when": "2026-12-07T12:30:00+00:00"
+   "when": "2026-12-07T12:30:00+00:00",
+   "why": "Coffee machine state waterLevel below 20 did not hold."
   },
   {
    "checks": "stopped",
@@ -334,8 +402,23 @@
    "id": "porch-when-dark|2026-12-07T08:35:00+00:00|conditions_false",
    "kind": "nothing",
    "outcome": "conditions_false",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "",
+     "met": "no",
+     "text": "sun is down."
+    },
+    {
+     "depth": 0,
+     "found": "",
+     "met": "yes",
+     "text": "variable house_mode equals 'home'."
+    }
+   ],
    "rule_id": "porch-when-dark",
    "rule_name": "Porch light when dark",
+   "started_by": "the 5m timer",
    "steps": [
     {
      "error": "",
@@ -348,7 +431,8 @@
    "trigger": "Every 5m",
    "verdict": "Stopped at: sun is down (false)",
    "version": 0,
-   "when": "2026-12-07T09:00:00+00:00"
+   "when": "2026-12-07T09:00:00+00:00",
+   "why": "sun is down did not hold."
   },
   {
    "checks": "unknown",
@@ -375,8 +459,17 @@
    "id": "coffee-tank-low|2026-12-07T08:14:00+00:00|conditions_unknown",
    "kind": "attention",
    "outcome": "conditions_unknown",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "",
+     "met": "unknown",
+     "text": "Coffee machine state waterLevel below 20."
+    }
+   ],
    "rule_id": "coffee-tank-low",
    "rule_name": "Coffee tank low",
+   "started_by": "Coffee machine waterLevel changed to 35",
    "steps": [
     {
      "error": "",
@@ -389,7 +482,8 @@
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
    "verdict": "Could not decide: Coffee machine (210) state waterLevel: cannot read: Coffee machine is not responding",
    "version": 0,
-   "when": "2026-12-07T08:14:00+00:00"
+   "when": "2026-12-07T08:14:00+00:00",
+   "why": "a check could not be read: cannot read: Coffee machine is not responding."
   },
   {
    "checks": "",
@@ -401,8 +495,10 @@
    "id": "xmas-trees-on|2026-12-07T07:00:00+00:00|failed",
    "kind": "failed",
    "outcome": "failed",
+   "requirements": [],
    "rule_id": "xmas-trees-on",
    "rule_name": "Xmas trees on",
+   "started_by": "the 07:00 time",
    "steps": [
     {
      "error": "",
@@ -421,7 +517,8 @@
    "trigger": "At 07:00",
    "verdict": "",
    "version": 0,
-   "when": "2026-12-07T07:00:00+00:00"
+   "when": "2026-12-07T07:00:00+00:00",
+   "why": ""
   },
   {
    "checks": "",
@@ -433,8 +530,10 @@
    "id": "garage-heater|2026-12-07T06:30:00+00:00|ran",
    "kind": "ran",
    "outcome": "ran",
+   "requirements": [],
    "rule_id": "garage-heater",
    "rule_name": "Garage heater",
+   "started_by": "the 07:00 time",
    "steps": [
     {
      "error": "",
@@ -447,7 +546,94 @@
    "trigger": "At 06:30",
    "verdict": "",
    "version": 2,
-   "when": "2026-12-07T06:30:00+00:00"
+   "when": "2026-12-07T06:30:00+00:00",
+   "why": ""
+  },
+  {
+   "checks": "passed",
+   "close_together": false,
+   "conditions": [
+    {
+     "depth": 0,
+     "reading": null,
+     "reason": "",
+     "text": "all of these",
+     "verdict": "true"
+    },
+    {
+     "depth": 1,
+     "reading": null,
+     "reason": "",
+     "text": "not this",
+     "verdict": "true"
+    },
+    {
+     "depth": 2,
+     "reading": null,
+     "reason": "",
+     "text": "any of these",
+     "verdict": "false"
+    },
+    {
+     "depth": 3,
+     "reading": "'Ready'",
+     "reason": "",
+     "text": "device Dishwasher Connect (1717661374) state operationState equals 'Run'",
+     "verdict": "false"
+    },
+    {
+     "depth": 3,
+     "reading": "'Ready'",
+     "reason": "",
+     "text": "device Dishwasher Connect (1717661374) state operationState equals 'DelayedStart'",
+     "verdict": "false"
+    },
+    {
+     "depth": 3,
+     "reading": "'Ready'",
+     "reason": "",
+     "text": "device Dishwasher Connect (1717661374) state operationState equals 'Pause'",
+     "verdict": "false"
+    },
+    {
+     "depth": 3,
+     "reading": "'Ready'",
+     "reason": "",
+     "text": "device Dishwasher Connect (1717661374) state operationState equals 'Finished'",
+     "verdict": "false"
+    }
+   ],
+   "count": 2,
+   "detail": "",
+   "first_when": "2026-12-06T20:30:00+00:00",
+   "id": "dishwasher-done|2026-12-06T20:30:00+00:00|ran",
+   "kind": "ran",
+   "outcome": "ran",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "It was Ready.",
+     "met": "yes",
+     "text": "Dishwasher Connect operationState must not be Run, DelayedStart, Pause or Finished."
+    }
+   ],
+   "rule_id": "dishwasher-done",
+   "rule_name": "Dishwasher done",
+   "started_by": "the 22:00 time",
+   "steps": [
+    {
+     "error": "",
+     "index": 0,
+     "status": "ok",
+     "text": "run action sendPushNotification of plugin com.simons-plugins.domio"
+    }
+   ],
+   "text": "ran 2 times",
+   "trigger": "At 22:00",
+   "verdict": "Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run', 'DelayedStart', 'Pause' or 'Finished'",
+   "version": 0,
+   "when": "2026-12-06T22:00:00+00:00",
+   "why": "Dishwasher Connect was Ready."
   },
   {
    "checks": "stopped",
@@ -474,8 +660,17 @@
    "id": "coffee-tank-low|2026-12-06T19:30:00+00:00|conditions_false",
    "kind": "nothing",
    "outcome": "conditions_false",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "",
+     "met": "no",
+     "text": "Coffee machine state waterLevel below 20."
+    }
+   ],
    "rule_id": "coffee-tank-low",
    "rule_name": "Coffee tank low",
+   "started_by": "Coffee machine waterLevel changed to 35",
    "steps": [
     {
      "error": "",
@@ -488,7 +683,8 @@
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
-   "when": "2026-12-06T19:30:00+00:00"
+   "when": "2026-12-06T19:30:00+00:00",
+   "why": "Coffee machine state waterLevel below 20 did not hold."
   },
   {
    "checks": "",
@@ -500,8 +696,10 @@
    "id": "garage-heater|2026-12-06T17:30:00+00:00|ran",
    "kind": "ran",
    "outcome": "ran",
+   "requirements": [],
    "rule_id": "garage-heater",
    "rule_name": "Garage heater",
+   "started_by": "the 07:00 time",
    "steps": [
     {
      "error": "",
@@ -514,7 +712,8 @@
    "trigger": "At 06:30",
    "verdict": "",
    "version": 1,
-   "when": "2026-12-06T17:30:00+00:00"
+   "when": "2026-12-06T17:30:00+00:00",
+   "why": ""
   },
   {
    "checks": "",
@@ -526,8 +725,10 @@
    "id": "xmas-trees-on|2026-12-06T16:00:00+00:00|ran",
    "kind": "ran",
    "outcome": "ran",
+   "requirements": [],
    "rule_id": "xmas-trees-on",
    "rule_name": "Xmas trees on",
+   "started_by": "the 16:00 time",
    "steps": [
     {
      "error": "",
@@ -546,7 +747,8 @@
    "trigger": "At 16:00",
    "verdict": "",
    "version": 1,
-   "when": "2026-12-06T16:00:00+00:00"
+   "when": "2026-12-06T16:00:00+00:00",
+   "why": ""
   },
   {
    "checks": "stopped",
@@ -573,8 +775,17 @@
    "id": "coffee-tank-low|2026-12-06T08:10:00+00:00|conditions_false",
    "kind": "nothing",
    "outcome": "conditions_false",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "",
+     "met": "no",
+     "text": "Coffee machine state waterLevel below 20."
+    }
+   ],
    "rule_id": "coffee-tank-low",
    "rule_name": "Coffee tank low",
+   "started_by": "Coffee machine waterLevel changed to 35",
    "steps": [
     {
      "error": "",
@@ -587,7 +798,8 @@
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
    "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
-   "when": "2026-12-06T08:10:00+00:00"
+   "when": "2026-12-06T08:10:00+00:00",
+   "why": "Coffee machine state waterLevel below 20 did not hold."
   },
   {
    "checks": "",
@@ -599,8 +811,10 @@
    "id": "xmas-trees-on|2026-12-06T07:00:00+00:00|ran",
    "kind": "ran",
    "outcome": "ran",
+   "requirements": [],
    "rule_id": "xmas-trees-on",
    "rule_name": "Xmas trees on",
+   "started_by": "the 07:00 time",
    "steps": [
     {
      "error": "",
@@ -619,7 +833,8 @@
    "trigger": "At 07:00",
    "verdict": "",
    "version": 0,
-   "when": "2026-12-06T07:00:00+00:00"
+   "when": "2026-12-06T07:00:00+00:00",
+   "why": ""
   },
   {
    "checks": "",
@@ -631,8 +846,10 @@
    "id": "waiting-demo|2026-12-05T15:42:00+00:00|ran",
    "kind": "ran",
    "outcome": "ran",
+   "requirements": [],
    "rule_id": "waiting-demo",
    "rule_name": "Waiting demo",
+   "started_by": "the 07:00 time",
    "steps": [
     {
      "error": "",
@@ -651,7 +868,71 @@
    "trigger": "At 18:00",
    "verdict": "",
    "version": 1,
-   "when": "2026-12-05T15:42:00+00:00"
+   "when": "2026-12-05T15:42:00+00:00",
+   "why": ""
+  },
+  {
+   "checks": "stopped",
+   "close_together": true,
+   "conditions": [
+    {
+     "depth": 0,
+     "reading": null,
+     "reason": "",
+     "text": "all of these",
+     "verdict": "false"
+    },
+    {
+     "depth": 1,
+     "reading": null,
+     "reason": "",
+     "text": "calendar weekday [\"weekdays\"]: no [judged on 2026-12-05, the date this time was due; handled 2026-12-05T09:00:00]",
+     "verdict": "false"
+    }
+   ],
+   "count": 1,
+   "detail": "",
+   "first_when": "2026-12-05T09:00:00+00:00",
+   "id": "weekday-heating|2026-12-05T09:00:00+00:00|conditions_false",
+   "kind": "nothing",
+   "outcome": "conditions_false",
+   "requirements": [
+    {
+     "depth": 0,
+     "found": "It was Saturday.",
+     "met": "no",
+     "text": "Must be a weekday."
+    }
+   ],
+   "rule_id": "weekday-heating",
+   "rule_name": "Weekday heating",
+   "started_by": "the 09:00 time",
+   "steps": [
+    {
+     "error": "",
+     "index": 0,
+     "status": "not_run",
+     "text": "turn on Study heater"
+    },
+    {
+     "error": "",
+     "index": 1,
+     "status": "not_run",
+     "text": "turn on Study lamp"
+    },
+    {
+     "error": "",
+     "index": 2,
+     "status": "not_run",
+     "text": "send a notification"
+    }
+   ],
+   "text": "checked, did nothing",
+   "trigger": "At 09:00",
+   "verdict": "Stopped at: calendar weekday [\"weekdays\"]: no [judged on 2026-12-05, the date this time was due; handled 2026-12-05T09:00:00] (false)",
+   "version": 0,
+   "when": "2026-12-05T09:00:00+00:00",
+   "why": "it only runs on weekdays, and it was Saturday."
   }
  ],
  "rules": [
@@ -851,8 +1132,10 @@
      "id": "waiting-demo|2026-12-05T15:42:00+00:00|ran",
      "kind": "ran",
      "outcome": "ran",
+     "requirements": [],
      "rule_id": "waiting-demo",
      "rule_name": "Waiting demo",
+     "started_by": "the 07:00 time",
      "steps": [
       {
        "error": "",
@@ -871,7 +1154,8 @@
      "trigger": "At 18:00",
      "verdict": "",
      "version": 1,
-     "when": "2026-12-05T15:42:00+00:00"
+     "when": "2026-12-05T15:42:00+00:00",
+     "why": ""
     }
    ],
    "runs_dropped_until": "",
@@ -995,8 +1279,10 @@
      "id": "garage-heater|2026-12-07T17:30:00+00:00|ran",
      "kind": "ran",
      "outcome": "ran",
+     "requirements": [],
      "rule_id": "garage-heater",
      "rule_name": "Garage heater",
+     "started_by": "the 07:00 time",
      "steps": [
       {
        "error": "",
@@ -1009,7 +1295,8 @@
      "trigger": "At 06:30",
      "verdict": "",
      "version": 2,
-     "when": "2026-12-07T17:30:00+00:00"
+     "when": "2026-12-07T17:30:00+00:00",
+     "why": ""
     },
     {
      "checks": "",
@@ -1021,8 +1308,10 @@
      "id": "garage-heater|2026-12-07T06:30:00+00:00|ran",
      "kind": "ran",
      "outcome": "ran",
+     "requirements": [],
      "rule_id": "garage-heater",
      "rule_name": "Garage heater",
+     "started_by": "the 07:00 time",
      "steps": [
       {
        "error": "",
@@ -1035,7 +1324,8 @@
      "trigger": "At 06:30",
      "verdict": "",
      "version": 2,
-     "when": "2026-12-07T06:30:00+00:00"
+     "when": "2026-12-07T06:30:00+00:00",
+     "why": ""
     },
     {
      "checks": "",
@@ -1047,8 +1337,10 @@
      "id": "garage-heater|2026-12-06T17:30:00+00:00|ran",
      "kind": "ran",
      "outcome": "ran",
+     "requirements": [],
      "rule_id": "garage-heater",
      "rule_name": "Garage heater",
+     "started_by": "the 07:00 time",
      "steps": [
       {
        "error": "",
@@ -1061,7 +1353,8 @@
      "trigger": "At 06:30",
      "verdict": "",
      "version": 1,
-     "when": "2026-12-06T17:30:00+00:00"
+     "when": "2026-12-06T17:30:00+00:00",
+     "why": ""
     }
    ],
    "runs_dropped_until": "",
@@ -1199,8 +1492,23 @@
      "id": "porch-when-dark|2026-12-07T16:00:00+00:00|ran",
      "kind": "ran",
      "outcome": "ran",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "",
+       "met": "yes",
+       "text": "sun is down."
+      },
+      {
+       "depth": 0,
+       "found": "",
+       "met": "yes",
+       "text": "variable house_mode equals 'home'."
+      }
+     ],
      "rule_id": "porch-when-dark",
      "rule_name": "Porch light when dark",
+     "started_by": "the 5m timer",
      "steps": [
       {
        "error": "",
@@ -1213,7 +1521,8 @@
      "trigger": "Every 5m",
      "verdict": "Passed: sun is down; variable house_mode (300) was 'home'",
      "version": 0,
-     "when": "2026-12-07T16:55:00+00:00"
+     "when": "2026-12-07T16:55:00+00:00",
+     "why": "both checks were met."
     },
     {
      "checks": "stopped",
@@ -1247,8 +1556,23 @@
      "id": "porch-when-dark|2026-12-07T13:00:00+00:00|conditions_false",
      "kind": "nothing",
      "outcome": "conditions_false",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "",
+       "met": "no",
+       "text": "sun is down."
+      },
+      {
+       "depth": 0,
+       "found": "",
+       "met": "yes",
+       "text": "variable house_mode equals 'home'."
+      }
+     ],
      "rule_id": "porch-when-dark",
      "rule_name": "Porch light when dark",
+     "started_by": "the 5m timer",
      "steps": [
       {
        "error": "",
@@ -1261,7 +1585,8 @@
      "trigger": "Every 5m",
      "verdict": "Stopped at: sun is down (false)",
      "version": 0,
-     "when": "2026-12-07T15:55:00+00:00"
+     "when": "2026-12-07T15:55:00+00:00",
+     "why": "sun is down did not hold."
     },
     {
      "checks": "stopped",
@@ -1295,8 +1620,23 @@
      "id": "porch-when-dark|2026-12-07T08:35:00+00:00|conditions_false",
      "kind": "nothing",
      "outcome": "conditions_false",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "",
+       "met": "no",
+       "text": "sun is down."
+      },
+      {
+       "depth": 0,
+       "found": "",
+       "met": "yes",
+       "text": "variable house_mode equals 'home'."
+      }
+     ],
      "rule_id": "porch-when-dark",
      "rule_name": "Porch light when dark",
+     "started_by": "the 5m timer",
      "steps": [
       {
        "error": "",
@@ -1309,7 +1649,8 @@
      "trigger": "Every 5m",
      "verdict": "Stopped at: sun is down (false)",
      "version": 0,
-     "when": "2026-12-07T09:00:00+00:00"
+     "when": "2026-12-07T09:00:00+00:00",
+     "why": "sun is down did not hold."
     }
    ],
    "runs_dropped_until": "",
@@ -1339,7 +1680,7 @@
     ]
    },
    "description_note": "",
-   "device_id": 906,
+   "device_id": 908,
    "history": {
     "error": "",
     "kept": 1,
@@ -1413,8 +1754,10 @@
      "id": "xmas-trees-on|2026-12-07T16:00:00+00:00|ran",
      "kind": "ran",
      "outcome": "ran",
+     "requirements": [],
      "rule_id": "xmas-trees-on",
      "rule_name": "Xmas trees on",
+     "started_by": "the 16:00 time",
      "steps": [
       {
        "error": "",
@@ -1433,7 +1776,8 @@
      "trigger": "At 16:00",
      "verdict": "",
      "version": 1,
-     "when": "2026-12-07T16:00:00+00:00"
+     "when": "2026-12-07T16:00:00+00:00",
+     "why": ""
     },
     {
      "checks": "",
@@ -1445,8 +1789,10 @@
      "id": "xmas-trees-on|2026-12-07T07:00:00+00:00|failed",
      "kind": "failed",
      "outcome": "failed",
+     "requirements": [],
      "rule_id": "xmas-trees-on",
      "rule_name": "Xmas trees on",
+     "started_by": "the 07:00 time",
      "steps": [
       {
        "error": "",
@@ -1465,7 +1811,8 @@
      "trigger": "At 07:00",
      "verdict": "",
      "version": 0,
-     "when": "2026-12-07T07:00:00+00:00"
+     "when": "2026-12-07T07:00:00+00:00",
+     "why": ""
     },
     {
      "checks": "",
@@ -1477,8 +1824,10 @@
      "id": "xmas-trees-on|2026-12-06T16:00:00+00:00|ran",
      "kind": "ran",
      "outcome": "ran",
+     "requirements": [],
      "rule_id": "xmas-trees-on",
      "rule_name": "Xmas trees on",
+     "started_by": "the 16:00 time",
      "steps": [
       {
        "error": "",
@@ -1497,7 +1846,8 @@
      "trigger": "At 16:00",
      "verdict": "",
      "version": 1,
-     "when": "2026-12-06T16:00:00+00:00"
+     "when": "2026-12-06T16:00:00+00:00",
+     "why": ""
     },
     {
      "checks": "",
@@ -1509,8 +1859,10 @@
      "id": "xmas-trees-on|2026-12-06T07:00:00+00:00|ran",
      "kind": "ran",
      "outcome": "ran",
+     "requirements": [],
      "rule_id": "xmas-trees-on",
      "rule_name": "Xmas trees on",
+     "started_by": "the 07:00 time",
      "steps": [
       {
        "error": "",
@@ -1529,7 +1881,8 @@
      "trigger": "At 07:00",
      "verdict": "",
      "version": 0,
-     "when": "2026-12-06T07:00:00+00:00"
+     "when": "2026-12-06T07:00:00+00:00",
+     "why": ""
     }
    ],
    "runs_dropped_until": "",
@@ -1542,6 +1895,142 @@
    "summary": "At 07:00 or at 16:00: turn on Tree plug left and Tree plug right.",
    "tracked_since": "2026-12-05T09:00:00+00:00",
    "trigger_summary": "at 07:00 or at 16:00"
+  },
+  {
+   "author_note": "",
+   "current_version": 0,
+   "current_version_note": "The loaded text is not among the kept versions (it may not be saved yet).",
+   "description": {
+    "only_if": [
+     "not ((Dishwasher Connect operationState is 'Run' or Dishwasher Connect operationState is 'DelayedStart' or Dishwasher Connect operationState is 'Pause' or Dishwasher Connect operationState is 'Finish…"
+    ],
+    "steps": [
+     "run action sendPushNotification of plugin com.simons-plugins.domio"
+    ],
+    "when": [
+     "at 20:30",
+     "at 22:00"
+    ]
+   },
+   "description_note": "",
+   "device_id": 907,
+   "history": {
+    "error": "",
+    "kept": 0,
+    "note": "No version of this rule is kept yet.",
+    "versions": []
+   },
+   "id": "dishwasher-done",
+   "last_check": null,
+   "last_failure": null,
+   "last_run": {
+    "result": "ok",
+    "when": "2026-12-06T22:00:00+00:00"
+   },
+   "lead": "At 20:30 or at 22:00, if not ((Dishwasher Connect operationState is 'Run' or Dishwasher Connect operationState is 'DelayedStart' or Dishwasher Connect operationState is 'Pause' or Dishwasher Connect operationState is 'Finished')), it will run action sendPushNotification of plugin com.simons-plugins.domio.",
+   "name": "Dishwasher done",
+   "others": [],
+   "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
+   "pending_change": null,
+   "problem": "",
+   "runs": [
+    {
+     "checks": "passed",
+     "close_together": false,
+     "conditions": [
+      {
+       "depth": 0,
+       "reading": null,
+       "reason": "",
+       "text": "all of these",
+       "verdict": "true"
+      },
+      {
+       "depth": 1,
+       "reading": null,
+       "reason": "",
+       "text": "not this",
+       "verdict": "true"
+      },
+      {
+       "depth": 2,
+       "reading": null,
+       "reason": "",
+       "text": "any of these",
+       "verdict": "false"
+      },
+      {
+       "depth": 3,
+       "reading": "'Ready'",
+       "reason": "",
+       "text": "device Dishwasher Connect (1717661374) state operationState equals 'Run'",
+       "verdict": "false"
+      },
+      {
+       "depth": 3,
+       "reading": "'Ready'",
+       "reason": "",
+       "text": "device Dishwasher Connect (1717661374) state operationState equals 'DelayedStart'",
+       "verdict": "false"
+      },
+      {
+       "depth": 3,
+       "reading": "'Ready'",
+       "reason": "",
+       "text": "device Dishwasher Connect (1717661374) state operationState equals 'Pause'",
+       "verdict": "false"
+      },
+      {
+       "depth": 3,
+       "reading": "'Ready'",
+       "reason": "",
+       "text": "device Dishwasher Connect (1717661374) state operationState equals 'Finished'",
+       "verdict": "false"
+      }
+     ],
+     "count": 2,
+     "detail": "",
+     "first_when": "2026-12-06T20:30:00+00:00",
+     "id": "dishwasher-done|2026-12-06T20:30:00+00:00|ran",
+     "kind": "ran",
+     "outcome": "ran",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "It was Ready.",
+       "met": "yes",
+       "text": "Dishwasher Connect operationState must not be Run, DelayedStart, Pause or Finished."
+      }
+     ],
+     "rule_id": "dishwasher-done",
+     "rule_name": "Dishwasher done",
+     "started_by": "the 22:00 time",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "ok",
+       "text": "run action sendPushNotification of plugin com.simons-plugins.domio"
+      }
+     ],
+     "text": "ran 2 times",
+     "trigger": "At 22:00",
+     "verdict": "Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run', 'DelayedStart', 'Pause' or 'Finished'",
+     "version": 0,
+     "when": "2026-12-06T22:00:00+00:00",
+     "why": "Dishwasher Connect was Ready."
+    }
+   ],
+   "runs_dropped_until": "",
+   "runs_kept": 2,
+   "runs_note": "",
+   "runs_total": 2,
+   "spec": "{\n  \"id\": \"dishwasher-done\",\n  \"name\": \"Dishwasher done\",\n  \"when\": [\n    {\n      \"time\": \"20:30\"\n    },\n    {\n      \"time\": \"22:00\"\n    }\n  ],\n  \"if\": [\n    {\n      \"not\": {\n        \"any\": [\n          {\n            \"device\": {\n              \"id\": 1717661374,\n              \"name\": \"Dishwasher Connect\"\n            },\n            \"state\": \"operationState\",\n            \"equals\": \"Run\"\n          },\n          {\n            \"device\": {\n              \"id\": 1717661374,\n              \"name\": \"Dishwasher Connect\"\n            },\n            \"state\": \"operationState\",\n            \"equals\": \"DelayedStart\"\n          },\n          {\n            \"device\": {\n              \"id\": 1717661374,\n              \"name\": \"Dishwasher Connect\"\n            },\n            \"state\": \"operationState\",\n            \"equals\": \"Pause\"\n          },\n          {\n            \"device\": {\n              \"id\": 1717661374,\n              \"name\": \"Dishwasher Connect\"\n            },\n            \"state\": \"operationState\",\n            \"equals\": \"Finished\"\n          }\n        ]\n      }\n    }\n  ],\n  \"then\": [\n    {\n      \"plugin_action\": {\n        \"plugin_id\": \"com.simons-plugins.domio\",\n        \"action_id\": \"sendPushNotification\"\n      }\n    }\n  ]\n}",
+   "spec_note": "",
+   "status": "on",
+   "summary": "At 20:30 or at 22:00, if not ((Dishwasher Connect operationState is 'Run' or Dishwasher Connect operationState is 'DelayedStart'...: run action sendPushNotification of plugin com.simons-plugins.domio.",
+   "tracked_since": "2026-12-05T09:00:00+00:00",
+   "trigger_summary": "at 20:30 or at 22:00"
   },
   {
    "author_note": "",
@@ -1636,8 +2125,17 @@
      "id": "coffee-tank-low|2026-12-07T17:38:00+00:00|conditions_false",
      "kind": "nothing",
      "outcome": "conditions_false",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "",
+       "met": "no",
+       "text": "Coffee machine state waterLevel below 20."
+      }
+     ],
      "rule_id": "coffee-tank-low",
      "rule_name": "Coffee tank low",
+     "started_by": "Coffee machine waterLevel changed to 35",
      "steps": [
       {
        "error": "",
@@ -1650,7 +2148,8 @@
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
-     "when": "2026-12-07T17:38:00+00:00"
+     "when": "2026-12-07T17:38:00+00:00",
+     "why": "Coffee machine state waterLevel below 20 did not hold."
     },
     {
      "checks": "stopped",
@@ -1677,8 +2176,17 @@
      "id": "coffee-tank-low|2026-12-07T17:15:00+00:00|conditions_false",
      "kind": "nothing",
      "outcome": "conditions_false",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "",
+       "met": "no",
+       "text": "Coffee machine state waterLevel below 20."
+      }
+     ],
      "rule_id": "coffee-tank-low",
      "rule_name": "Coffee tank low",
+     "started_by": "Coffee machine waterLevel changed to 35",
      "steps": [
       {
        "error": "",
@@ -1691,7 +2199,8 @@
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
-     "when": "2026-12-07T17:15:00+00:00"
+     "when": "2026-12-07T17:15:00+00:00",
+     "why": "Coffee machine state waterLevel below 20 did not hold."
     },
     {
      "checks": "stopped",
@@ -1718,8 +2227,17 @@
      "id": "coffee-tank-low|2026-12-07T12:30:00+00:00|conditions_false",
      "kind": "nothing",
      "outcome": "conditions_false",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "",
+       "met": "no",
+       "text": "Coffee machine state waterLevel below 20."
+      }
+     ],
      "rule_id": "coffee-tank-low",
      "rule_name": "Coffee tank low",
+     "started_by": "Coffee machine waterLevel changed to 35",
      "steps": [
       {
        "error": "",
@@ -1732,7 +2250,8 @@
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
-     "when": "2026-12-07T12:30:00+00:00"
+     "when": "2026-12-07T12:30:00+00:00",
+     "why": "Coffee machine state waterLevel below 20 did not hold."
     },
     {
      "checks": "unknown",
@@ -1759,8 +2278,17 @@
      "id": "coffee-tank-low|2026-12-07T08:14:00+00:00|conditions_unknown",
      "kind": "attention",
      "outcome": "conditions_unknown",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "",
+       "met": "unknown",
+       "text": "Coffee machine state waterLevel below 20."
+      }
+     ],
      "rule_id": "coffee-tank-low",
      "rule_name": "Coffee tank low",
+     "started_by": "Coffee machine waterLevel changed to 35",
      "steps": [
       {
        "error": "",
@@ -1773,7 +2301,8 @@
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
      "verdict": "Could not decide: Coffee machine (210) state waterLevel: cannot read: Coffee machine is not responding",
      "version": 0,
-     "when": "2026-12-07T08:14:00+00:00"
+     "when": "2026-12-07T08:14:00+00:00",
+     "why": "a check could not be read: cannot read: Coffee machine is not responding."
     },
     {
      "checks": "stopped",
@@ -1800,8 +2329,17 @@
      "id": "coffee-tank-low|2026-12-06T19:30:00+00:00|conditions_false",
      "kind": "nothing",
      "outcome": "conditions_false",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "",
+       "met": "no",
+       "text": "Coffee machine state waterLevel below 20."
+      }
+     ],
      "rule_id": "coffee-tank-low",
      "rule_name": "Coffee tank low",
+     "started_by": "Coffee machine waterLevel changed to 35",
      "steps": [
       {
        "error": "",
@@ -1814,7 +2352,8 @@
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
-     "when": "2026-12-06T19:30:00+00:00"
+     "when": "2026-12-06T19:30:00+00:00",
+     "why": "Coffee machine state waterLevel below 20 did not hold."
     },
     {
      "checks": "stopped",
@@ -1841,8 +2380,17 @@
      "id": "coffee-tank-low|2026-12-06T08:10:00+00:00|conditions_false",
      "kind": "nothing",
      "outcome": "conditions_false",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "",
+       "met": "no",
+       "text": "Coffee machine state waterLevel below 20."
+      }
+     ],
      "rule_id": "coffee-tank-low",
      "rule_name": "Coffee tank low",
+     "started_by": "Coffee machine waterLevel changed to 35",
      "steps": [
       {
        "error": "",
@@ -1855,7 +2403,8 @@
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
      "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
-     "when": "2026-12-06T08:10:00+00:00"
+     "when": "2026-12-06T08:10:00+00:00",
+     "why": "Coffee machine state waterLevel below 20 did not hold."
     }
    ],
    "runs_dropped_until": "",
@@ -1981,6 +2530,119 @@
    "summary": "At 22:00: set Hall light to 20%.",
    "tracked_since": "2026-12-05T09:00:00+00:00",
    "trigger_summary": "at 22:00"
+  },
+  {
+   "author_note": "",
+   "current_version": 0,
+   "current_version_note": "The loaded text is not among the kept versions (it may not be saved yet).",
+   "description": {
+    "only_if": [
+     "on weekdays"
+    ],
+    "steps": [
+     "turn on Study heater",
+     "turn on Study lamp",
+     "send a notification"
+    ],
+    "when": [
+     "at 09:00"
+    ]
+   },
+   "description_note": "",
+   "device_id": 906,
+   "history": {
+    "error": "",
+    "kept": 0,
+    "note": "No version of this rule is kept yet.",
+    "versions": []
+   },
+   "id": "weekday-heating",
+   "last_check": {
+    "when": "2026-12-05T09:00:00+00:00"
+   },
+   "last_failure": null,
+   "last_run": null,
+   "lead": "At 09:00 on weekdays, it will turn on Study heater and Study lamp, then send a notification.",
+   "name": "Weekday heating",
+   "others": [],
+   "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
+   "pending_change": null,
+   "problem": "",
+   "runs": [
+    {
+     "checks": "stopped",
+     "close_together": true,
+     "conditions": [
+      {
+       "depth": 0,
+       "reading": null,
+       "reason": "",
+       "text": "all of these",
+       "verdict": "false"
+      },
+      {
+       "depth": 1,
+       "reading": null,
+       "reason": "",
+       "text": "calendar weekday [\"weekdays\"]: no [judged on 2026-12-05, the date this time was due; handled 2026-12-05T09:00:00]",
+       "verdict": "false"
+      }
+     ],
+     "count": 1,
+     "detail": "",
+     "first_when": "2026-12-05T09:00:00+00:00",
+     "id": "weekday-heating|2026-12-05T09:00:00+00:00|conditions_false",
+     "kind": "nothing",
+     "outcome": "conditions_false",
+     "requirements": [
+      {
+       "depth": 0,
+       "found": "It was Saturday.",
+       "met": "no",
+       "text": "Must be a weekday."
+      }
+     ],
+     "rule_id": "weekday-heating",
+     "rule_name": "Weekday heating",
+     "started_by": "the 09:00 time",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "not_run",
+       "text": "turn on Study heater"
+      },
+      {
+       "error": "",
+       "index": 1,
+       "status": "not_run",
+       "text": "turn on Study lamp"
+      },
+      {
+       "error": "",
+       "index": 2,
+       "status": "not_run",
+       "text": "send a notification"
+      }
+     ],
+     "text": "checked, did nothing",
+     "trigger": "At 09:00",
+     "verdict": "Stopped at: calendar weekday [\"weekdays\"]: no [judged on 2026-12-05, the date this time was due; handled 2026-12-05T09:00:00] (false)",
+     "version": 0,
+     "when": "2026-12-05T09:00:00+00:00",
+     "why": "it only runs on weekdays, and it was Saturday."
+    }
+   ],
+   "runs_dropped_until": "",
+   "runs_kept": 1,
+   "runs_note": "",
+   "runs_total": 1,
+   "spec": "{\n  \"id\": \"weekday-heating\",\n  \"name\": \"Weekday heating\",\n  \"when\": [\n    {\n      \"time\": \"09:00\"\n    }\n  ],\n  \"if\": [\n    {\n      \"calendar\": {\n        \"weekday\": [\n          \"weekdays\"\n        ]\n      }\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 231,\n        \"name\": \"Study heater\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"device\": {\n        \"id\": 232,\n        \"name\": \"Study lamp\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"notify\": {\n        \"message\": \"The study is warming up\",\n        \"via\": \"log\"\n      }\n    }\n  ]\n}",
+   "spec_note": "",
+   "status": "on",
+   "summary": "At 09:00 on weekdays: turn on Study heater and Study lamp, then send a notification.",
+   "tracked_since": "2026-12-05T09:00:00+00:00",
+   "trigger_summary": "at 09:00"
   }
  ],
  "running": true,

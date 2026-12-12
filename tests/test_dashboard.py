@@ -304,9 +304,9 @@ def test_the_sample_specs_are_valid_specs_and_the_fixture_is_what_the_builder_ma
 
 def test_the_sample_covers_every_status_and_every_kind_of_row():
     doc = build_sample()
-    assert len(doc["rules"]) == 7 and {r["status"] for r in doc["rules"]} == set(dashboard.STATUSES)
+    assert len(doc["rules"]) == 9 and {r["status"] for r in doc["rules"]} == set(dashboard.STATUSES)
     kinds = {r["kind"] for r in doc["recent"]}
-    assert {"ran", "nothing", "failed", "attention"} <= kinds and 14 <= len(doc["recent"]) <= 18
+    assert {"ran", "nothing", "failed", "attention"} <= kinds and 14 <= len(doc["recent"]) <= 20
     assert any(r["count"] > 1 for r in doc["recent"])
     assert any(c["verdict"] == "unknown" for r in doc["recent"] for c in r["conditions"])
     assert "Porch light" in json.dumps(doc)

@@ -93,7 +93,9 @@ def _valid_record(record) -> bool:
     try:
         return (isinstance(record, dict) and all(isinstance(record.get(k), str) for k in _TEXT_KEYS)
                 and isinstance(record.get("verdict", ""), str)
-                and isinstance(record.get("trigger_key", ""), str) and isinstance(record.get("shape", ""), str) and _whole(record.get("count")) and record["count"] >= 1 and _whole(record.get("step_count"))
+                and isinstance(record.get("trigger_key", ""), str) and isinstance(record.get("shape", ""), str)
+                and isinstance(record.get("why", ""), str) and isinstance(record.get("started_by", ""), str)
+                and _valid_requirements(record.get("requirements", [])) and _whole(record.get("count")) and record["count"] >= 1 and _whole(record.get("step_count"))
                 and isinstance(record.get("conditions"), list) and len(record["conditions"]) <= MAX_CONDITION_NODES + 1
                 and all(isinstance(c, dict) for c in record["conditions"])
                 and isinstance(record.get("steps"), list) and len(record["steps"]) <= MAX_STEPS
@@ -104,6 +106,13 @@ def _valid_record(record) -> bool:
                 and _aware_time(record["first_when"]) and _aware_time(record["last_when"]))
     except (ValueError, TypeError):
         return False
+
+
+def _valid_requirements(value) -> bool:
+    """The plain-words list of a record: absent (a record from before it was made) or a bounded list of lines."""
+    return isinstance(value, list) and len(value) <= 40 and all(
+        isinstance(r, dict) and isinstance(r.get("text"), str) and isinstance(r.get("found"), str)
+        and r.get("met") in ("yes", "no", "unknown") and _whole(r.get("depth")) for r in value)
 
 
 def _valid_version(value) -> bool:

@@ -141,11 +141,13 @@ def _value(item: dict, world) -> dict:
         label = f"device {_ref(item['device'])} state {item['state']} {op} {target!r}"
         read, is_text = (lambda: world.read_device_state(item["device"]["id"], item["state"])), False
         kind, subject = "device", f"{_ref(item['device'])} state {item['state']}"
+        names = {"name": item["device"]["name"], "state": item["state"]}
     else:
         label = f"variable {_ref(item['variable'])} {op} {target!r}"
         read, is_text = (lambda: world.read_variable(item["variable"]["id"])), True
         kind, subject = "variable", f"variable {_ref(item['variable'])}"
-    node = {"kind": kind, "detail": label, "subject": subject, "op": op, "target": plain(target)}
+        names = {"name": item["variable"]["name"]}
+    node = {"kind": kind, "detail": label, "subject": subject, "op": op, "target": plain(target), **names}
     try:
         value = read()
     except Exception as exc:  # recorded in the trace as the reason; the item is unknown, not false
@@ -175,15 +177,19 @@ def _calendar(value: dict, now: datetime, due: Optional[date]) -> dict:
     if due:
         shown += f" [judged on {due.isoformat()}, the date this time was due; handled {now.isoformat()}]"
     return {"kind": "calendar", "detail": f"calendar {shown}", "verdict": TRUE if all(ok for _, ok in parts) else FALSE,
-            "observed": f"{DAY_NAMES[day.weekday()]} {day.isoformat()}"}
+            "observed": f"{DAY_NAMES[day.weekday()]} {day.isoformat()}", "calendar": plain(value),
+            "parts": [{"name": name, "ok": ok} for name, ok in parts], "date": day.isoformat(),
+            "weekday": DAY_NAMES[day.weekday()]}
 
 
 def _sun(want: str, world, now: datetime) -> dict:
-    node = {"kind": "sun", "detail": f"sun is {want}"}
+    node = {"kind": "sun", "detail": f"sun is {want}", "want": want}
     try:
         sunrise, sunset = world.sun_times(now.date())
         up = sunrise <= now < sunset
+        node["observed"] = "before sunrise" if now < sunrise else "after sunset" if now >= sunset else "daytime"
     except Exception as exc:  # unreadable, or a value that cannot be compared with `now`
+        node.pop("observed", None)
         node.update(verdict=UNKNOWN, reason=f"cannot read sun times: {reason_of(exc)}")
         return node
     node["verdict"] = TRUE if up == (want == "up") else FALSE
@@ -285,7 +291,8 @@ def _window(item: dict, world, now: datetime) -> dict:
     by today's sun times) pairs each `after` with the next day's `before`. A same-day pair whose `after` is not
     before its `before` is that day's empty window. With one end, the occurrence that falls on today decides.
     """
-    node = {"kind": "window", "detail": " ".join(f"{k} {item[k]}" for k in ("after", "before") if k in item)}
+    node = {"kind": "window", "detail": " ".join(f"{k} {item[k]}" for k in ("after", "before") if k in item),
+            "observed": now.strftime("%H:%M"), **{k: item[k] for k in ("after", "before") if k in item}}
     after_tod = parse_time(item["after"]) if "after" in item else None
     before_tod = parse_time(item["before"]) if "before" in item else None
     if after_tod and before_tod:

@@ -195,38 +195,55 @@ def test_a_refresh_that_shows_the_new_status_answers_a_press_even_while_it_is_in
 
 
 def runs_view(html):
-    return html[html.index("  function checksTree"):html.index("  function historyView")]
+    return html[html.index("  function requirementsList"):html.index("  function historyView")]
 
 
-def test_each_card_leads_with_the_verdict_and_the_checks_are_behind_a_real_closed_toggle(html):
+def test_a_card_says_why_what_it_did_and_lists_its_checks_directly(html):
     view = runs_view(html)
-    assert 'el("details", "checks")' in view and 'el("summary", null, "Show each check")' in view
-    assert "d.open = openChecks[r.id] === true" in view  # closed unless the person opened it
-    assert view.index("r.verdict") < view.index("li.appendChild(checksToggle(r))") and 'el("p", "vd c-"' in view
-    assert 'row("Fired by", text(r.trigger))' in view  # every card has its own
+    assert '"Why: " + r.why' in view and '"Started by: "' in view and "Fired by" not in html
+    assert view.index('"Why: "') < view.index('el("p", "sub", "Did")') < view.index('el("p", "sub", "Checks")')
+    assert 'STARTED_OUTCOMES.indexOf(r.outcome) >= 0 && r.steps' in view  # a card that did not start has no steps list
+    assert "r.requirements && r.requirements.length" in view  # a file from before has none: no checks list
+    assert "<details" not in html and "<summary" not in html and "openChecks" not in html and "checksTree" not in html
 
 
-def test_a_false_inside_the_tree_is_neutral_and_unknown_is_distinct(html):
-    assert '"n-" + c.verdict' in html
+def test_the_marks_are_text_with_labels_and_the_checks_never_say_true_or_false(html):
+    assert 'var MARKS = { yes: ["✓", "Met"], no: ["✗", "Not met"], unknown: ["?", "Could not be checked"] }' in html
+    view = runs_view(html)
+    assert 'mk.setAttribute("aria-label", mark[1])' in view and 'setAttribute("role", "img")' in view
+    assert "q.text" in view and "q.found" in view and "c.verdict" not in html
     css = html[:html.index("</style>")]
-    assert re.search(r"\.n-true,\.n-false \{ color:var\(--text\)", css) and ".n-unknown { color:var(--waiting)" in css
-    assert ".v-false" not in css and ".v-true" not in css  # no per-node red and green any more
-    assert ".vd.c-passed { color:var(--on)" in css and ".vd.c-stopped { color:var(--problem)" in css
-    assert "Inside a \\\"not\\\", a false check is one that let the rule go on." in html
+    assert ".mk-yes { color:var(--on)" in css and ".mk-no { color:var(--waiting)" in css  # a not-met need is amber
+    assert "True and false describe" not in html and "Show each check" not in html
+
+
+def test_did_not_run_is_a_neutral_label_and_red_is_for_failures(html):
+    assert 'PILL_BY_OUTCOME = { conditions_false: "Did not run", missed: "Missed" }' in html
+    css = html[:html.index("</style>")]
+    assert ".pill.k-nothing { color:var(--off); }" in css
+    assert ".why {" in css and "color:var(--problem)" not in css[css.index(".why {"):css.index(".why {") + 80]
+    assert ".st-failed { color:var(--problem)" in css
+
+
+def test_the_time_line_says_one_two_or_many_runs_and_never_that_the_spacing_is_unknown(html):
+    line = html[html.index("function timeLine"):html.index("function runCount")]
+    assert 'a + " and " + b' in line and 'row.count + " runs between "' in line
+    assert "row.close_together === true" in line and "each less than " in line and "after the one before" in line
+    assert "Details are from the latest run." in html
+    assert "how far apart each was is not known" not in html and "the values shown are from the latest" not in html
+    assert 'whenSeconds(row.first_when)' in line and 'whenSeconds(row.when)' in line
 
 
 def test_the_tab_and_the_heading_count_the_same_runs_and_say_what_they_count(html):
     assert '"Runs (" + runCount(rule) + ")"' in html and "function runsHeading" in html
-    heading = html[html.index("function runsHeading"):html.index("function mergedLine")]
+    heading = html[html.index("function runsHeading"):html.index("function filterOf")]
     assert 'plural(n, "run", "runs")' in heading and '" in " + plural(rows, "row", "rows")' in heading
     assert '", newest first"' in heading
     assert "(rule.runs_total ||" not in html  # the tab no longer shows the all-time total beside a shorter list
     assert '"See all runs (" + runCount(rule) + ") ›"' in html
 
 
-def test_a_merged_card_says_how_far_apart_only_when_the_data_promises_it(html):
-    merged = html[html.index("function mergedLine"):html.index("function filterOf")]
-    assert 'r.close_together === true' in merged and "less than " in merged and "is not known" in merged
+def test_the_merge_window_is_named_on_the_page(html):
     assert "var MERGE_MINUTES = 15" in html
 
 
@@ -246,12 +263,13 @@ def test_a_version_two_file_is_still_drawn_and_a_newer_one_says_so(html):
     assert 'typeof parsed.version === "number" && parsed.version > SUPPORTED_VERSION' in html
     assert "which this page does not understand; update the page" in html and "the data file is newer than this page" in html
     view = runs_view(html)
-    assert "if (r.verdict)" in view and 'el("p", "s", r.text)' in view  # a row with no verdict leads with its words
+    assert "if (r.why)" in view and 'startedBy(r)' in view  # a row from before has its stored sentence as its why
+    assert "return row.started_by || row.trigger" in html  # and its trigger text where there is no started_by
 
 
 def test_malformed_run_rows_are_dropped_and_counted_and_the_page_keeps_its_rules(html):
     norm = html[html.index("function normalise"):html.index("// -- loading")]
-    assert 'typeof x.id === "string"' in norm and "skipped++" in norm and "x.conditions = onlyObjects(x.conditions)" in norm
+    assert 'typeof x.id === "string"' in norm and "skipped++" in norm and "x.requirements = onlyObjects(x.requirements)" in norm
     assert "dropped = skipped" in norm
     load = html[html.index("function load()"):html.index('document.addEventListener("visibilitychange"')]
     assert ".then(done, done)" in load and "schedule(POLL_MS)" in load
@@ -261,20 +279,17 @@ def test_malformed_run_rows_are_dropped_and_counted_and_the_page_keeps_its_rules
 def test_the_new_row_keys_are_in_the_sample_and_the_page_reads_only_keys_the_data_has(html):
     doc = build_sample()
     row = doc["rules"][0]["runs"][0] if doc["rules"][0]["runs"] else doc["recent"][0]
-    for key in ("verdict", "checks", "close_together", "count", "first_when", "when", "id"):
+    for key in ("verdict", "why", "requirements", "started_by", "checks", "close_together", "count", "first_when", "when",
+                "id"):
         assert key in row, key
     used = set(re.findall(r"\br\.([a-z_]+)", runs_view(html)))
-    assert used <= set(row) | {"conditions", "steps"}, used - set(row)
-    assert all("reading" in c for r in doc["recent"] for c in r["conditions"])
+    assert used <= set(row) | {"steps"}, used - set(row)
 
 
 def test_a_run_card_shows_its_time_to_the_second_and_other_times_stay_to_the_minute(html):
     exact = html[html.index("function whenSeconds"):html.index("function whenLong")]
     assert 'second: "2-digit"' in exact and "dayDiff(d) === 0" in exact and "dateWord(d)" in exact
-    card = html[html.index("function runCard"):html.index("function filterBar")]
-    assert 'el("span", "when", runWhenExact(r))' in card and "runWhen(r)" not in card
-    both = html[html.index("function runWhenExact"):html.index("function runCount")]
-    assert "whenSeconds(row.first_when)" in both and "whenSeconds(row.when)" in both
+    assert 'el("span", "when", timeLine(r))' in html[html.index("function runCard"):html.index("function filterBar")]
     assert 'second: "2-digit"' not in html.replace(exact, "")  # the status line, list, History and clock are unchanged
 
 
@@ -283,12 +298,6 @@ def test_every_row_falls_under_exactly_one_filter_so_the_counts_add_up_to_all(ht
     assert '"acted"' in func and '"nothing"' in func and '"failed"' in func and ': "other"' in func
     assert 'return ""' not in func and 'ran' in func  # nothing is left without a filter
     assert "r.outcome !== \"missed\"" in html  # the "of the total" hint counts firings, and a missed report is not one
-
-
-def test_a_merged_card_says_its_values_are_the_latest(html):
-    merged = html[html.index("function mergedLine"):html.index("function filterOf")]
-    assert "the values shown are from the latest" in merged
-    assert merged.count("the values shown are from the latest") == 1 and merged.count("+ latest") == 2  # both wordings
 
 
 def test_a_row_with_no_usable_count_or_a_verdict_that_is_not_text_is_dropped_and_counted_not_repaired(html):

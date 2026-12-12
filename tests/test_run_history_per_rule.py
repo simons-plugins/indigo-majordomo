@@ -174,7 +174,7 @@ def test_a_file_cannot_make_the_history_unbounded(tmp_path, monkeypatch):
 
 def v1_record(rule="r", count=1, first="2026-12-07T08:00:00+00:00", last="2026-12-07T08:30:00+00:00", outcome="ran"):
     rec = compact_trace(at(rule, outcome, day(8, 0)).to_dict(), rule.upper(), None, first)
-    for key in ("verdict", "trigger_key", "shape"):  # a version 1 file has none of these
+    for key in ("verdict", "trigger_key", "shape", "why", "requirements", "started_by"):  # an old record has none of these
         rec.pop(key, None)
     rec.update(count=count, first_when=first, last_when=last)
     return rec

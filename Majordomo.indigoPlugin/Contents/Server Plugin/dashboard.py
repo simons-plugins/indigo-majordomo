@@ -19,6 +19,7 @@ from typing import Optional
 
 from automation_devices import RUN_OUTCOMES
 from check_verdict import reading_text, unrecorded_verdict, verdict_for
+from check_words import clean, explain_checks, started_by
 from dashboard_detail import NO_STORE, DashboardVersions, other_rules, pending_unavailable, redact_spec
 from describe import describe_condition, describe_step, describe_when, lead, summarise
 
@@ -177,6 +178,7 @@ def compact_trace(trace: dict, name: str, spec: Optional[dict] = None, when: Opt
     record without it says "version not recorded", never a guess). `when` is the run's time as text with a UTC offset, taken from an aware clock by the caller (a naive local
     time is ambiguous in the hour a clock change repeats); without it the trace's own naive time is read as local."""
     when = when or aware(datetime.fromisoformat(trace["when"]))
+    why, requirements = explain_checks(str(trace["outcome"]), trace.get("conditions"))
     record = {
         "rule_id": str(trace["automation_id"]), "rule_name": _clip(name or trace["automation_id"]),
         "outcome": str(trace["outcome"]), "count": 1, "first_when": when, "last_when": when,
@@ -184,6 +186,7 @@ def compact_trace(trace: dict, name: str, spec: Optional[dict] = None, when: Opt
         "conditions": flatten_conditions(trace.get("conditions")), "steps": compact_steps(trace.get("steps")),
         "verdict": _clip(verdict_for(str(trace["outcome"]), trace.get("conditions")), MAX_VERDICT),
         "trigger_key": _trigger_key(trace.get("fired_by") or {}, spec), "shape": check_shape(trace.get("conditions")),
+        "why": why, "requirements": requirements, "started_by": started_by(trace.get("fired_by") or {}, spec),
         "step_count": len(trace.get("steps") or []),
     }
     if version is not None:
@@ -346,6 +349,9 @@ def make_row(record: dict, row_id: Optional[str] = None) -> dict:
     if record["outcome"] == "missed":  # a missed firing that may well have run is not a warning
         kind = "attention" if (record.get("missed") or {}).get("kind") == "stopped" else "nothing"
     verdict = record.get("verdict") if isinstance(record.get("verdict"), str) else unrecorded_verdict(record["outcome"])
+    # A record written before the plain words were made shows its stored sentence as the reason, cleaned of anything in
+    # square brackets, and no list of requirements.
+    why = record["why"] if isinstance(record.get("why"), str) else clean(verdict, MAX_VERDICT)
     return {
         "id": row_id or _base_id(record),
         "rule_id": record["rule_id"], "rule_name": record["rule_name"], "outcome": record["outcome"],
@@ -353,7 +359,9 @@ def make_row(record: dict, row_id: Optional[str] = None) -> dict:
         "when": record["last_when"], "first_when": record["first_when"], "count": record["count"],
         "trigger": record["trigger"], "conditions": record["conditions"], "steps": record["steps"],
         "detail": record["detail"], "version": record.get("spec_version") or 0,  # 0: the version is not recorded
-        "verdict": verdict,
+        "verdict": verdict, "why": why,
+        "requirements": record["requirements"] if isinstance(record.get("requirements"), list) else [],
+        "started_by": record["started_by"] if isinstance(record.get("started_by"), str) else "",
         "checks": checks_of(record, verdict),
         "close_together": not record.get("loose"),  # True: every run in a counted row came within MERGE_WITHIN of the last
     }
