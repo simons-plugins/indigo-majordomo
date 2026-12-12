@@ -1,0 +1,907 @@
+{
+ "example:coffee-tank-low.json": {
+  "lead": "When Lelit Bianca monitor tankPercentUsed reaches 70 or more, it will send a notification.",
+  "problems": [],
+  "requirements": [],
+  "sentence": "Passed: it had no conditions",
+  "summary": "When Lelit Bianca monitor tankPercentUsed reaches 70 or more: send a notification.",
+  "tree": {
+   "children": [],
+   "detail": "no conditions",
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "it has no checks."
+ },
+ "example:coffee-tank-refilled.json": {
+  "lead": "When Lelit Bianca monitor pumpSecondsSinceRefill becomes 0, it will send a notification.",
+  "problems": [],
+  "requirements": [],
+  "sentence": "Passed: it had no conditions",
+  "summary": "When Lelit Bianca monitor pumpSecondsSinceRefill becomes 0: send a notification.",
+  "tree": {
+   "children": [],
+   "detail": "no conditions",
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "it has no checks."
+ },
+ "example:dehumidifier-tank-full.json": {
+  "lead": "When Meaco dehumidifier tankFull becomes true, it will send a notification.",
+  "problems": [],
+  "requirements": [],
+  "sentence": "Passed: it had no conditions",
+  "summary": "When Meaco dehumidifier tankFull becomes true: send a notification.",
+  "tree": {
+   "children": [],
+   "detail": "no conditions",
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "it has no checks."
+ },
+ "example:freezer-too-warm.json": {
+  "lead": "When Garage freezer sensor temperature goes above -12 for 30m, it will write to the log, send a notification and run action group Freezer alarm.",
+  "problems": [],
+  "requirements": [],
+  "sentence": "Passed: it had no conditions",
+  "summary": "When Garage freezer sensor temperature goes above -12 for 30m: write to the log, send a notification and run action group Freezer alarm.",
+  "tree": {
+   "children": [],
+   "detail": "no conditions",
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "it has no checks."
+ },
+ "example:porch-light-evening.json": {
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "",
+    "met": "no",
+    "text": "At least one of these must be true:"
+   },
+   {
+    "depth": 1,
+    "found": "It was home.",
+    "met": "no",
+    "text": "anyone_home is true."
+   },
+   {
+    "depth": 1,
+    "found": "It was home.",
+    "met": "no",
+    "text": "guests_staying is true."
+   },
+   {
+    "depth": 0,
+    "found": "It was home.",
+    "met": "yes",
+    "text": "holiday_mode must not be true."
+   }
+  ],
+  "sentence": "Stopped at: variable anyone_home (1300000005) was 'home', not 'true'; variable guests_staying (1300000009) was 'home', not 'true'",
+  "tree": {
+   "children": [
+    {
+     "children": [
+      {
+       "detail": "variable anyone_home (1300000005) equals 'true'",
+       "kind": "variable",
+       "name": "anyone_home",
+       "observed": "home",
+       "op": "equals",
+       "subject": "variable anyone_home (1300000005)",
+       "target": "true",
+       "verdict": "false"
+      },
+      {
+       "detail": "variable guests_staying (1300000009) equals 'true'",
+       "kind": "variable",
+       "name": "guests_staying",
+       "observed": "home",
+       "op": "equals",
+       "subject": "variable guests_staying (1300000009)",
+       "target": "true",
+       "verdict": "false"
+      }
+     ],
+     "kind": "any",
+     "verdict": "false"
+    },
+    {
+     "children": [
+      {
+       "detail": "variable holiday_mode (1300000010) equals 'true'",
+       "kind": "variable",
+       "name": "holiday_mode",
+       "observed": "home",
+       "op": "equals",
+       "subject": "variable holiday_mode (1300000010)",
+       "target": "true",
+       "verdict": "false"
+      }
+     ],
+     "kind": "not",
+     "verdict": "true"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "none of these were met: anyone_home was home, and it must be true; guests_staying was home, and it must be true."
+ },
+ "example:weekday-morning-lights-off.json": {
+  "lead": "At 09:00 on weekdays, it will turn off Hall light.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was Saturday.",
+    "met": "no",
+    "text": "Must be a weekday."
+   }
+  ],
+  "sentence": "Stopped at: calendar weekday [\"weekdays\"]: no (false)",
+  "summary": "At 09:00 on weekdays: turn off Hall light.",
+  "tree": {
+   "children": [
+    {
+     "calendar": {
+      "weekday": [
+       "weekdays"
+      ]
+     },
+     "date": "2026-12-12",
+     "detail": "calendar weekday [\"weekdays\"]: no",
+     "due": false,
+     "handled": "2026-12-12",
+     "kind": "calendar",
+     "observed": "sat 2026-12-12",
+     "parts": [
+      {
+       "name": "weekday",
+       "ok": false
+      }
+     ],
+     "verdict": "false",
+     "weekday": "sat"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "it only runs on weekdays, and it was Saturday."
+ },
+ "example:window-open-heating-down.json": {
+  "lead": "When Study window onOffState becomes true for 5m, if Study radiator heatSetpoint is above 12 and variable heating_season is 'true', it will set the heat setpoint of Study radiator to 12 and send a notification.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "could not be read: KeyError: 'heatSetpoint'.",
+    "met": "unknown",
+    "text": "Study radiator heatSetpoint must be above 12."
+   },
+   {
+    "depth": 0,
+    "found": "It was home.",
+    "met": "no",
+    "text": "heating_season must be true."
+   }
+  ],
+  "sentence": "Stopped at: variable heating_season (1300000004) was 'home', not 'true'",
+  "summary": "When Study window onOffState becomes true for 5m, if Study radiator heatSetpoint is above 12 and variable heating_season is '...: set the heat setpoint of Study radiator to 12 and send a notification.",
+  "tree": {
+   "children": [
+    {
+     "detail": "device Study radiator (1300000003) state heatSetpoint above 12",
+     "kind": "device",
+     "name": "Study radiator",
+     "op": "above",
+     "reason": "cannot read: KeyError: 'heatSetpoint'",
+     "state": "heatSetpoint",
+     "subject": "Study radiator (1300000003) state heatSetpoint",
+     "target": 12,
+     "verdict": "unknown"
+    },
+    {
+     "detail": "variable heating_season (1300000004) equals 'true'",
+     "kind": "variable",
+     "name": "heating_season",
+     "observed": "home",
+     "op": "equals",
+     "subject": "variable heating_season (1300000004)",
+     "target": "true",
+     "verdict": "false"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "heating_season was home, and it must be true."
+ },
+ "table:all": {
+  "lead": "At 20:30 or at 22:00, if (Dishwasher Connect operationState is 'Run' and variable houseMode is 'away'), it will turn on Lamp.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was Ready.",
+    "met": "no",
+    "text": "Dishwasher Connect operationState must be Run."
+   },
+   {
+    "depth": 0,
+    "found": "It was home.",
+    "met": "no",
+    "text": "houseMode must be away."
+   }
+  ],
+  "sentence": "Stopped at: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
+  "summary": "At 20:30 or at 22:00, if (Dishwasher Connect operationState is 'Run' and variable houseMode is 'away'): turn on Lamp.",
+  "tree": {
+   "children": [
+    {
+     "children": [
+      {
+       "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Run'",
+       "kind": "device",
+       "name": "Dishwasher Connect",
+       "observed": "Ready",
+       "op": "equals",
+       "state": "operationState",
+       "subject": "Dishwasher Connect (1717661374) state operationState",
+       "target": "Run",
+       "verdict": "false"
+      },
+      {
+       "detail": "variable houseMode (4400) equals 'away'",
+       "kind": "variable",
+       "name": "houseMode",
+       "observed": "home",
+       "op": "equals",
+       "subject": "variable houseMode (4400)",
+       "target": "away",
+       "verdict": "false"
+      }
+     ],
+     "kind": "all",
+     "verdict": "false"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "Dishwasher Connect was Ready, and it must be Run."
+ },
+ "table:any": {
+  "lead": "At 20:30 or at 22:00, if (Dishwasher Connect operationState is 'Run' or Dishwasher Connect operationState is 'Pause'), it will turn on Lamp.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "",
+    "met": "no",
+    "text": "At least one of these must be true:"
+   },
+   {
+    "depth": 1,
+    "found": "It was Ready.",
+    "met": "no",
+    "text": "Dishwasher Connect operationState is Run."
+   },
+   {
+    "depth": 1,
+    "found": "It was Ready.",
+    "met": "no",
+    "text": "Dishwasher Connect operationState is Pause."
+   }
+  ],
+  "sentence": "Stopped at: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run' or 'Pause'",
+  "summary": "At 20:30 or at 22:00, if (Dishwasher Connect operationState is 'Run' or Dishwasher Connect operationState is 'Pause'): turn on Lamp.",
+  "tree": {
+   "children": [
+    {
+     "children": [
+      {
+       "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Run'",
+       "kind": "device",
+       "name": "Dishwasher Connect",
+       "observed": "Ready",
+       "op": "equals",
+       "state": "operationState",
+       "subject": "Dishwasher Connect (1717661374) state operationState",
+       "target": "Run",
+       "verdict": "false"
+      },
+      {
+       "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Pause'",
+       "kind": "device",
+       "name": "Dishwasher Connect",
+       "observed": "Ready",
+       "op": "equals",
+       "state": "operationState",
+       "subject": "Dishwasher Connect (1717661374) state operationState",
+       "target": "Pause",
+       "verdict": "false"
+      }
+     ],
+     "kind": "any",
+     "verdict": "false"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "none of these were met: Dishwasher Connect was Ready, and it must be Run; Dishwasher Connect was Ready, and it must be Pause."
+ },
+ "table:calendar": {
+  "lead": "At 20:30 or at 22:00, only on weekends, it will turn on Lamp.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was Saturday.",
+    "met": "yes",
+    "text": "Must be Saturday or Sunday."
+   }
+  ],
+  "sentence": "Passed: calendar weekday [\"weekends\"]: yes",
+  "summary": "At 20:30 or at 22:00, only on weekends: turn on Lamp.",
+  "tree": {
+   "children": [
+    {
+     "calendar": {
+      "weekday": [
+       "weekends"
+      ]
+     },
+     "date": "2026-12-12",
+     "detail": "calendar weekday [\"weekends\"]: yes",
+     "due": false,
+     "handled": "2026-12-12",
+     "kind": "calendar",
+     "observed": "sat 2026-12-12",
+     "parts": [
+      {
+       "name": "weekday",
+       "ok": true
+      }
+     ],
+     "verdict": "true",
+     "weekday": "sat"
+    }
+   ],
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "it was Saturday."
+ },
+ "table:equals": {
+  "lead": "At 20:30 or at 22:00, if Dishwasher Connect operationState is 'Run', it will turn on Lamp.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was Ready.",
+    "met": "no",
+    "text": "Dishwasher Connect operationState must be Run."
+   }
+  ],
+  "sentence": "Stopped at: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
+  "summary": "At 20:30 or at 22:00, if Dishwasher Connect operationState is 'Run': turn on Lamp.",
+  "tree": {
+   "children": [
+    {
+     "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Run'",
+     "kind": "device",
+     "name": "Dishwasher Connect",
+     "observed": "Ready",
+     "op": "equals",
+     "state": "operationState",
+     "subject": "Dishwasher Connect (1717661374) state operationState",
+     "target": "Run",
+     "verdict": "false"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "Dishwasher Connect was Ready, and it must be Run."
+ },
+ "table:mixed": {
+  "lead": "At 20:30 or at 22:00, only on weekdays, if the sun is up and Dishwasher Connect operationState is 'Ready' and (variable houseMode is 'home' or it is after 17:00), it will turn on Lamp.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was Saturday.",
+    "met": "no",
+    "text": "Must be a weekday."
+   },
+   {
+    "depth": 0,
+    "found": "It was daytime.",
+    "met": "yes",
+    "text": "The sun must be up."
+   },
+   {
+    "depth": 0,
+    "found": "It was Ready.",
+    "met": "yes",
+    "text": "Dishwasher Connect operationState must be Ready."
+   },
+   {
+    "depth": 0,
+    "found": "",
+    "met": "yes",
+    "text": "At least one of these must be true:"
+   },
+   {
+    "depth": 1,
+    "found": "It was home.",
+    "met": "yes",
+    "text": "houseMode is home."
+   },
+   {
+    "depth": 1,
+    "found": "It was 09:00.",
+    "met": "no",
+    "text": "The time is after 17:00."
+   }
+  ],
+  "sentence": "Stopped at: calendar weekday [\"weekdays\"]: no (false)",
+  "summary": "At 20:30 or at 22:00, only on weekdays, if the sun is up and Dishwasher Connect operationState is 'Ready' and (variable houseMode is 'home' or it is after 17:00): turn on Lamp.",
+  "tree": {
+   "children": [
+    {
+     "calendar": {
+      "weekday": [
+       "weekdays"
+      ]
+     },
+     "date": "2026-12-12",
+     "detail": "calendar weekday [\"weekdays\"]: no",
+     "due": false,
+     "handled": "2026-12-12",
+     "kind": "calendar",
+     "observed": "sat 2026-12-12",
+     "parts": [
+      {
+       "name": "weekday",
+       "ok": false
+      }
+     ],
+     "verdict": "false",
+     "weekday": "sat"
+    },
+    {
+     "detail": "sun is up",
+     "kind": "sun",
+     "observed": "daytime",
+     "verdict": "true",
+     "want": "up"
+    },
+    {
+     "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Ready'",
+     "kind": "device",
+     "name": "Dishwasher Connect",
+     "observed": "Ready",
+     "op": "equals",
+     "state": "operationState",
+     "subject": "Dishwasher Connect (1717661374) state operationState",
+     "target": "Ready",
+     "verdict": "true"
+    },
+    {
+     "children": [
+      {
+       "detail": "variable houseMode (4400) equals 'home'",
+       "kind": "variable",
+       "name": "houseMode",
+       "observed": "home",
+       "op": "equals",
+       "subject": "variable houseMode (4400)",
+       "target": "home",
+       "verdict": "true"
+      },
+      {
+       "after": "17:00",
+       "detail": "after 17:00",
+       "kind": "window",
+       "observed": "09:00",
+       "verdict": "false"
+      }
+     ],
+     "kind": "any",
+     "verdict": "true"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "it only runs on weekdays, and it was Saturday."
+ },
+ "table:none": {
+  "lead": "At 20:30 or at 22:00, it will turn on Lamp.",
+  "problems": [],
+  "requirements": [],
+  "sentence": "Passed: it had no conditions",
+  "summary": "At 20:30 or at 22:00: turn on Lamp.",
+  "tree": {
+   "children": [],
+   "detail": "no conditions",
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "it has no checks."
+ },
+ "table:not": {
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was Ready.",
+    "met": "yes",
+    "text": "Dishwasher Connect operationState must not be Run."
+   }
+  ],
+  "sentence": "Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
+  "tree": {
+   "children": [
+    {
+     "children": [
+      {
+       "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Run'",
+       "kind": "device",
+       "name": "Dishwasher Connect",
+       "observed": "Ready",
+       "op": "equals",
+       "state": "operationState",
+       "subject": "Dishwasher Connect (1717661374) state operationState",
+       "target": "Run",
+       "verdict": "false"
+      }
+     ],
+     "kind": "not",
+     "verdict": "true"
+    }
+   ],
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "Dishwasher Connect was Ready."
+ },
+ "table:not_all": {
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "",
+    "met": "yes",
+    "text": "At least one of these must be true:"
+   },
+   {
+    "depth": 1,
+    "found": "It was Ready.",
+    "met": "yes",
+    "text": "Dishwasher Connect operationState is not Run."
+   },
+   {
+    "depth": 1,
+    "found": "It was home.",
+    "met": "yes",
+    "text": "houseMode is not away."
+   }
+  ],
+  "sentence": "Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
+  "tree": {
+   "children": [
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Run'",
+         "kind": "device",
+         "name": "Dishwasher Connect",
+         "observed": "Ready",
+         "op": "equals",
+         "state": "operationState",
+         "subject": "Dishwasher Connect (1717661374) state operationState",
+         "target": "Run",
+         "verdict": "false"
+        },
+        {
+         "detail": "variable houseMode (4400) equals 'away'",
+         "kind": "variable",
+         "name": "houseMode",
+         "observed": "home",
+         "op": "equals",
+         "subject": "variable houseMode (4400)",
+         "target": "away",
+         "verdict": "false"
+        }
+       ],
+       "kind": "all",
+       "verdict": "false"
+      }
+     ],
+     "kind": "not",
+     "verdict": "true"
+    }
+   ],
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "Dishwasher Connect was Ready."
+ },
+ "table:not_any": {
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was Ready.",
+    "met": "yes",
+    "text": "Dishwasher Connect operationState must not be Run, Pause or Finished."
+   }
+  ],
+  "sentence": "Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run', 'Pause' or 'Finished'",
+  "tree": {
+   "children": [
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Run'",
+         "kind": "device",
+         "name": "Dishwasher Connect",
+         "observed": "Ready",
+         "op": "equals",
+         "state": "operationState",
+         "subject": "Dishwasher Connect (1717661374) state operationState",
+         "target": "Run",
+         "verdict": "false"
+        },
+        {
+         "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Pause'",
+         "kind": "device",
+         "name": "Dishwasher Connect",
+         "observed": "Ready",
+         "op": "equals",
+         "state": "operationState",
+         "subject": "Dishwasher Connect (1717661374) state operationState",
+         "target": "Pause",
+         "verdict": "false"
+        },
+        {
+         "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Finished'",
+         "kind": "device",
+         "name": "Dishwasher Connect",
+         "observed": "Ready",
+         "op": "equals",
+         "state": "operationState",
+         "subject": "Dishwasher Connect (1717661374) state operationState",
+         "target": "Finished",
+         "verdict": "false"
+        }
+       ],
+       "kind": "any",
+       "verdict": "false"
+      }
+     ],
+     "kind": "not",
+     "verdict": "true"
+    }
+   ],
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "Dishwasher Connect was Ready."
+ },
+ "table:not_not": {
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was Ready.",
+    "met": "no",
+    "text": "Dishwasher Connect operationState must be Run."
+   }
+  ],
+  "sentence": "Stopped at: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
+  "tree": {
+   "children": [
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "detail": "device Dishwasher Connect (1717661374) state operationState equals 'Run'",
+         "kind": "device",
+         "name": "Dishwasher Connect",
+         "observed": "Ready",
+         "op": "equals",
+         "state": "operationState",
+         "subject": "Dishwasher Connect (1717661374) state operationState",
+         "target": "Run",
+         "verdict": "false"
+        }
+       ],
+       "kind": "not",
+       "verdict": "true"
+      }
+     ],
+     "kind": "not",
+     "verdict": "false"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "Dishwasher Connect was Ready, and it must be Run."
+ },
+ "table:numbers": {
+  "lead": "At 20:30 or at 22:00, if Dishwasher Connect power is above 5 and Dishwasher Connect power is at most 9, it will turn on Lamp.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was 7.",
+    "met": "yes",
+    "text": "Dishwasher Connect power must be above 5."
+   },
+   {
+    "depth": 0,
+    "found": "It was 7.",
+    "met": "yes",
+    "text": "Dishwasher Connect power must be at most 9."
+   }
+  ],
+  "sentence": "Passed: Dishwasher Connect (1717661374) state power was 7, above 5; Dishwasher Connect (1717661374) state power was 7, at most 9",
+  "summary": "At 20:30 or at 22:00, if Dishwasher Connect power is above 5 and Dishwasher Connect power is at most 9: turn on Lamp.",
+  "tree": {
+   "children": [
+    {
+     "detail": "device Dishwasher Connect (1717661374) state power above 5",
+     "kind": "device",
+     "name": "Dishwasher Connect",
+     "observed": 7,
+     "op": "above",
+     "state": "power",
+     "subject": "Dishwasher Connect (1717661374) state power",
+     "target": 5,
+     "verdict": "true"
+    },
+    {
+     "detail": "device Dishwasher Connect (1717661374) state power at_most 9",
+     "kind": "device",
+     "name": "Dishwasher Connect",
+     "observed": 7,
+     "op": "at_most",
+     "state": "power",
+     "subject": "Dishwasher Connect (1717661374) state power",
+     "target": 9,
+     "verdict": "true"
+    }
+   ],
+   "kind": "all",
+   "verdict": "true"
+  },
+  "verdict": "true",
+  "why": "Dishwasher Connect was 7 and Dishwasher Connect was 7."
+ },
+ "table:sun": {
+  "lead": "At 20:30 or at 22:00, if the sun is down, it will turn on Lamp.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was daytime.",
+    "met": "no",
+    "text": "The sun must be down."
+   }
+  ],
+  "sentence": "Stopped at: sun is down (false)",
+  "summary": "At 20:30 or at 22:00, if the sun is down: turn on Lamp.",
+  "tree": {
+   "children": [
+    {
+     "detail": "sun is down",
+     "kind": "sun",
+     "observed": "daytime",
+     "verdict": "false",
+     "want": "down"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "it only runs while the sun is down, and it was daytime."
+ },
+ "table:variable": {
+  "lead": "At 20:30 or at 22:00, if variable houseMode is 'away', it will turn on Lamp.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was home.",
+    "met": "no",
+    "text": "houseMode must be away."
+   }
+  ],
+  "sentence": "Stopped at: variable houseMode (4400) was 'home', not 'away'",
+  "summary": "At 20:30 or at 22:00, if variable houseMode is 'away': turn on Lamp.",
+  "tree": {
+   "children": [
+    {
+     "detail": "variable houseMode (4400) equals 'away'",
+     "kind": "variable",
+     "name": "houseMode",
+     "observed": "home",
+     "op": "equals",
+     "subject": "variable houseMode (4400)",
+     "target": "away",
+     "verdict": "false"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "houseMode was home, and it must be away."
+ },
+ "table:window": {
+  "lead": "At 20:30 or at 22:00, if it is between 22:00 and 06:00, it will turn on Lamp.",
+  "problems": [],
+  "requirements": [
+   {
+    "depth": 0,
+    "found": "It was 09:00.",
+    "met": "no",
+    "text": "The time must be between 22:00 and 06:00."
+   }
+  ],
+  "sentence": "Stopped at: after 22:00 before 06:00 (false)",
+  "summary": "At 20:30 or at 22:00, if it is between 22:00 and 06:00: turn on Lamp.",
+  "tree": {
+   "children": [
+    {
+     "after": "22:00",
+     "before": "06:00",
+     "detail": "after 22:00 before 06:00",
+     "kind": "window",
+     "observed": "09:00",
+     "verdict": "false"
+    }
+   ],
+   "kind": "all",
+   "verdict": "false"
+  },
+  "verdict": "false",
+  "why": "it only runs between 22:00 and 06:00, and it was 09:00."
+ }
+}
