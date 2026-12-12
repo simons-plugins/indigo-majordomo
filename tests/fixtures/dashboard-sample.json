@@ -1902,7 +1902,7 @@
    "current_version_note": "The loaded text is not among the kept versions (it may not be saved yet).",
    "description": {
     "only_if": [
-     "not ((Dishwasher Connect operationState is 'Run' or Dishwasher Connect operationState is 'DelayedStart' or Dishwasher Connect operationState is 'Pause' or Dishwasher Connect operationState is 'Finish…"
+     "unless Dishwasher Connect operationState is 'Run', 'DelayedStart', 'Pause' or 'Finished'"
     ],
     "steps": [
      "run action sendPushNotification of plugin com.simons-plugins.domio"
@@ -1927,7 +1927,7 @@
     "result": "ok",
     "when": "2026-12-06T22:00:00+00:00"
    },
-   "lead": "At 20:30 or at 22:00, if not ((Dishwasher Connect operationState is 'Run' or Dishwasher Connect operationState is 'DelayedStart' or Dishwasher Connect operationState is 'Pause' or Dishwasher Connect operationState is 'Finished')), it will run action sendPushNotification of plugin com.simons-plugins.domio.",
+   "lead": "At 20:30 or at 22:00, unless Dishwasher Connect operationState is 'Run', 'DelayedStart', 'Pause' or 'Finished', it will run action sendPushNotification of plugin com.simons-plugins.domio.",
    "name": "Dishwasher done",
    "others": [],
    "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",
@@ -2028,7 +2028,7 @@
    "spec": "{\n  \"id\": \"dishwasher-done\",\n  \"name\": \"Dishwasher done\",\n  \"when\": [\n    {\n      \"time\": \"20:30\"\n    },\n    {\n      \"time\": \"22:00\"\n    }\n  ],\n  \"if\": [\n    {\n      \"not\": {\n        \"any\": [\n          {\n            \"device\": {\n              \"id\": 1717661374,\n              \"name\": \"Dishwasher Connect\"\n            },\n            \"state\": \"operationState\",\n            \"equals\": \"Run\"\n          },\n          {\n            \"device\": {\n              \"id\": 1717661374,\n              \"name\": \"Dishwasher Connect\"\n            },\n            \"state\": \"operationState\",\n            \"equals\": \"DelayedStart\"\n          },\n          {\n            \"device\": {\n              \"id\": 1717661374,\n              \"name\": \"Dishwasher Connect\"\n            },\n            \"state\": \"operationState\",\n            \"equals\": \"Pause\"\n          },\n          {\n            \"device\": {\n              \"id\": 1717661374,\n              \"name\": \"Dishwasher Connect\"\n            },\n            \"state\": \"operationState\",\n            \"equals\": \"Finished\"\n          }\n        ]\n      }\n    }\n  ],\n  \"then\": [\n    {\n      \"plugin_action\": {\n        \"plugin_id\": \"com.simons-plugins.domio\",\n        \"action_id\": \"sendPushNotification\"\n      }\n    }\n  ]\n}",
    "spec_note": "",
    "status": "on",
-   "summary": "At 20:30 or at 22:00, if not ((Dishwasher Connect operationState is 'Run' or Dishwasher Connect operationState is 'DelayedStart'...: run action sendPushNotification of plugin com.simons-plugins.domio.",
+   "summary": "At 20:30 or at 22:00, unless Dishwasher Connect operationState is 'Run', 'DelayedStart', 'Pause' or 'Finished': run action sendPushNotification of plugin com.simons-plugins.domio.",
    "tracked_since": "2026-12-05T09:00:00+00:00",
    "trigger_summary": "at 20:30 or at 22:00"
   },

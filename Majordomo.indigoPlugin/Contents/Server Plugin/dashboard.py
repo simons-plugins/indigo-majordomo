@@ -21,7 +21,7 @@ from automation_devices import RUN_OUTCOMES
 from check_verdict import reading_text, unrecorded_verdict, verdict_for
 from check_words import explain_checks, started_by, strip_judged
 from dashboard_detail import NO_STORE, DashboardVersions, other_rules, pending_unavailable, redact_spec
-from describe import describe_condition, describe_step, describe_when, lead, summarise
+from describe import describe_step, describe_when, lead, only_if_lines, summarise
 
 DASHBOARD_VERSION = 3  # 3: a verdict sentence and a checks flag on each run, a reading on each check, 20 runs per rule
 # (2: lead, author_note, device_id, others, history, pending_change, a version on each run)
@@ -145,7 +145,8 @@ def flatten_conditions(tree) -> list:
             cut[0] += 1
             return
         kind = node.get("kind", "?")
-        text = node.get("detail") or {"all": "all of these", "any": "any of these", "not": "not this"}.get(kind, kind)
+        words = {"all": "all of these", "any": "any of these", "not": "unless any of these" if node.get("unless") else "not this"}
+        text = node.get("detail") or words.get(kind, kind)
         verdict = node.get("verdict")
         out.append({"depth": depth, "text": _clip(text), "verdict": verdict if verdict in VERDICTS else "unknown",
                     "reason": _clip(node.get("reason") or ""), "reading": reading_text(node)})
@@ -399,7 +400,7 @@ def _description(spec: Optional[dict]) -> tuple:
     try:
         return {
             "when": [_clip(describe_when(i)) for i in spec["when"]][:MAX_DESCRIPTION_ITEMS],
-            "only_if": [_clip(describe_condition(i)) for i in spec.get("if", [])][:MAX_DESCRIPTION_ITEMS],
+            "only_if": [_clip(line) for line in only_if_lines(spec)][:MAX_DESCRIPTION_ITEMS],
             "steps": [_clip(describe_step(s, brief=True)[1]) for s in spec["then"]][:MAX_DESCRIPTION_ITEMS],
         }, ""
     except Exception:  # a spec the describer cannot read: say so, the rest of the rule is still shown

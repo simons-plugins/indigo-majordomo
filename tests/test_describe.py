@@ -64,7 +64,7 @@ def test_several_whens_are_joined_with_or():
     ({"sun": "down"}, ", if the sun is down"),
     ({"any": [{"sun": "up"}, {"after": "22:00"}]}, ", if (the sun is up or it is after 22:00)"),
     ({"all": [{"sun": "up"}, {"before": "10:00"}]}, ", if (the sun is up and it is before 10:00)"),
-    ({"not": {"sun": "up"}}, ", if not (the sun is up)"),
+    ({"not": {"sun": "up"}}, ", if the sun is not up"),
 ])
 def test_each_kind_of_condition(cond, text):
     assert summarise(rule([{"time": "09:00"}], if_=[cond])).startswith("At 09:00" + text + ": ")

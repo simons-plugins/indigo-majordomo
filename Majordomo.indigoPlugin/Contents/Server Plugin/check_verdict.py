@@ -23,6 +23,7 @@ MAX_READING = 80  # characters of one value read
 MAX_CLAUSES = 6  # clauses in one sentence; more are counted ("and 2 more")
 NOT_RECORDED = "the check that stopped it was not recorded"
 OP_WORDS = {"equals": "", "above": "above", "below": "below", "at_least": "at least", "at_most": "at most"}
+LIST_OPS = ("one_of", "not_one_of")
 VALUE_KINDS = ("device", "variable")
 
 
@@ -59,6 +60,23 @@ def _text_of(node: dict) -> str:
     return str(node.get("detail") or node.get("kind") or "a check")
 
 
+def _list_of(values) -> str:
+    shown = [_shown(v) for v in values] if isinstance(values, list) else [_shown(values)]
+    return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + f" or {shown[-1]}"
+
+
+def _expected(op, target, false: bool) -> Optional[str]:
+    """What follows `S was V,` for a check on a list or an inverse comparison: what it held to, or what it did not.
+    None for the other comparisons, which `_leaf` words as before."""
+    if op == "one_of":
+        return f"{'not ' if false else ''}one of {_list_of(target)}"
+    if op == "not_one_of":
+        return f"which is one of {_list_of(target)}" if false else f"not one of {_list_of(target)}"
+    if op == "not_equals":
+        return "which it must not be" if false else f"not {_shown(target)}"
+    return None
+
+
 def _leaf(node: dict, false: bool, forbidden: bool = False) -> str:
     """A check that is not a group. `false` says the clause explains a check that did not hold; `forbidden` says it
     held but a `not` above it makes that the reason the rule stopped."""
@@ -67,7 +85,10 @@ def _leaf(node: dict, false: bool, forbidden: bool = False) -> str:
     if reading is not None and isinstance(subject, str) and subject:
         text = f"{subject} was {reading}"
         op = node.get("op")
-        if false or op != "equals":
+        said = _expected(op, node.get("target"), false)
+        if said is not None:
+            text += f", {said}"
+        elif false or op != "equals":
             words = " ".join(w for w in (OP_WORDS.get(op, str(op)), _shown(node.get("target"))) if w)
             text += f", {'not ' if false else ''}{words}"
         return text + tail
