@@ -26,7 +26,7 @@ from datetime import datetime
 from typing import Callable, Optional
 
 import device_policy
-from describe import summarise
+from describe import clipped_lead, summarise
 from engine import TRACE_LIMIT
 from explain import ExplainWorld, NOTHING_ASSUMED, explain, live_values_used, parse_assume, parse_at
 from reference_validation import LOOKUP_FAILED, NOT_FOUND, check_references
@@ -41,6 +41,11 @@ STALE_AFTER_SECONDS = 30.0  # the loop publishes at least once a second; much ol
 MAX_IDS_LISTED = 20
 MAX_VERSION_NUMBER_CHARS = 9
 MAX_REASON_CHARS = 200
+SHOW_SENTENCE = ("Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on "
+                 "unless they ask.")
+NO_SENTENCE = ("The plugin could not put this rule into words (details in the Indigo event log). Do not describe it "
+               "yourself: tell the person, and have them read the rule on the page or with `explain` before it is "
+               "switched on.")
 
 _KEY = re.compile(r"[A-Za-z]+")
 _XML_BAD = re.compile("[^\t\n\r\x20-퟿-�\U00010000-\U0010ffff]")
@@ -58,7 +63,7 @@ _EMPTY = {
     "traces": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "loadedAt": "", "total": 0,
                "returned": 0, "tracesJson": "[]"},
     "validate": {"valid": False, "referencesChecked": False, "replaces": False, "fileName": "",
-                 "problemCount": 0, "problems": [], "notChecked": []},
+                 "problemCount": 0, "problems": [], "notChecked": [], "sentence": "", "note": ""},
     "explain": {"snapshotAt": "", "startedAt": "", "stale": False, "source": "", "id": "", "name": "",
                 "tripped": False, "at": "", "atAssumed": False, "verdict": "", "wouldAct": False,
                 "outcome": "", "switch": "", "summaryLine": "", "summary": "", "whenJson": "[]", "conditionsJson": "{}", "stepsJson": "[]",
@@ -67,7 +72,8 @@ _EMPTY = {
                  "count": 0, "versions": [], "unreadableCount": 0, "unreadable": [], "note": "", "number": 0,
                  "specJson": ""},
     "apply": {"id": "", "file": "", "written": False, "replaced": False, "valid": False, "referencesChecked": False,
-              "problemCount": 0, "problems": [], "notChecked": [], "switch": "", "overwroteUnloaded": False, "note": ""},
+              "problemCount": 0, "problems": [], "notChecked": [], "switch": "", "overwroteUnloaded": False, "note": "",
+              "sentence": ""},
     "delete": {"id": "", "file": "", "deleted": False, "loaded": False, "note": ""},
 }
 _EMPTY["rollback"] = dict(_EMPTY["apply"], fromNumber=0)
@@ -397,6 +403,17 @@ class AgentActions:
                             f"Fix the JSON text and call {action} again (pass the document as one string)"))
         return json.loads(text), problems  # it parses: validate_spec_text just did
 
+    def _sentence(self, data) -> str:
+        """The plugin's own sentence for a spec the plugin accepts: the dashboard's lead, in display names, clipped as
+        the page clips it. Empty if it cannot be described, which is logged and never fails the action (ADR-0013)."""
+        try:
+            return clipped_lead(data, self._action_names)
+        except Exception as exc:
+            rule_id = data.get("id") if isinstance(data, dict) else None
+            self._log.warning(f"rule {rule_id!r}: could not put it into words for the reply's sentence "
+                              f"({type(exc).__name__}: {exc})")
+            return ""
+
     def _reference_problems(self, data: dict) -> tuple:
         """(problems, checked) of the references of a structurally valid spec; a failed check is never a pass."""
         try:
@@ -427,9 +444,11 @@ class AgentActions:
                                                             "is unknown: the plugin is still starting or loading"})
             else:
                 replaces = any(e.id == spec_id for e in snap.entries)
+        sentence = "" if problems else self._sentence(data)  # only for a spec with no problem at all
         return {"valid": not problems, "referencesChecked": checked, "replaces": replaces,
                 "fileName": f"{spec_id}.json" if id_ok else "", "problemCount": len(problems),
-                "problems": [_problem(p) for p in problems], "notChecked": not_checked}
+                "problems": [_problem(p) for p in problems], "notChecked": not_checked, "sentence": sentence,
+                "note": ("" if problems else SHOW_SENTENCE if sentence else NO_SENTENCE)}
 
     @staticmethod
     def _optional(props, name: str, what: str) -> Optional[str]:
@@ -645,6 +664,14 @@ class AgentActions:
 
     def _write_spec(self, action: str, text: str, reason: str, source: str, must_be_id: str = "",
                     next_step: str = "", switch_note: str = "") -> dict:
+        """`_write_checked`, and on success the plugin's sentence for the spec (ADR-0013) and the instruction to show
+        it. Only a spec that was accepted and written, or found identical to what is loaded, gets one."""
+        result = self._write_checked(action, text, reason, source, must_be_id, next_step, switch_note)
+        sentence = self._sentence(json.loads(text))  # it parsed and passed every check, or nothing would be here
+        return dict(result, sentence=sentence, note=result["note"] + " " + (SHOW_SENTENCE if sentence else NO_SENTENCE))
+
+    def _write_checked(self, action: str, text: str, reason: str, source: str, must_be_id: str, next_step: str,
+                       switch_note: str) -> dict:
         """The one write path, for `apply` and `rollback`: check the spec exactly as validate does, then the device
         policy; only if both pass, write the file. `source` and `reason` label the version the loop saves when it
         loads the text. `must_be_id`, when given, refuses a spec whose id is another (a rollback writes one file).

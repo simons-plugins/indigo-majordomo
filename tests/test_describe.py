@@ -141,3 +141,68 @@ def test_it_is_deterministic_and_covers_every_shipped_example():
         line = summarise(data)
         assert line == summarise(json.loads(json.dumps(data))) and 10 < len(line) <= MAX_SUMMARY
         assert line.endswith((".", "...")) and "\n" not in line
+
+
+# -- plugin-action settings, delays and run mode in the wording (ADR-0013) -----------------------------------------
+
+NEST = {"plugin_id": "com.nest", "action_id": "setMode"}
+
+
+def names_nest(plugin_id, action_id):
+    return "Nest", "Set Mode"
+
+
+@pytest.mark.parametrize("extra, tail", [
+    ({}, ""),
+    ({"props": {}}, ""),
+    ({"props": {"mode": "off"}}, " with 1 setting"),
+    ({"props": {"mode": "heat", "setpoint": 35, "deviceId": 99, "a": 1, "b": 2}}, " with 5 settings"),
+    ({"device": TEMP, "props": {"mode": "off", "x": 1}}, " on Freezer with 2 settings"),
+])
+def test_a_plugin_action_says_how_many_settings_it_carries_and_never_their_values(extra, tail):
+    step = {"plugin_action": dict(NEST, **extra)}
+    assert describe_step(step, brief=True, names=names_nest)[1] == f'run "Set Mode" (Nest){tail}'
+    assert describe_step(step, brief=True, names=lambda p, a: ("Nest", ""))[1] == f"run action setMode of Nest{tail}"
+    assert describe_step(step, brief=True)[1] == f"run action setMode of plugin com.nest{tail}"
+    assert "heat" not in describe_step(step, brief=True)[1] and "35" not in describe_step(step, brief=True)[1]
+
+
+def test_the_settings_count_tells_two_calls_apart_in_the_lead_and_the_summary():
+    from describe import lead
+    a = rule([{"time": "20:30"}], [{"plugin_action": dict(NEST, props={"mode": "heat", "setpoint": 35, "d": 99})}])
+    b = rule([{"time": "20:30"}], [{"plugin_action": dict(NEST, props={"mode": "off"})}])
+    assert lead(a, names_nest) == 'At 20:30, it will run "Set Mode" (Nest) with 3 settings.'
+    assert lead(b, names_nest) == 'At 20:30, it will run "Set Mode" (Nest) with 1 setting.'
+    assert summarise(a, names_nest) == 'At 20:30: run "Set Mode" (Nest) with 3 settings.'
+
+
+def test_delays_are_never_merged_or_moved():
+    from describe import lead
+    on, off, fan = ({"device": LAMP, "turn": "on"}, {"device": LAMP, "turn": "off"}, {"device": HALL, "turn": "on"})
+    wait = {"delay": "5m"}
+    data = rule([{"time": "20:30"}], [on, wait, off, wait, fan])
+    assert lead(data) == ("At 20:30, it will turn on Kitchen lights, wait 5m, turn off Kitchen lights, wait 5m and "
+                          "turn on Hall lights.")
+    twice = rule([{"time": "20:30"}], [wait, wait])
+    assert lead(twice) == "At 20:30, it will wait 5m and wait 5m."
+
+
+def test_a_repeated_log_is_not_merged_across_a_delay():
+    from describe import lead
+    data = rule([{"time": "20:30"}], [{"log": "a"}, {"delay": "5m"}, {"log": "b"}, {"device": LAMP, "turn": "on"},
+                                      {"log": "c"}])
+    assert lead(data) == ("At 20:30, it will write to the log, wait 5m, write to the log (2 times) and turn on "
+                          "Kitchen lights.")
+
+
+@pytest.mark.parametrize("mode, extra", [
+    ("restart", " If it fires again while still running, it starts over."),
+    ("queue", " If it fires again while still running, the new run waits its turn."),
+    ("skip", ""), (None, ""),
+])
+def test_the_lead_says_the_run_mode_only_when_it_is_not_the_default(mode, extra):
+    from describe import lead
+    data = rule([{"time": "20:30"}], [{"device": LAMP, "turn": "on"}])
+    if mode:
+        data["mode"] = mode
+    assert lead(data) == "At 20:30, it will turn on Kitchen lights." + extra

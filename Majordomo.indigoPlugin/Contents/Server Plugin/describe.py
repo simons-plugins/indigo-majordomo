@@ -9,6 +9,7 @@ the same line.
 from typing import Any
 
 MAX_SUMMARY = 200
+MAX_LEAD = 1000  # characters of the generated lead sentence, on the dashboard and in the write replies
 MIN_HEAD = 40  # the part that says when keeps at least this much, so the line still says when
 _ECHO = 200
 _DAYS = {"mon": "Mon", "tue": "Tue", "wed": "Wed", "thu": "Thu", "fri": "Fri", "sat": "Sat", "sun": "Sun"}
@@ -65,6 +66,8 @@ def describe_step(step: dict, brief: bool = False, names=None) -> tuple:
         plugin_name, action_name = _names_of(names, a["plugin_id"], a["action_id"])
         if brief:
             on = f" on {_shown_name(a['device'])}" if "device" in a else ""
+            if a.get("props"):  # how many, never the values: they may hold secrets
+                on += f" with {len(a['props'])} setting{'s' if len(a['props']) != 1 else ''}"
             if action_name:
                 of = f"({plugin_name})" if plugin_name else f"(plugin {a['plugin_id']})"
                 return "plugin_action", f'run "{action_name}" {of}{on}'
@@ -269,7 +272,8 @@ def _join_steps(parts: list) -> str:
 
 def _step_phrases(steps: list, names=None) -> list:
     """[(text, controls, how many steps it stands for)]: the brief step texts, with a run of the same turn on, off or
-    toggle written once (`turn off A and B`) and repeated log, notify and delay steps written once (`... (14 times)`).
+    toggle written once (`turn off A and B`) and repeated log and notify steps written once (`... (14 times)`), but
+    only within the steps between two delays. A delay is always written where it is, never merged.
     A step controls something unless it is a log, a notify or a delay."""
     out: list = []
     previous = None  # (how, [names]) of the turn run being built
@@ -279,17 +283,21 @@ def _step_phrases(steps: list, names=None) -> list:
             if previous and previous[0] == step["turn"]:
                 previous[1].append(_shown_name(step["device"]))
                 text = f"{'toggle' if step['turn'] == 'toggle' else 'turn ' + step['turn']} " + _join(previous[1], "and")
-                out[-1] = (text, True, out[-1][2] + 1)
+                out[-1] = (text, True, out[-1][2] + 1, False)
                 continue
             previous = (step["turn"], [_shown_name(step["device"])])
         else:
             previous = None
-        out.append((describe_step(step, brief=True, names=names)[1], controls, 1))
+        out.append((describe_step(step, brief=True, names=names)[1], controls, 1, "delay" in step))
     merged: list = []
-    for text, controls, n in out:  # repeated harmless steps become one phrase
-        same = next((i for i, m in enumerate(merged) if not controls and not m[1] and m[3] == text), None)
+    barrier = 0  # a delay is never merged, and nothing merges across one: that would move a step past the wait
+    for text, controls, n, delay in out:  # repeated harmless steps become one phrase
+        same = None if delay else next((i for i in range(barrier, len(merged))
+                                        if not controls and not merged[i][1] and merged[i][3] == text), None)
         if same is None:
             merged.append([text, controls, n, text])
+            if delay:
+                barrier = len(merged)
         else:
             merged[same][2] += n
     return [((f"{m[3]} ({m[2]} times)" if m[2] > 1 and not m[1] else m[0]), m[1], m[2]) for m in merged]
@@ -347,12 +355,22 @@ def _head(spec: dict) -> str:
     return head
 
 
+_MODE_SENTENCE = {"restart": " If it fires again while still running, it starts over.",
+                  "queue": " If it fires again while still running, the new run waits its turn."}
+
+
 def lead(spec: dict, names=None) -> str:
     """The dashboard's opening sentence for a rule, from its starts, conditions and steps only (never its
     `description`), with no length cap. Example: `At 09:00 on weekdays, it will turn off Kitchen lights and Hall
     lights.` Raises when the spec cannot be described (the caller says so instead of showing nothing)."""
     steps = _join_steps([p[0] for p in _step_phrases(spec["then"], names)])
-    return f"{_head(spec)}, it will {steps}."
+    return f"{_head(spec)}, it will {steps}." + _MODE_SENTENCE.get(spec.get("mode"), "")
+
+
+def clipped_lead(spec: dict, names=None) -> str:
+    """`lead`, cut to MAX_LEAD characters (the last one `…`): the one text the dashboard and the write replies share."""
+    text = lead(spec, names)
+    return text if len(text) <= MAX_LEAD else text[:MAX_LEAD - 1] + "\u2026"
 
 
 def _ref_devices(node, out: dict) -> None:

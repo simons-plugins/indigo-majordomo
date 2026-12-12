@@ -146,7 +146,7 @@ readable so that you can check what it wrote.
 
 In this order:
 
-1. **More notification routes**, and a stricter approval option for sensitive setups.
+1. **More notification routes**.
 
 Not planned: a visual rule editor, and creating or editing Indigo's own triggers
 and schedules. Majordomo does its own watching and leaves yours alone.

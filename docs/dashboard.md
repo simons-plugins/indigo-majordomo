@@ -56,7 +56,12 @@ reload keeps it and back and forward work.
     plugin action's settings changed (and in which step) and points to the `get` agent action, and it says "no change to
     the rule itself" only for a change in layout alone;
   - the **lead sentence**: one generated sentence saying when the rule acts and what it does, built only from the
-    rule's own starts, conditions and steps, never from its description;
+    rule's own starts, conditions and steps, never from its description. It names every step in order and never merges
+    or moves a delay. A step that runs another plugin's action ends with how many settings it carries (`with 3 settings`,
+    `with 1 setting`; never their values). A rule whose run mode is `restart` or `queue` ends with one more sentence
+    (`If it fires again while still running, it starts over.` or `... the new run waits its turn.`). It is cut at 1000
+    characters, the last being `…`. The write actions reply with the same sentence (see
+    [agent-actions.md](agent-actions.md));
   - the **Author's note**, the rule's own `description` text, kept apart and labelled "Written by the rule's author. The plugin
     does not check it.";
   - three views, **Rule**, **Runs** and **History**. Rule shows **Starts**, **Only if** (absent when there are no
@@ -105,7 +110,8 @@ reload keeps it and back and forward work.
 
 ### Names of another plugin's actions
 
-A step that runs another plugin's action is shown with display names, as `run "Send Note" (Messenger)`: the action's
+A step that runs another plugin's action is shown with display names, as `run "Send Note" (Messenger)` (with
+`with 2 settings` after it when it carries settings; the values are never shown): the action's
 name read from that plugin's `Actions.xml`, then the plugin's display name. The page and the run records made from now on
 use them; the `list` and `get` summary line, the device's summary and `explain` carry the ids (`explain` adds the names in
 brackets). The ids are in the rule's spec block on the same page, which is where to check them if two plugins share a

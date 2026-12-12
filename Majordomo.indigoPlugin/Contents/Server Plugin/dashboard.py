@@ -21,7 +21,7 @@ from automation_devices import RUN_OUTCOMES
 from check_verdict import reading_text, unrecorded_verdict, verdict_for
 from check_words import explain_checks, started_by, strip_judged
 from dashboard_detail import NO_STORE, DashboardVersions, other_rules, pending_unavailable, redact_spec
-from describe import describe_step, describe_when, lead, only_if_lines, summarise
+from describe import clipped_lead, describe_step, describe_when, only_if_lines, summarise
 
 DASHBOARD_VERSION = 3  # 3: a verdict sentence and a checks flag on each run, a reading on each check, 20 runs per rule
 # (2: lead, author_note, device_id, others, history, pending_change, a version on each run)
@@ -457,7 +457,6 @@ def facts_from_records(records: list) -> dict:
     return facts
 
 
-MAX_LEAD = 1000  # characters of the generated lead sentence
 MAX_AUTHOR_NOTE = 2000  # characters of the author's note (the spec's own `description`)
 
 
@@ -467,7 +466,7 @@ def _lead(spec: Optional[dict], rule_id: str = "", report=None, action_names=Non
     if not spec:
         return "", ""
     try:
-        text = lead(spec, action_names)
+        text = clipped_lead(spec, action_names)
     except Exception as exc:  # a spec the describer cannot read: no lead, `_description` says so, and it is logged
         text = ""
         if report:
@@ -480,7 +479,7 @@ def _lead(spec: Optional[dict], rule_id: str = "", report=None, action_names=Non
         if report:
             report(("trigger", rule_id), f"rule {rule_id!r} has no line on the dashboard saying what starts it: its "
                                          f"spec could not be described ({type(exc).__name__}: {exc})")
-    return _clip(text, MAX_LEAD), _clip(trigger)
+    return text, _clip(trigger)
 
 
 def _author_note(spec: Optional[dict]) -> str:
