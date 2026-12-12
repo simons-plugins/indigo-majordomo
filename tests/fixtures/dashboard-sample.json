@@ -861,7 +861,7 @@
      "error": "",
      "index": 1,
      "status": "ok",
-     "text": "run action send of plugin com.example.messenger"
+     "text": "run action send of plugin com.example.messenger with 2 settings"
     }
    ],
    "text": "ran · 2 steps",
@@ -983,7 +983,7 @@
     "only_if": [],
     "steps": [
      "turn on Porch light",
-     "run action send of plugin com.example.messenger"
+     "run action send of plugin com.example.messenger with 2 settings"
     ],
     "when": [
      "at 18:00"
@@ -1071,7 +1071,7 @@
     "result": "ok",
     "when": "2026-12-05T15:42:00+00:00"
    },
-   "lead": "At 18:00, it will turn on Porch light and run action send of plugin com.example.messenger.",
+   "lead": "At 18:00, it will turn on Porch light and run action send of plugin com.example.messenger with 2 settings.",
    "name": "Waiting demo",
    "others": [
     {
@@ -1147,7 +1147,7 @@
        "error": "",
        "index": 1,
        "status": "ok",
-       "text": "run action send of plugin com.example.messenger"
+       "text": "run action send of plugin com.example.messenger with 2 settings"
       }
      ],
      "text": "ran · 2 steps",
@@ -1165,7 +1165,7 @@
    "spec": "{\n  \"id\": \"waiting-demo\",\n  \"name\": \"Waiting demo\",\n  \"when\": [\n    {\n      \"time\": \"18:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 220,\n        \"name\": \"Porch light\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"plugin_action\": {\n        \"plugin_id\": \"com.example.messenger\",\n        \"action_id\": \"send\",\n        \"props\": {\n          \"webhook_url\": \"…\",\n          \"phone\": \"…\"\n        }\n      }\n    }\n  ]\n}",
    "spec_note": "The values of plugin action settings are hidden here. The full file is available through the `get` action.",
    "status": "waiting",
-   "summary": "At 18:00: turn on Porch light and run action send of plugin com.example.messenger.",
+   "summary": "At 18:00: turn on Porch light and run action send of plugin com.example.messenger with 2 settings.",
    "tracked_since": "2026-12-05T09:00:00+00:00",
    "trigger_summary": "at 18:00"
   },
@@ -1453,7 +1453,7 @@
      "id": "waiting-demo",
      "name": "Waiting demo",
      "status": "waiting",
-     "summary": "At 18:00: turn on Porch light and run action send of plugin com.example.messenger."
+     "summary": "At 18:00: turn on Porch light and run action send of plugin com.example.messenger with 2 settings."
     }
    ],
    "others_note": "Matches devices named directly in rules. It does not see variables, action groups or devices inside another plugin's action settings. 1 other rule is not loaded or could not be read, so it is not compared.",

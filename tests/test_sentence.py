@@ -1,20 +1,26 @@
-"""ADR-0013: `validate`, `apply` and `rollback` reply with the plugin's own sentence (`describe.lead`), under `sentence`,
-and a note telling the agent to show it as given."""
+"""ADR-0013: `validate`, `apply` and `rollback` reply with the plugin's own sentence (`describe.lead`), under
+`sentence`, and a note telling the agent to show it as given. Only a spec the plugin accepts gets one."""
 
 import json
+from datetime import datetime, timezone
 
 import pytest
 
 import agent_actions
 import device_policy as dp
 from bridge_check import assert_envelope
-from describe import lead
+from describe import MAX_LEAD, lead
 from test_agent_actions import call, loaded  # noqa: F401
 from test_apply_delete import lock_device, read, rule  # noqa: F401
 from test_plugin import advance, clock, plugin, settle, variable_spec, write_spec  # noqa: F401
 from test_plugin_action_words import AID, PID, STEP, install
 
-SHOW = "Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on unless they ask."
+SHOW = ("Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on unless "
+        "they ask.")
+NONE = ("The plugin could not put this rule into words (details in the Indigo event log). Do not describe it "
+        "yourself: tell the person, and have them read the rule on the page or with `explain` before it is "
+        "switched on.")
+ROOM = {"id": 5, "name": "Lamp"}
 LOG = "When variable v changes, it will write to the log."
 ACTIONS = ("validate", "apply", "rollback")
 
@@ -46,12 +52,6 @@ def test_validate_names_a_plugin_action_by_its_display_names_when_known(loaded, 
     assert reply["sentence"] == 'When variable v changes, it will run "Send Note" (Messenger).'
 
 
-def test_validate_falls_back_to_the_ids_when_no_name_is_found(loaded, indigo):
-    reply = call(loaded, indigo, "validate", spec=json.dumps(variable_spec("fresh", then=[STEP])))
-    assert reply["valid"] is False  # the plugin is not installed, so the reference fails; the sentence is still given
-    assert reply["sentence"] == f"When variable v changes, it will run action {AID} of plugin {PID}."
-
-
 def test_validate_of_invalid_json_is_a_failed_call_with_an_empty_sentence(loaded, indigo):
     reply = assert_envelope(call(loaded, indigo, "validate", spec="{not json"), False)
     assert reply["sentence"] == "" and reply["note"] == ""
@@ -62,17 +62,71 @@ def test_a_spec_that_fails_structural_validation_has_no_sentence_and_no_note(loa
     assert reply["valid"] is False and reply["sentence"] == "" and reply["note"] == ""
 
 
-def test_validate_with_a_failed_reference_still_has_the_sentence_but_not_the_note(loaded, indigo):
-    reply = assert_envelope(call(loaded, indigo, "validate", spec=fresh(when=[
-        {"variable": {"id": 77, "name": "v"}, "changes": True}])), True)
-    assert reply["valid"] is False and reply["problemCount"] == 1
-    assert reply["sentence"] == LOG and reply["note"] == ""
+def test_validate_falls_back_to_the_ids_when_no_name_is_found(loaded, indigo):
+    # the plugin is installed but its Actions.xml cannot be read, so only ids are known
+    from conftest import FakePlugin
+    indigo.server.plugins[PID] = FakePlugin(installed=True, enabled=True)
+    reply = call(loaded, indigo, "validate", spec=json.dumps(variable_spec("fresh", then=[STEP])))
+    assert reply["valid"] is True
+    assert reply["sentence"] == f"When variable v changes, it will run action {AID} of plugin {PID}."
 
 
-def test_validate_with_a_device_the_policy_would_refuse_is_still_valid_and_has_the_sentence(loaded, indigo):
+# -- no sentence for a spec the plugin does not accept ---------------------------------------------------------------
+
+BAD = {
+    "name_mismatch": lambda: fresh(then=[{"device": {"id": 5, "name": "Hall light"}, "turn": "off"}]),
+    "not_found": lambda: fresh(then=[{"device": {"id": 77, "name": "Gone"}, "turn": "on"}]),
+    "lookup_failed": lambda: fresh(),
+    "policy_denied": lambda: rule(device=6, name="Back door"),
+}
+
+
+def make_bad(kind, indigo):
+    if kind == "lookup_failed":
+        indigo.variables.broken.add(9)
+    if kind == "policy_denied":
+        lock_device(indigo)
+    return BAD[kind]()
+
+
+@pytest.mark.parametrize("kind", ["name_mismatch", "not_found", "lookup_failed"])
+def test_validate_of_a_spec_with_a_problem_has_no_sentence_and_no_note(loaded, indigo, kind):
+    reply = assert_envelope(call(loaded, indigo, "validate", spec=make_bad(kind, indigo)), True)
+    assert reply["valid"] is False and reply["problemCount"] == 1 and [p["kind"] for p in reply["problems"]] == [kind]
+    assert reply["sentence"] == "" and reply["note"] == ""
+
+
+@pytest.mark.parametrize("kind", ["name_mismatch", "not_found", "lookup_failed", "policy_denied"])
+def test_apply_of_a_spec_the_plugin_refuses_writes_nothing_and_has_no_sentence(loaded, indigo, monkeypatch, kind):
+    monkeypatch.setattr(agent_actions, "_write_atomic", lambda *a: pytest.fail("a file was written"))
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=make_bad(kind, indigo)), False)
+    assert reply["written"] is False and reply["problems"]
+    assert reply["sentence"] == "" and reply["note"] == ""
+
+
+@pytest.mark.parametrize("kind", ["name_mismatch", "not_found", "lookup_failed", "policy_denied"])
+def test_rollback_to_a_text_the_plugin_refuses_writes_nothing_and_has_no_sentence(loaded, indigo, monkeypatch, kind):
+    text = make_bad(kind, indigo)
+    loaded._versions.save("fresh", text, datetime(2026, 12, 9, tzinfo=timezone.utc), "file", "")
+    number = loaded._versions.list("fresh").versions[0].number
+    monkeypatch.setattr(agent_actions, "_write_atomic", lambda *a: pytest.fail("a file was written"))
+    reply = assert_envelope(call(loaded, indigo, "rollback", id="fresh", number=number), False)
+    assert reply["written"] is False and reply["sentence"] == "" and reply["note"] == ""
+
+
+def test_a_write_that_fails_after_the_checks_has_no_sentence(loaded, indigo, monkeypatch):
+    def cannot(*args):
+        raise OSError(28, "full")
+
+    monkeypatch.setattr(agent_actions, "_write_atomic", cannot)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=fresh()), False)
+    assert reply["sentence"] == ""
+
+
+def test_the_policy_is_not_part_of_validate_so_a_lock_rule_is_valid_and_has_its_sentence(loaded, indigo):
     lock_device(indigo)
     reply = assert_envelope(call(loaded, indigo, "validate", spec=rule(device=6, name="Back door")), True)
-    assert reply["sentence"].startswith("When variable v changes, it will ")
+    assert reply["valid"] is True and reply["sentence"] == "When variable v changes, it will turn on Back door."
 
 
 # -- apply --------------------------------------------------------------------------------------------------
@@ -87,35 +141,9 @@ def test_apply_success_carries_the_sentence_and_ends_its_note_with_the_instructi
 def test_apply_of_the_identical_text_writes_nothing_and_still_has_the_sentence(loaded, indigo):
     text = json.dumps(variable_spec("a"))
     reply = assert_envelope(call(loaded, indigo, "apply", spec=text), True)
-    assert reply["written"] is False and reply["sentence"] == LOG
-    assert reply["note"].endswith(" " + SHOW)
-
-
-def test_apply_refused_for_a_failed_reference_writes_nothing_and_keeps_the_sentence(loaded, indigo, monkeypatch):
-    monkeypatch.setattr(agent_actions, "_write_atomic", lambda *a: pytest.fail("a file was written"))
-    text = fresh(then=[{"device": {"id": 77, "name": "Gone"}, "turn": "on"}])
-    reply = assert_envelope(call(loaded, indigo, "apply", spec=text), False)
-    assert reply["written"] is False and reply["problemCount"] == 1
-    assert reply["sentence"] == "When variable v changes, it will turn on Gone."
-    assert reply["note"] == ""
-
-
-def test_apply_refused_by_the_device_policy_writes_nothing_and_keeps_the_sentence(loaded, indigo, monkeypatch):
-    monkeypatch.setattr(agent_actions, "_write_atomic", lambda *a: pytest.fail("a file was written"))
-    lock_device(indigo)
-    reply = assert_envelope(call(loaded, indigo, "apply", spec=rule(device=6, name="Back door")), False)
-    assert reply["written"] is False and reply["problems"]
-    assert reply["sentence"] == "When variable v changes, it will turn on Back door."
-    assert reply["note"] == ""
-
-
-def test_apply_refused_after_the_checks_passed_still_has_the_sentence(loaded, indigo, monkeypatch):
-    def cannot(*args):
-        raise OSError(28, "full")
-
-    monkeypatch.setattr(agent_actions, "_write_atomic", cannot)
-    reply = assert_envelope(call(loaded, indigo, "apply", spec=fresh()), False)
+    assert reply["written"] is False
     assert reply["sentence"] == LOG
+    assert reply["note"].endswith(" " + SHOW)
 
 
 @pytest.mark.parametrize("spec", ["{not json", json.dumps({"id": "x", "bogus": 1}), "[]"])
@@ -140,37 +168,7 @@ def test_rollback_describes_the_restored_version_not_the_current_one(loaded, ind
     assert reply["note"].endswith(" " + SHOW)
 
 
-def test_rollback_refused_by_the_policy_still_has_the_sentence_of_that_version(loaded, indigo, clock, monkeypatch):
-    lock_device(indigo)
-    text = rule(rid="a", device=6, name="Back door")
-    loaded._versions.save("a", text, __import__("datetime").datetime(2026, 12, 9, tzinfo=__import__("datetime").timezone.utc),
-                          "file", "")
-    number = loaded._versions.list("a").versions[0].number
-    monkeypatch.setattr(agent_actions, "_write_atomic", lambda *a: pytest.fail("a file was written"))
-    reply = assert_envelope(call(loaded, indigo, "rollback", id="a", number=number), False)
-    assert reply["sentence"] == "When variable v changes, it will turn on Back door."
-
-
 # -- lead raising never fails the action -------------------------------------------------------------------------
-
-
-def test_a_lead_that_raises_leaves_the_sentence_empty_and_changes_nothing_else(loaded, indigo, clock, monkeypatch):
-    base_validate = call(loaded, indigo, "validate", spec=fresh())
-    monkeypatch.setattr(agent_actions, "lead", raiser)
-    validated = assert_envelope(call(loaded, indigo, "validate", spec=fresh()), True)
-    assert validated["sentence"] == "" and validated["valid"] is True
-    assert {k: v for k, v in validated.items() if k not in ("sentence", "note")} == {k: v for k, v in base_validate.items()
-                                                                        if k not in ("sentence", "note")}
-    applied = assert_envelope(call(loaded, indigo, "apply", spec=fresh()), True)
-    assert applied["written"] is True and applied["sentence"] == ""
-    assert read(loaded, "fresh.json") == fresh()
-    settle(loaded, clock)
-    other = json.dumps(variable_spec("fresh", then=[{"log": "other"}]))
-    assert_envelope(call(loaded, indigo, "apply", spec=other), True)
-    settle(loaded, clock)
-    rolled = assert_envelope(call(loaded, indigo, "rollback", id="fresh", number=1), True)
-    assert rolled["written"] is True and rolled["sentence"] == ""
-    assert read(loaded, "fresh.json") == fresh()
 
 
 # -- the page and the reply say the same words ----------------------------------------------------------------
@@ -204,3 +202,60 @@ def test_every_reply_shape_has_the_sentence_key(action):
 def test_every_failed_call_carries_an_empty_sentence(loaded, indigo, action, kwargs):
     reply = assert_envelope(call(loaded, indigo, action, **kwargs), False)
     assert reply["sentence"] == ""
+
+
+# -- a sentence that could not be made says so ------------------------------------------------------------------
+
+
+def test_a_lead_that_raises_says_so_in_the_note_on_all_three_actions_and_changes_nothing_else(
+        loaded, indigo, clock, monkeypatch):
+    base = call(loaded, indigo, "validate", spec=fresh())
+    monkeypatch.setattr(agent_actions, "clipped_lead", raiser)
+    validated = assert_envelope(call(loaded, indigo, "validate", spec=fresh()), True)
+    assert validated["valid"] is True and validated["sentence"] == "" and validated["note"] == NONE
+    assert {k: v for k, v in validated.items() if k not in ("sentence", "note")} == {
+        k: v for k, v in base.items() if k not in ("sentence", "note")}
+    applied = assert_envelope(call(loaded, indigo, "apply", spec=fresh()), True)
+    assert applied["written"] is True and applied["sentence"] == ""
+    assert applied["note"].endswith(" " + NONE) and SHOW not in applied["note"]
+    assert read(loaded, "fresh.json") == fresh()
+    settle(loaded, clock)
+    other = json.dumps(variable_spec("fresh", then=[{"log": "other"}]))
+    assert_envelope(call(loaded, indigo, "apply", spec=other), True)
+    settle(loaded, clock)
+    rolled = assert_envelope(call(loaded, indigo, "rollback", id="fresh", number=1), True)
+    assert rolled["written"] is True and rolled["sentence"] == ""
+    assert rolled["note"].endswith(" " + NONE) and SHOW not in rolled["note"]
+    assert read(loaded, "fresh.json") == fresh()
+
+
+def test_the_warning_for_a_rule_that_could_not_be_put_into_words_names_the_rule_and_the_exception(
+        loaded, indigo, monkeypatch):
+    seen = []
+    monkeypatch.setattr(loaded._agent._log, "warning", lambda text, *a, **k: seen.append(text), raising=False)
+    monkeypatch.setattr(agent_actions, "clipped_lead", raiser)
+    call(loaded, indigo, "validate", spec=fresh())
+    assert len(seen) == 1 and "'fresh'" in seen[0] and "RuntimeError" in seen[0] and "cannot describe" in seen[0]
+
+
+# -- the sentence is bounded as the page's lead is --------------------------------------------------------------
+
+
+def long_spec():
+    return variable_spec("fresh", then=[{"turn": "on", "device": ROOM}] + [{"delay": f"{n}s"} for n in range(1, 120)])
+
+
+def test_a_long_sentence_is_the_page_lead_clipped_and_so_equal_to_it(plugin, indigo, clock):
+    indigo.add_variable(9, "v", "x")
+    indigo.add_device(5, "Lamp", on=False)
+    settle(plugin, clock)
+    spec = long_spec()
+    assert len(lead(spec)) > MAX_LEAD
+    text = json.dumps(spec)
+    reply = call(plugin, indigo, "validate", spec=text)
+    assert reply["valid"] is True and len(reply["sentence"]) == MAX_LEAD
+    assert reply["sentence"].endswith("\u2026")
+    assert_envelope(call(plugin, indigo, "apply", spec=text), True)
+    settle(plugin, clock)
+    assert reply["sentence"] == plugin._dashboard_document(clock(), True)["rules"][0]["lead"]
+    assert call(plugin, indigo, "apply", spec=text)["sentence"] == reply["sentence"]

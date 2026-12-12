@@ -114,8 +114,9 @@ devices arrived and making its device is being retried) or `none` (it has no dev
 0 when there is none. `summaryLine` is one plain-English line made by fixed code, such as
 `At 09:00 on weekdays: turn off Kitchen lights and Hall lights.` It is at most 200 characters; when a rule is too long it
 is the part that says when that is cut (ending in `...`), and the steps, which are what a person approves, are kept:
-steps that control something are always shown, repeated log, notify and delay steps are collapsed (`write to the log (14
-times)`), and any steps still left out are counted (`and 3 more steps`). A rule runs only when `switch` is `on` or
+steps that control something are always shown, repeated log and notify steps are collapsed (`write to the log (14
+times)`; only between two delays, and a delay is never merged: it stays where it is), a step that runs another plugin's
+action ends with `with N settings` when it carries any, and any steps still left out are counted (`and 3 more steps`). A rule runs only when `switch` is `on` or
 `on_no_device`: the device is its only on/off, and the spec has no `enabled` key. (In `get` the object called `summary` is the trace summary, so
 the line has its own key, `summaryLine`.)
 In `summaryLine` a step that runs another plugin's action always carries the ids, so the line is stable and can be
@@ -205,8 +206,8 @@ Keys:
 | `notChecked` | what was not checked, each `path` and `reason`: a plugin action's `action_id` (only the plugin is checked, as Indigo gives no way to list another plugin's action ids), its `props`, and that its `device` suits the plugin's action; `(document)` when no reference was checked at all; `id` when it could not be told whether the id is already loaded |
 | `replaces` | an automation with this id is loaded, so saving this spec would replace it. False when the id is not valid, or when that cannot be known yet (then `notChecked` says so) |
 | `fileName` | the name the spec must be saved under, `<id>.json`; empty when the id is not valid |
-| `sentence` | the plugin's own sentence for what the rule does, the one the dashboard page leads with (for example `When variable v changes, it will run "Send Note" (Messenger).`). It names things as a person knows them (a plugin action by its display names), where `summaryLine` keeps stable ids. Filled whenever the structure was valid, even if a reference then failed; empty when it was not, or when the spec cannot be described |
-| `note` | empty, except when `valid` is true: then it tells the agent to show `sentence` to the person exactly as given, not to paraphrase it, and not to switch the rule on unless the person asks |
+| `sentence` | the plugin's own sentence for what the rule does, the one the dashboard page leads with, cut to 1000 characters as the page cuts it (the last is `…`), for example `When variable v changes, it will run "Send Note" (Messenger).` It names things as a person knows them (a plugin action by its display names), where `summaryLine` keeps stable ids. **Filled only when `valid` is true**; empty whenever there is a problem of any kind (structure, a reference, a name that differs), and when the spec cannot be described (see `note`). `validate` does not apply the device policy, so a spec that `apply` would refuse as a lock still gets its sentence here |
+| `note` | empty when `valid` is false. When `valid` is true and `sentence` is filled: `Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on unless they ask.` When `valid` is true and `sentence` is empty: `The plugin could not put this rule into words (details in the Indigo event log). Do not describe it yourself: tell the person, and have them read the rule on the page or with `explain` before it is switched on.` |
 
 A lookup that fails is a problem of kind `lookup_failed`, never a pass: it says nothing about whether the thing
 exists. If the reference checker itself fails in an unexpected way the reply is `valid: false` with a
@@ -423,8 +424,8 @@ Keys, after `ok` and `error` (always all present):
 | `valid`, `referencesChecked`, `problemCount`, `problems` | as in `validate`, plus the policy problems |
 | `notChecked` | as in `validate`, plus what the policy could not look at: an action group step (path `then[i].action_group`: its contents cannot be inspected, so it may control a denied device); every action step of another plugin that names no device (path `then[i].plugin_action`: the policy does not know what it controls); and the props of one that names a device (a device id inside them is not inspected) |
 | `switch` | always empty: not known when the reply is made |
-| `sentence` | the plugin's own sentence for the spec, as in `validate` (display names, where `summaryLine` keeps ids). Filled for a spec that passed the structure check, so also when a reference or the policy refused it and in the identical-text no-op; empty for JSON that does not parse or a spec that fails the structure check, and when it cannot be described |
-| `note` | what happened and what to do next. A success ends with the instruction to show `sentence` to the person exactly as given, not to paraphrase it, and not to switch the rule on unless they ask |
+| `sentence` | the plugin's own sentence for the spec, as in `validate` (display names, cut to 1000 characters). **Filled only on a success**, including the identical-text no-op; empty on every refusal and failure (structure, a reference, a name, the device policy, a stale snapshot, a write that failed), and when the spec cannot be described |
+| `note` | what happened and what to do next. On a success it ends with `Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on unless they ask.`, or, when `sentence` is empty, with `The plugin could not put this rule into words (details in the Indigo event log). Do not describe it yourself: tell the person, and have them read the rule on the page or with `explain` before it is switched on.` |
 
 ```json
 {"ok": true, "error": "", "id": "porch", "file": "porch.json", "written": true, "replaced": false, "valid": true,
@@ -440,10 +441,10 @@ A refusal:
  "id": "porch", "file": "", "written": false, "valid": false, "problemCount": 1,
  "problems": [{"path": "then[0].device", "kind": "policy_denied",
                "message": "device 'Back door' (id 6) may not be controlled by an applied automation: it is a lock (its subType is Lock, or its plugin set IsLockSubType). To allow it, add its id to 'Exempt device ids' in the plugin's settings (a person decides that, not the automation)"}],
- "sentence": "When variable v changes, it will turn on Back door.", "...": "every other key empty"}
+ "...": "every other key empty, `sentence` and `note` included"}
 ```
 
-The refusal still carries `sentence`, so the person can see what was asked for; its `note` is empty.
+A refusal carries no `sentence`: the plugin does not put into words a rule it will not accept.
 
 **If the new file does not load, what happens to the running version depends on why.** If the plugin reads the file
 but it does not load (it is invalid, names a device that is gone, repeats another rule's id, a reference lookup failed,
@@ -511,7 +512,7 @@ aside, writes nothing). A text that no longer validates (a device it names is go
   read, and the unreadable files); an id with no kept versions; a version file whose text is a spec with another id
   (refused, so a rollback can only ever write the file of the rule it was asked about).
 
-Keys, after `ok` and `error` (always all present, on success, refusal, no-op and failure): all of `apply`'s keys (so `sentence` too: it describes the version being restored, not the one now loaded), and
+Keys, after `ok` and `error` (always all present, on success, refusal, no-op and failure): all of `apply`'s keys (so `sentence` too: it describes the version being restored, not the one now loaded, and is empty on a refusal), and
 `fromNumber`, the version this call tried to restore (0 when the call failed before a readable version was found, so a
 refusal for a text that no longer validates still names the version).
 

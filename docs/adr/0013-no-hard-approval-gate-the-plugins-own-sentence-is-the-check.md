@@ -14,9 +14,10 @@ informed: none
 ## Context and Problem Statement
 
 ADR-0004 made each rule's Indigo device a soft gate: a rule an agent writes or changes waits, switched off, until its
-device is switched on. It is soft because Indigo cannot tell a person's tap from an agent's call. ADR-0004 and ADR-0009
-both named a later option to make it hard: a one-time code sent to the owner's phone, which the agent cannot read,
-required before a rule may run. The PRD scheduled that for milestone M5, "once notify routes exist".
+device is switched on. It is soft because Indigo cannot tell a person's tap from an agent's call. ADR-0004, ADR-0009
+and ADR-0010 each carry a forward reference to a later option to make it hard (ADR-0010: "the planned hard gate"): a
+one-time code sent to the owner's phone, which the agent cannot read, required before a rule may run. The PRD
+scheduled that for milestone M5, "once notify routes exist".
 
 With the write actions, the page and a first season of real use behind us, should the hard gate be built?
 
@@ -41,10 +42,14 @@ Chosen option: "C". The hard gate is not built, and the PRD stops promising it.
 
 What protects the owner is not who pressed the switch. It is that the description they read comes from the plugin and
 not from the agent. An agent's reply is its claim about what it wrote. The sentence the plugin generates from the spec
-is what the rule will do. Where the two differ is where the mistakes are: the wrong device, the wrong time, a missing
-condition. That sentence already leads the dashboard page. This decision also puts it in the replies of `validate`,
-`apply` and `rollback`, under its own key, with a note that it is to be shown to the person word for word. The agent
-then passes on the plugin's description and does not compose one.
+is built by fixed code. It names every trigger, condition and step in order, the run mode when it is not the default,
+and how many settings a plugin action carries. It does not show those settings' values (so a device named only inside
+them is not named), the text of a log or notify step, or anything an action group does; the page's spec block and
+`explain` show more. Where the agent's claim and the sentence differ is where the mistakes are: the wrong device, the
+wrong time, a missing condition. That sentence already leads the dashboard page. This decision also puts it in the
+replies of `validate`, `apply` and `rollback`, under its own key, with a note that it is to be shown to the person
+word for word, and only for a spec the plugin accepts. The agent then passes on the plugin's description and does not
+compose one. When the plugin cannot put a rule into words, the note says so, so that the agent does not fill the gap.
 
 Why not a hard gate:
 
@@ -80,13 +85,16 @@ Milestone M5 therefore becomes:
   now, which covers a little more.
 * Bad, because the replay depends on the agent showing the sentence. An agent that leaves it out is the unattended
   case above.
+* Bad, because the sentence is returned only for a spec the plugin accepts. It describes the text sent, and `list` or
+  `get` after the reload say what actually loaded. Under some settings (a rule that only logs or notifies, or the
+  "changed automations: keep" setting) a rule is already running when the person reads the sentence.
 * Neutral, because this can be revisited. A hard gate or a change notice can be added by a later ADR if the plugin
   comes to be used with unattended agents.
 
 ### Confirmation
 
-* The replies of `validate`, `apply` and `rollback` carry the sentence for a spec that passes validation, and tests
-  pin its exact text against the page's.
+* The replies of `validate`, `apply` and `rollback` carry the sentence for a spec the plugin accepts and none for one
+  it refuses, and tests pin its exact text against the page's, including for a lead over the page's length limit.
 * The PRD's milestone list and section 8 no longer describe a hard gate as planned.
 
 ## Pros and Cons of the Options
@@ -110,9 +118,8 @@ Milestone M5 therefore becomes:
 
 ## More Information
 
-* ADR-0004 (the soft gate) and ADR-0009 (the device policy) stand unchanged. Each names the hard gate as a later
-  option; this ADR decides that option: not built.
-* ADR-0010 stands unchanged: the page keeps its one control.
+* ADR-0004 (the soft gate), ADR-0009 (the device policy) and ADR-0010 (the page's one control) stand unchanged. Each
+  names the hard gate as a later option; this ADR decides that option: not built.
 
 ## For AI agents
 
