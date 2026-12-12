@@ -138,6 +138,7 @@ class Leaf:
         self.equals_text = None
         self.inverse = False  # the check is itself a "must not be" (not_equals, not_one_of)
         self.bare = False  # when the sentence says "must not be", the values are left out (they are in the line above)
+        self.mismatch = None  # (what was read, what the rule gives, their kinds) when they are of different kinds
         kind = node.get("kind")
         if kind in ("device", "variable") and isinstance(node.get("name"), str) and node.get("op") in VALUE_OPS:
             self._value(node, kind)
@@ -164,7 +165,6 @@ class Leaf:
         equality = op in ("equals", "not_equals", *LIST_OPS)
         targets = raw_target if op in LIST_OPS else [raw_target]
         shown = [plain_value(t) for t in targets]
-        self.mismatch = None  # (what was read, what the rule gives, their kinds) when the two are of different kinds
         if equality and "observed" in node and node.get("verdict") == "unknown":
             seen = node["observed"]
             bad = [t for t in targets if value_kind(t) != value_kind(seen)]
