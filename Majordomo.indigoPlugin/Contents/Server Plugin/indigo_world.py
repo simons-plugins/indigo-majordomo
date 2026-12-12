@@ -184,8 +184,8 @@ class PluginActionNames:
             if os.path.commonpath([root, path]) != root:
                 return ""  # a link out of the plugin's folder is not followed
             data = self._read(path)
-            if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
-                return ""
+            if b"<!DOCTYPE" in data or b"<!ENTITY" in data or b"\x00" in data:
+                return ""  # no declarations; a NUL means a wide encoding, which would hide one from this check
             tree = ET.fromstring(data)
         except (OSError, ValueError, ET.ParseError):  # unreadable, too big, or not XML: expected, silent
             return ""

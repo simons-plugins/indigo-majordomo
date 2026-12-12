@@ -226,6 +226,14 @@ def test_malformed_xml(indigo, tmp_path, xml):
     assert names_of(indigo) == ("Messenger", "")
 
 
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_an_entity_is_not_expanded_in_a_wide_encoding(indigo, tmp_path, encoding):
+    """The DOCTYPE check reads bytes, so a wide encoding must not carry a declaration past it."""
+    _, path = install(indigo, tmp_path)
+    path.write_bytes(ENTITY.encode(encoding))
+    assert names_of(indigo) == ("Messenger", "")
+
+
 def test_oversized_file(indigo, tmp_path):
     padding = "x" * (indigo_world.MAX_ACTIONS_BYTES + 1)
     big = f"<Actions><Action id='sendNote'><Name>Send Note</Name></Action><!--{padding}--></Actions>"
