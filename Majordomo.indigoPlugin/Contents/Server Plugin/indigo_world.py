@@ -73,18 +73,20 @@ FOUND_TTL = 600.0  # seconds a name that was found is trusted
 FAILURE_TTL = 30.0  # seconds a lookup that found nothing is trusted, so a plugin that starts later shows soon
 
 
-# The wording puts a name inside double quotes and a plugin name inside round brackets, so neither may appear in one.
-_SAFE_QUOTES = str.maketrans({'"': "'", "(": "[", ")": "]"})
+# The wording puts an action name inside double quotes and the plugin name inside round brackets, so an action name
+# may hold no double quote (its own round brackets are harmless) and a plugin name no double quote or round bracket.
+_ACTION_SAFE = str.maketrans({'"': "'"})
+_PLUGIN_SAFE = str.maketrans({'"': "'", "(": "[", ")": "]"})
 
 
-def _clean_name(value: Any) -> str:
-    """Display text from another plugin: one line, no control characters, `"` shown as `'` and round brackets as
-    square ones, at most MAX_NAME characters (a name that is cut ends in `...`). Markup is left as it is (the page
+def _clean_name(value: Any, plugin: bool = False) -> str:
+    """Display text from another plugin: one line, no control characters, `"` shown as `'` (and, in a plugin's name,
+    round brackets as square ones), at most MAX_NAME characters (a name that is cut ends in `...`). Markup is left as it is (the page
     shows every text as text)."""
     if not isinstance(value, str):
         return ""
     text = " ".join("".join(ch if ch.isprintable() or ch.isspace() else " " for ch in value).split())
-    text = text.translate(_SAFE_QUOTES)
+    text = text.translate(_PLUGIN_SAFE if plugin else _ACTION_SAFE)
     return text if len(text) <= MAX_NAME else text[:MAX_NAME - 3].rstrip() + "..."
 
 
@@ -164,7 +166,7 @@ class PluginActionNames:
         except Exception:  # whatever Indigo does, this is only a label
             return "", ""
         try:
-            plugin_name = _clean_name(plugin.pluginDisplayName)
+            plugin_name = _clean_name(plugin.pluginDisplayName, plugin=True)
         except Exception:
             plugin_name = ""
         try:
