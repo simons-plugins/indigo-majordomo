@@ -55,13 +55,21 @@ every existing spec as it was.
   used without `if`; an empty list is refused.
 * **`one_of`, `not_one_of`, `not_equals`** are comparisons on a device state or a variable, in `if` and `unless`, not in
   `when`. `one_of` and `not_one_of` take 1 to 20 values (`MAX_LIST_VALUES`) with no duplicates; `not_equals` takes one.
-  Values are typed as for `equals`, and each is compared with the same `same_value` function, so `true` is still not `1`
-  and `"5"` is still not `5`. Exactly one comparison per item still holds across the old and new keys.
+  Values are typed as for `equals`, and each is compared with the same `same_value` function. Exactly one comparison per item still holds across the old and new keys.
 * **One evaluation path.** `unless` is not evaluated by code of its own. `conditions_of(spec)` appends
   `{"not": {"any": [<unless items>]}}` to the `if` list and the engine, `explain` and the dry run evaluate that list with
   the one `evaluate`. The `not` node in the trace carries `"unless": true`, so words and paths can say where it came
   from; the rest of the tree is exactly what the written-out `not` and `any` would give. A test checks that for every
   combination of true, false and unknown.
+* **Different kinds are unknown.** The value read and every value in the rule must be of the same kind: switch
+  (true/false), number or text. If any differs, the item is unknown, with a reason naming both kinds ("the value read is
+  a switch (on) but the rule compares it with the text "on""), for all four equality comparisons (`equals`,
+  `not_equals`, `one_of`, `not_one_of`). Without this, `same_value` being type-strict made `not_equals "on"` of a
+  switch true on every firing, and `equals "true"` inside `unless` (or any `not`) could never hold, while the page
+  read as if it worked (found in review). In a list, one value of another kind makes the whole item unknown, even when
+  the value read is in the list; it is not skipped. This changes `equals` on a mismatch from false to unknown, which
+  does not act either way at the top level and closes the `not` hole. `validate` does not compare literals with live
+  values: the engine and `explain` report it when the rule is judged.
 * **Unknown stays unknown.** An `unless` item that cannot be read leaves the outcome unknown unless something else
   already makes it false (`not` of unknown is unknown, and `any` is true if any item is true, otherwise unknown if any
   is unknown). A value that cannot be read is unknown for `one_of`, `not_one_of` and `not_equals` alike, never true:
@@ -87,6 +95,11 @@ every existing spec as it was.
   `any` of `equals`), which is a choice an author has to make and a reviewer has to recognise as the same rule.
   The reference text steers agents: `not_one_of` / `not_equals` when excluding values of one thing, `unless` for separate
   exceptions, `not` only when neither fits. The old form stays valid and is worded as the new one.
+* Bad, because `not_one_of` and `not_equals` pass for every value that was not listed, including empty text and states
+  the author did not think of; when the good values are few and known, `one_of` is safer. The reference text says so.
+* Bad, because items under `unless` sit two levels deeper in the trace tree (the `not` and its `any`), so the Runs card,
+  which indents at most 8 levels, reaches that limit two groups sooner than under `if`. The validator's limit of 16 is
+  the same for both and is not changed.
 * Bad, because the wording of a rule that used `not` changes on the page (an existing rule's lead sentence and "Only if"
   line read differently, though they mean what they did).
 * Neutral, because `when` is unchanged: a trigger on "becomes one of" needs a separate decision about what firing means

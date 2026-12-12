@@ -1,7 +1,7 @@
 {
   "id": "dishwasher-not-running",
   "name": "Dishwasher is not running",
-  "description": "In the evening, tell me if the dishwasher has not been started, unless guests are staying (then it is not worth a nudge).",
+  "description": "In the evening, tell me if the dishwasher has not been started, unless guests are staying (then it is not worth a nudge). It lists the running states: any other state, including an empty or unexpected one, counts as not running.",
   "when": [
     { "time": "20:30" },
     { "time": "22:00" }
@@ -13,7 +13,7 @@
     {
       "device": { "id": 1300000013, "name": "Dishwasher Connect" },
       "state": "operationState",
-      "not_one_of": ["Run", "DelayedStart", "Pause", "Finished"]
+      "not_one_of": ["Run", "DelayedStart", "Pause", "Finished", "ActionRequired", "Aborting"]
     }
   ],
   "then": [

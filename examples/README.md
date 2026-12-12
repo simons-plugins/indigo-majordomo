@@ -21,7 +21,7 @@ Conventions:
 - `if`: all of these must hold, checked at the moment it fires. An item may
   also be `{"any": [...]}`, `{"all": [...]}` or `{"not": {...}}`, nested as needed.
   A device state or variable can be compared with `one_of`, `not_one_of` and `not_equals` as well as `equals`.
-- `unless`: the rule does not run if any of these holds; same items as `if`. See `dishwasher-not-running.json`.
+- `unless`: the rule does not run if any of these holds; same items as `if`. See `dishwasher-not-running.json`, which lists the states that count as running with `not_one_of`: an empty or unexpected state counts as not running.
 - `then`: steps run in order.
 - Durations are strings: `"90s"`, `"10m"`, `"2h"`. Times are `"23:00"` or
   sun-relative: `"sunset-20m"`, `"sunrise+1h"`.

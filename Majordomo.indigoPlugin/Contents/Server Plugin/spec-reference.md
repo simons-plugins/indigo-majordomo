@@ -94,7 +94,7 @@ Three comparisons say "not these" directly, so a rule does not have to be writte
 | `not_equals` | is not this | one value |
 
 Values follow `equals` exactly: a string, number or boolean on a device state, a string on a variable, and the same
-equality (`5` equals `5.0`, but `true` is not `1` and `"5"` is not `5`). A list with no values, a duplicate, a nested
+equality (`5` equals `5.0`). A list with no values, a duplicate, a nested
 list or a value of the wrong type is an error, at the path of the list item. A value that cannot be read is
 **unknown** for all three, never true: `not_one_of` and `not_equals` on a device that is offline do not pass, so the
 rule does not act.
@@ -141,6 +141,21 @@ On the Runs card each item is one "must not be" line, and the reason names the o
 
 Do not write `not` over `any` at the top of `if` for what `unless` says, and do not write `not` over a single `equals`
 for what `not_equals` says.
+
+**Match the kind of the value.** Write `true` or `false` for a switch state, a number for a number, and text in quotes for
+text: `"on"` is text, not a switch, and `1` is a number, not `true`. When the value read and a value in the rule are of
+different kinds (a switch against `"on"`, the text `"1"` against `1`), the check is **unknown**, not true and not
+false: the Runs card and `explain` say "could not be compared" and name both kinds, and the rule does not act. This
+holds for `equals`, `not_equals`, `one_of` and `not_one_of`, and one value of another kind in a list makes the whole
+check unknown. `validate` does not look at live values, so check the kind with `explain`.
+
+**`not_one_of` and `not_equals` pass for every value you did not list**, including empty text and states you did not
+think of. When the good values are few and known, prefer `one_of` with those. Use `not_one_of` only when "anything but
+these" is what is meant.
+
+Depth: the items of `unless` sit two levels deeper in the trace tree than those of `if` (the `not` and its `any`), so
+the Runs card, which indents at most 8 levels, reaches that limit two groups sooner there. The limit of 16 nested groups
+in the spec is the same for both.
 
 ## Calendar conditions
 
