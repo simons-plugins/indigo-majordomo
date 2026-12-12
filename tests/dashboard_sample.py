@@ -9,7 +9,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Majordomo.indigoPlugin", "Contents",
                                 "Server Plugin"))
@@ -18,11 +18,14 @@ from agent_snapshot import Entry, Snapshot
 from dashboard import build_dashboard, compact_trace
 from dashboard_detail import DashboardVersions
 from describe import summarise
+from engine_conditions import evaluate
 from engine_trace import Trace
+from engine_world import CannotRead
 from spec_versions import Listing, Version
 
 SAMPLE_NOW = datetime(2026, 12, 7, 17, 42, 0, tzinfo=timezone.utc)
 TREE_LEFT, TREE_RIGHT = {"id": 201, "name": "Tree plug left"}, {"id": 202, "name": "Tree plug right"}
+DISHWASHER = {"id": 1717661374, "name": "Dishwasher Connect"}
 COFFEE, PORCH, MODE = {"id": 210, "name": "Coffee machine"}, {"id": 220, "name": "Porch light"}, {"id": 300, "name": "house_mode"}
 
 SPECS = {
@@ -41,11 +44,22 @@ SPECS = {
                         "then": [{"device": PORCH, "turn": "on"}]},
     "coffee-tank-low": {"id": "coffee-tank-low", "name": "Coffee tank low",
                         "when": [{"device": COFFEE, "state": "waterLevel", "below": 20}],
+                        "if": [{"device": COFFEE, "state": "waterLevel", "below": 20}],
                         "then": [{"notify": {"message": "The coffee tank is low", "via": "log"}}]},
+    "weekday-heating": {"id": "weekday-heating", "name": "Weekday heating", "when": [{"time": "09:00"}],
+                        "if": [{"calendar": {"weekday": ["weekdays"]}}],
+                        "then": [{"device": {"id": 231, "name": "Study heater"}, "turn": "on"},
+                                 {"device": {"id": 232, "name": "Study lamp"}, "turn": "on"},
+                                 {"notify": {"message": "The study is warming up", "via": "log"}}]},
+    "dishwasher-done": {"id": "dishwasher-done", "name": "Dishwasher done", "when": [{"time": "20:30"}, {"time": "22:00"}],
+                        "if": [{"not": {"any": [{"device": DISHWASHER, "state": "operationState", "equals": state}
+                                                for state in ("Run", "DelayedStart", "Pause", "Finished")]}}],
+                        "then": [{"plugin_action": {"plugin_id": "com.simons-plugins.domio",
+                                                    "action_id": "sendPushNotification"}}]},
     "xmas-trees-on": {"id": "xmas-trees-on", "name": "Xmas trees on", "when": [{"time": "07:00"}, {"time": "16:00"}],
                       "then": [{"device": TREE_LEFT, "turn": "on"}, {"device": TREE_RIGHT, "turn": "on"}]},
 }
-VIEW_SWITCH = {"waiting-demo": "waiting", "garage-heater": "off", "hall-night-light": "on", "porch-when-dark": "on",
+VIEW_SWITCH = {"waiting-demo": "waiting", "weekday-heating": "on", "dishwasher-done": "on", "garage-heater": "off", "hall-night-light": "on", "porch-when-dark": "on",
                "coffee-tank-low": "on", "xmas-trees-on": "on"}
 
 
@@ -84,30 +98,33 @@ def _listing(rule_id):
     return Listing(list(reversed(made)), [])
 
 
-def _sun(text, verdict):
-    return {"kind": "sun", "detail": text, "verdict": verdict}
+class _World:
+    """What the invented rules read, so every condition tree here is the engine's own. A value that is an exception is
+    raised, as a device that cannot be read would."""
+
+    def __init__(self, devices=None, variables=None):
+        self.devices, self.variables = devices or {}, variables or {}
+
+    def read_device_state(self, device_id, state):
+        value = self.devices[(device_id, state)]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def read_variable(self, variable_id):
+        return self.variables[variable_id]
+
+    def sun_times(self, day):
+        return datetime(day.year, day.month, day.day, 7, 45), datetime(day.year, day.month, day.day, 15, 55)
 
 
-def _value(subject, op, target, observed, verdict, reason=""):
-    """A device-state or variable check as the engine keeps it, with the value it read (none when `observed` is None
-    and a reason is given: the value could not be read)."""
-    node = {"kind": "variable" if subject.startswith("variable ") else "device",
-            "detail": f"{subject} {op} {target!r}", "subject": subject, "op": op, "target": target, "verdict": verdict}
-    if reason:
-        node["reason"] = reason
-    else:
-        node["observed"] = observed
-    return node
-
-
-def _tree(*leaves):
-    verdicts = [leaf["verdict"] for leaf in leaves]
-    top = "false" if "false" in verdicts else "unknown" if "unknown" in verdicts else "true"
-    return {"kind": "all", "verdict": top, "children": list(leaves)}
+def _engine_tree(rule, when, day=None, devices=None, variables=None):
+    """The condition tree the engine itself makes for the rule's `if` at `when` (a naive local time)."""
+    return evaluate(SPECS[rule].get("if", []), _World(devices, variables), when, day)[1]
 
 
 def _record(rule, minutes_ago, outcome, now, count=1, span=0, fired_by=None, conditions=None, errors=None, detail=None,
-            version=None):
+            version=None, loose=False):
     spec = SPECS[rule]
     when = (now - timedelta(minutes=minutes_ago)).replace(tzinfo=None)
     trace = Trace(rule, when, fired_by or {"when_index": 0, "kind": "time", "time": "07:00"}, spec["then"])
@@ -122,6 +139,8 @@ def _record(rule, minutes_ago, outcome, now, count=1, span=0, fired_by=None, con
     if count > 1:  # a run of identical firings, as the history stores them
         first = (now - timedelta(minutes=minutes_ago + span)).replace(tzinfo=None)
         record.update(count=count, first_when=first.replace(tzinfo=timezone.utc).isoformat(timespec="seconds"))
+    if loose:  # counted by the previous format: how far apart the runs were is not recorded
+        record["loose"] = True
     return record
 
 
@@ -143,15 +162,23 @@ def build_sample(now: datetime = SAMPLE_NOW) -> dict:
 def _build(now: datetime) -> dict:
     day = 24 * 60
     changed = {"when_index": 0, "kind": "device", "device": 210, "state": "waterLevel", "new": 35, "previous": 36}
-    mode = "variable house_mode (300)"
-    dark = _tree(_sun("sun is down", "true"), _value(mode, "equals", "home", "home", "true"))
-    light = _tree(_sun("sun is down", "false"), _value(mode, "equals", "home", "home", "true"))
-    unsure = _tree(_value("Coffee machine (210) state waterLevel", "below", 20, None, "unknown",
-                          "cannot read: Coffee machine is not responding"))
-    enough = _tree(_value("Coffee machine (210) state waterLevel", "below", 20, 35, "false"))
-    every = {"when_index": 0, "kind": "every", "every": "5m"}
+    home = {MODE["id"]: "home"}
+    noon, evening_now = datetime(2026, 12, 7, 12, 0), datetime(2026, 12, 7, 17, 0)
+    dark = _engine_tree("porch-when-dark", evening_now, variables=home)  # the sun is down and the house is home
+    light = _engine_tree("porch-when-dark", noon, variables=home)  # the sun is still up
+    unsure = _engine_tree("coffee-tank-low", noon, devices={(COFFEE["id"], "waterLevel"): CannotRead("Coffee machine is not responding")})
+    enough = _engine_tree("coffee-tank-low", noon, devices={(COFFEE["id"], "waterLevel"): 35})
+    every = {"when_index": 0, "kind": "interval", "every": "5m", "due": "2026-12-07T12:00:00"}
     xmas = {"when_index": 1, "kind": "time", "time": "16:00"}
+    saturday = datetime(2026, 12, 5, 9, 0)  # the weekday rule is checked on a Saturday and does nothing
+    evening = datetime(2026, 12, 6, 22, 0)
     records = [  # oldest first; a run before versions were noted carries none ("version not recorded")
+        _record("weekday-heating", int((now.replace(tzinfo=None) - saturday).total_seconds() // 60), "conditions_false", now,
+                conditions=_engine_tree("weekday-heating", saturday, date(2026, 12, 5)),
+                fired_by={"when_index": 0, "kind": "time", "time": "09:00"}),
+        _record("dishwasher-done", int((now.replace(tzinfo=None) - evening).total_seconds() // 60), "ran", now, count=2,
+                span=90, conditions=_engine_tree("dishwasher-done", evening, devices={(DISHWASHER["id"], "operationState"): "Ready"}), loose=True,
+                fired_by={"when_index": 1, "kind": "time", "time": "22:00"}),
         _record("waiting-demo", 3000, "ran", now, version=1),
         _record("xmas-trees-on", 2082, "ran", now, fired_by={"when_index": 0, "kind": "time", "time": "07:00"}),
         _record("coffee-tank-low", 2012, "conditions_false", now, fired_by=changed, conditions=enough),
@@ -170,6 +197,7 @@ def _build(now: datetime) -> dict:
         _record("garage-heater", 12, "ran", now, version=2),
         _record("coffee-tank-low", 4, "conditions_false", now, fired_by=changed, conditions=enough),
     ]
+    records.sort(key=lambda record: record["last_when"])
     entries, view = [], {}
     for rule_id, spec in SPECS.items():
         entries.append(Entry(id=rule_id, name=spec["name"], file=f"{rule_id}.json",

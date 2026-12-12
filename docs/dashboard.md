@@ -65,19 +65,35 @@ reload keeps it and back and forward work.
     status. It matches devices named directly in the rules. It does not see variables, action groups or devices inside
     another plugin's action settings, and the page says so. A rule whose spec is not loaded cannot be compared, and the
     note says so;
-  - **Runs** lists one card per record, newest first, up to 20 per rule in the data. The tab says "Runs (N)" and the
-    heading "N runs, newest first", or "N runs in M rows, newest first" when some cards stand for several runs, so the
-    two numbers are always the same runs. A card for several identical runs says "first time to last time, N times,
-    less than 15 minutes apart each; the values shown are from the latest"; a card for one run shows its own time. The Runs view shows times to the second ("11:09:41", "yesterday 20:30:00"), at both ends of a merged card, so runs seconds apart are told apart; every other time on the page stays to the minute. Every card shows its own **Fired by**, the
-    version it used ("Version not recorded" for a run from before versions were noted) and its steps with what each did
-    or its error. Each card leads with **one sentence about the checks** (below), coloured by what happened: green when
-    the checks passed, red when they stopped the rule, amber when they could not be decided. The full list of checks is
-    behind **Show each check** (closed until you open it; it stays open across refreshes). In that list true and false
-    are plain type, not green and red, because a false check under a "not" is what lets a rule go on; unknown is amber
-    and underlined. Above the list, **All / Acted / Did nothing / Failed / Other** buttons filter the cards and show the number
+  - **Runs** lists one card per record, newest first, up to 20 of each kind per rule in the data. The tab says
+    "Runs (N)" and the heading "N runs, newest first", or "N runs in M rows, newest first" when some cards stand for
+    several runs, so the two numbers are always the same runs. Each card reads, top to bottom:
+    - the outcome (**Ran**, **Did not run**, **Failed** ...) and the time, to the second ("11:09:41", "yesterday
+      20:30:00"; every other time on the page stays to the minute). A card for one run shows its time; for two runs "A and
+      B"; for more "N runs between A and B", and, when the plugin kept them as runs less than 15 minutes apart, "each less
+      than 15 minutes after the one before". A card for several runs adds "Details are from the latest run.";
+    - **Why:** one plain sentence, made by the plugin: why the rule did not run ("it only runs on weekdays, and it was
+      Saturday.", "houseMode was away, and it must not be.") or what let it run ("Dishwasher Connect was Ready.");
+    - **Started by:** what set it off, in words ("the 22:00 time", "Dishwasher Connect operationState changed to Run"),
+      and the version it used ("Version not recorded" for a run from before versions were noted);
+    - **Did:** the steps, with what each did or its error, only on a card whose run started (ran, failed, cut short). A
+      run that did not start has no list of steps;
+    - **Checks:** what the rule needs and what was found, one line each, with a mark: **✓** needed and met, **✗** needed
+      and not met, **?** could not be checked ("✓ Dishwasher Connect operationState must not be Run, DelayedStart, Pause
+      or Finished. It was Ready."). A mark always means good for the rule running: a `not` over several checks is one
+      "must not be" line for each ("✗ houseMode must not be away. It was away." and "✓ alarmArmed must not be true. It
+      was false."), so a ✓ never sits beside a statement that could be read as true. The marks are text with labels, and ✗ is amber, not red; red is for failed runs and
+      failed steps. There is no true or false anywhere.
+    A card from a file written by 2026.13.x has no list of checks and no **Started by** words: it shows its stored
+    sentence as the reason exactly as it was stored (less only the engine's "[judged on ...]" note) and its trigger text;
+    a row with no sentence at all shows its own words ("checked, did nothing"). A card whose plain words could not be made
+    says so in the data and shows that older sentence; the plugin logs it once for the rule.
+    Above the list, **All / Acted / Did nothing / Failed / Other** buttons filter the cards and show the number
     of runs in each (every card falls under exactly one, so they add up to All: Other holds missed reports, runs
     skipped, conditions that could not be decided and runs cut short). They work on the runs the data holds, and the page says when that is not all of the rule's history
-    ("Showing 23 of the 60 runs since Majordomo began tracking this rule"). A data file of the previous format
+    ("Showing 23 of the 60 runs recorded": the total is the runs kept plus the runs the history
+    recorded as dropped). A data file written by 2026.13.0, which has no `runs_dropped_until`, still draws and shows no
+    note; a data file of the previous format
     (version 2) still draws: its cards have no sentence and lead with their own words, and a file newer than the page
     is refused with a message that says so;
   - **History** lists the kept versions newest first (up to 8 are shown, of the 20 the plugin keeps; it says when some
@@ -200,7 +216,7 @@ ids are always values, never keys. Times are text with a UTC offset.
 | `history_lost` | null, or `since` and `message` when the run history could not be read (shown for a week) |
 | `plugin_problems` | the plugin's current problems: `key`, `message`, `since` |
 | `recent` | rows, newest first (a row is below). The page shows each rule's own `runs` instead; this is kept for other readers of the file |
-| `rules` | each rule, already ordered: `id`, `name`, `status`, `summary` (one line), `device_id` (the rule's own Indigo device, 0 when it has none: what the switch sends to), `lead` (the generated lead sentence, built only from the spec's starts, conditions and steps; empty when there is no spec or it could not be described), `trigger_summary` (what starts it, one short line), `author_note` (the spec's own `description`, shown apart), `description` (`when`, `only_if`, `steps`: plain-English lines, shown as Starts, Only if and Does) and `description_note` (empty unless a spec could not be described), `others` (other rules naming any of the same devices: `id`, `name`, `status`, `devices`, `summary`) and `others_note` (what that matching does not see, and which rules could not be compared), `current_version` (the kept version with the loaded text, 0 if none) and `current_version_note` (why, when 0), `history` (`versions`: each `number`, `saved_at`, `source`, `reason`, `against` (the version it is compared with, 0 for the first), `diff` (lines starting `+`, `-`, a space or `@@`), `diff_capped` (lines left out) and `diff_note`; and `kept`, `note` and `error`: `error` is non-empty, and `versions` empty, when the kept versions could not be read), `pending_change` (null unless the rule is waiting; else `kind` `last_ran` (against the version recorded as last running), `unchanged` (the loaded text is the one that last ran, so it is waiting because its file was unloaded or failing, not because it changed), `previous`, `new` or `unavailable` (with the reason in `note`: never null for a waiting rule), `from`, `to`, `diff`, `diff_capped`, `note`), `problem` (text, may be empty), `last_run` (the last run that acted: null, or `when` and `result` `ok` or `failed`), `last_check` (the last check that did nothing: null or `when`), `last_failure` (null, or `when` and `outcome`), `tracked_since` (when the plugin first saw the rule), `runs` (rows, newest first: the newest 20 of each of the three kinds the history keeps, mixed by time, so every record kept for the rule is listed), `runs_total` (firings since the rule was first tracked; a missed report is not a firing), `runs_kept` (firings the kept records stand for, missed reports not counted) and `runs_note` (empty, or "Earlier runs are no longer kept." whenever `runs_kept` is below `runs_total`: any real run that is not kept), `spec` (the file as loaded, pretty-printed, plugin action setting values hidden), `spec_note` (that they are hidden, or why there is no spec to show) |
+| `rules` | each rule, already ordered: `id`, `name`, `status`, `summary` (one line), `device_id` (the rule's own Indigo device, 0 when it has none: what the switch sends to), `lead` (the generated lead sentence, built only from the spec's starts, conditions and steps; empty when there is no spec or it could not be described), `trigger_summary` (what starts it, one short line), `author_note` (the spec's own `description`, shown apart), `description` (`when`, `only_if`, `steps`: plain-English lines, shown as Starts, Only if and Does) and `description_note` (empty unless a spec could not be described), `others` (other rules naming any of the same devices: `id`, `name`, `status`, `devices`, `summary`) and `others_note` (what that matching does not see, and which rules could not be compared), `current_version` (the kept version with the loaded text, 0 if none) and `current_version_note` (why, when 0), `history` (`versions`: each `number`, `saved_at`, `source`, `reason`, `against` (the version it is compared with, 0 for the first), `diff` (lines starting `+`, `-`, a space or `@@`), `diff_capped` (lines left out) and `diff_note`; and `kept`, `note` and `error`: `error` is non-empty, and `versions` empty, when the kept versions could not be read), `pending_change` (null unless the rule is waiting; else `kind` `last_ran` (against the version recorded as last running), `unchanged` (the loaded text is the one that last ran, so it is waiting because its file was unloaded or failing, not because it changed), `previous`, `new` or `unavailable` (with the reason in `note`: never null for a waiting rule), `from`, `to`, `diff`, `diff_capped`, `note`), `problem` (text, may be empty), `last_run` (the last run that acted: null, or `when` and `result` `ok` or `failed`), `last_check` (the last check that did nothing: null or `when`), `last_failure` (null, or `when` and `outcome`), `tracked_since` (when the plugin first saw the rule), `runs` (rows, newest first: the newest 20 of each of the three kinds the history keeps, mixed by time, so every record kept for the rule is listed), `runs_total` (runs since the rule was first tracked: `runs_kept` plus the runs recorded as dropped; a missed report is not a run), `runs_kept` (runs the kept records stand for, missed reports not counted), `runs_note` (empty, or "N earlier runs are no longer kept." ("1 earlier run is no longer kept."), said only when the history recorded dropping runs to stay within its limits) and `runs_dropped_until` (empty, or when the newest dropped run last ran, as a time with a UTC offset; the page shows it as "..., the latest from 16:00 yesterday."), `spec` (the file as loaded, pretty-printed, plugin action setting values hidden), `spec_note` (that they are hidden, or why there is no spec to show) |
 
 A **row** has `id` (the rule, the first time to the second and the outcome; a second row that would have the same id gets `|2`, a third `|3`, in time order, so ids are unique and stay the same between rebuilds), `rule_id`, `rule_name`, `outcome` (the engine's word), `kind` (`ran`,
 `nothing`, `failed` or `attention`), `text` (such as "ran · 2 steps", "checked, did nothing", "failed at step 2"), `when`
@@ -209,7 +225,35 @@ A **row** has `id` (the rule, the first time to the second and the outcome; a se
 or null when none was read, because it could not be, or the check is of another kind; null is never a guess), `steps` (`index`, `text`, `status` `ok`, `failed` or `not_run`, `error`) and `detail` (the
 engine's note), then, new in format 3:
 
-* `verdict`: one plain sentence about the checks, empty when the run had none to speak of (a missed firing, say).
+* `why`, `requirements` and `started_by` (all optional: a file whose rows lack them still draws, and the format version
+  stays 3):
+  * `why`: one plain sentence, no "Passed:" or "Stopped at:" prefix, no ids, no engine notes. For a run that did not
+    run it names the first need that was not met; for one that ran it gives the one or two readings that let it
+    ("Dishwasher Connect was Ready."), else "all N checks were met."; a rule with no checks says "it has no checks.";
+    it is built from the checks at the top that decided the outcome, never from one inside a group that held. A check
+    that could not be read says "<check> could not be read: <reason>."; a value that was read but is not a number where a
+    number is needed says "Thermostat temp was warm, which is not a number."; a run that was skipped, tripped, hit an
+    internal error or whose trigger could not be told says that instead. For a record written before these existed it
+    is the stored `verdict` with anything in square brackets removed;
+  * `requirements`: a list of `text` (the need, a sentence), `found` (what was found, a sentence, or empty), `met`
+    (`yes`, `no` or `unknown`: a mark means good for the rule running, so "alarmArmed must not be
+    true" with "It was false" is `yes`) and `depth` (0, or how far into a group). `met` is also `none` for the one line that is only a note ("10 more checks are
+    not shown."), which has no mark. Each top-level `if` item is one line ("all of
+    these" is never printed); `any` is "At least one of these must be true:" with its checks one level in; a `not` over
+    one check is "must not be ..."; a `not` over several equals checks of one value is one line ("X must not be A, B or
+    C"); a `not` over a list of other checks is one "must not be" line for each, at the same depth with no header, but only where
+    every check around it must hold (the top, an `all`); inside an either/or group the same list is one line, "All of
+    these must hold:", marked with the group's own result, with the "must not be" lines one level in; a `not` over an
+    `all` is "At least one of these must be true:" with each check stated negated. A group's mark always follows
+    its own checks under its own words. A
+    calendar, sun or time-window check says what it needs and what the day or time was; an on/off state reads "must be
+    on" and "It was off". Names are the device and variable names without their numeric ids, and state names as they are.
+    Up to 30 lines, then "N more checks are not shown.". Empty for a record that has none;
+  * `started_by`: what set the run off, in words ("the 22:00 time", "the 5m timer", "Dishwasher Connect operationState
+    changed to Run", "... stayed at Run for 5m"), or empty when it cannot be put in words cleanly (the page then shows
+    the older trigger text);
+* `verdict`: one plain sentence about the checks, empty when the run had none to speak of (a missed firing, say). The page
+  does not show it; it is kept for other readers of the file.
   `Stopped at: Dishwasher Connect (1717661374) state operationState was 'Run', which it must not be` for a run stopped
   by a "not", `Stopped at: <subject> was 15, not above 20` for a check that was not met,
   `Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run', 'DelayedStart', 'Pause' or
@@ -262,7 +306,7 @@ checks saying the same true, false or unknown (`shape`: every check and its verd
 later one started less than 15 minutes after the earlier one's last time (`MERGE_WITHIN`; exactly 15 is not merged). Both
 keys are worked out when the record is made, in Python, not read back out of text. So a rule that fires every second
 because a device level keeps moving costs one record while the same check keeps stopping it, even though the value in
-"Fired by" and the readings change; the merged record keeps the newest run's trigger text, readings and sentence, and
+"Started by" and the readings change; the merged record keeps the newest run's trigger text, readings and sentence, and
 the page says the values shown are from the latest. A different check stopping the rule, a changed verdict, a
 different engine note or a different step result starts a new record. A rule that fires at 20:30 and again at 22:00 has
 two records, each with its own time. Records are merged once, as each run is recorded; the data file is built from the
@@ -271,12 +315,23 @@ says, as a safety bound against a damaged file. When the plugin finds a rule has
 it drops that rule's records with its facts; a rule that is only switched off, or whose file fails to load but whose
 device remains, keeps both.
 
+Whenever records are removed to stay within these limits (when a run is recorded, when a file is read that holds more
+than the limits allow, when runs cut short are added at start-up, and at the `MAX_FILE_RECORDS` bound), the history adds
+the removed records' run counts to that rule's `dropped` and sets `dropped_until` to the newest removed run's last time.
+A merged record counts all its runs. A missed report is not a run and is not counted. Nothing else counts as dropped: a
+deleted rule's records and facts go together (a rule created later with the same id starts at 0), and a history that
+could not be read is reported by its own lost notice. This is what the page's "earlier runs are no longer kept" note
+and `runs_total` come from; they are not inferred by comparing a counter with the records stored. Both keys are optional
+in the file: a file written by 2026.13.0 has neither (nothing is carried over from its old firing counter, `total`, which
+is removed on load), and a `dropped` that is not a whole number of at least 0, or a `dropped_until` that is not a time
+with a UTC offset, makes the file unreadable in the way below. The history file stays version 2.
+
 A new record is saved within about 5 seconds; a change that only moves counts and times is saved at most every 30 seconds; and
 the history is always saved at shutdown. The engine and its trace ring are not changed.
 
 Outside that bound the file also keeps a few facts for each rule, so a rule's last line never depends on the capped
-list: its last run that acted, its last check that did nothing, its last failure, how many firings it has had, since
-when it has been tracked, and the due times of its time-trigger firings of the last 48 hours (which is how a "missed"
+list: its last run that acted, its last check that did nothing, its last failure, since when it has been tracked, how
+many runs were dropped to stay within the limits (`dropped`) and when the newest of them last ran (`dropped_until`), and the due times of its time-trigger firings of the last 48 hours (which is how a "missed"
 report is recognised as handled). The facts of a rule are dropped once the rule no longer exists (no file, no device,
 no problem entry still showing it), and never before the first scan of the automations folder has finished.
 

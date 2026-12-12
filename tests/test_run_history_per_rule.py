@@ -154,7 +154,8 @@ def test_totals_and_last_run_facts_do_not_depend_on_the_capped_lists(tmp_path):
     feed(h, at("r", "ran", day(1, 0)))
     feed(h, *varied(500, start=datetime(2026, 12, 6, 0, 0)))
     fact = h.facts["r"]
-    assert fact["total"] == 501 and fact["acted"]["when"].startswith("2026-12-07T01:00") and fact["checked"]
+    runs_kept = sum(r["count"] for r in h.records)
+    assert runs_kept + fact["dropped"] == 501 and fact["acted"]["when"].startswith("2026-12-07T01:00") and fact["checked"]
 
 
 def test_a_file_cannot_make_the_history_unbounded(tmp_path, monkeypatch):
@@ -173,7 +174,7 @@ def test_a_file_cannot_make_the_history_unbounded(tmp_path, monkeypatch):
 
 def v1_record(rule="r", count=1, first="2026-12-07T08:00:00+00:00", last="2026-12-07T08:30:00+00:00", outcome="ran"):
     rec = compact_trace(at(rule, outcome, day(8, 0)).to_dict(), rule.upper(), None, first)
-    for key in ("verdict", "trigger_key", "shape"):  # a version 1 file has none of these
+    for key in ("verdict", "trigger_key", "shape", "why", "requirements", "started_by"):  # an old record has none of these
         rec.pop(key, None)
     rec.update(count=count, first_when=first, last_when=last)
     return rec
@@ -194,7 +195,7 @@ def test_a_version_one_file_loads_keeps_merged_records_merged_and_is_written_as_
     assert h.load(NOW) == "" and h.lost is None
     assert [(r["count"], r["first_when"], r["last_when"]) for r in h.records] == \
         [(14, "2026-12-07T08:00:00+00:00", "2026-12-07T08:30:00+00:00")]
-    assert h.facts["r"]["total"] == 40 and h.facts["r"]["acted"]["outcome"] == "ran"
+    assert "total" not in h.facts["r"] and h.facts["r"]["acted"]["outcome"] == "ran"
     assert h.dirty and h.urgent
     h.save(NOW)
     saved = json.loads(path.read_text())
@@ -325,12 +326,12 @@ def test_rows_without_checks_have_no_verdict_and_no_checks_flag():
 def test_the_totals_and_the_note_are_truthful_when_records_were_dropped():
     recs = [dict(v1_record(first=f"2026-12-07T{h:02d}:00:00+00:00", last=f"2026-12-07T{h:02d}:00:00+00:00"),
                  trigger=str(h), count=1) for h in range(23)]
-    doc = build([entry("r")], recs, facts={"r": {"acted": None, "checked": None, "failed": None, "total": 60,
+    doc = build([entry("r")], recs, facts={"r": {"acted": None, "checked": None, "failed": None, "dropped": 37,
                                                "since": "x"}})
     rule = doc["rules"][0]
     assert (rule["runs_total"], rule["runs_kept"], len(rule["runs"])) == (60, 23, 20)
-    assert rule["runs_note"] == "Earlier runs are no longer kept."
-    quiet = build([entry("r")], recs[:3], facts={"r": {"acted": None, "checked": None, "failed": None, "total": 3,
+    assert rule["runs_note"] == "37 earlier runs are no longer kept."
+    quiet = build([entry("r")], recs[:3], facts={"r": {"acted": None, "checked": None, "failed": None, "dropped": 0,
                                                        "since": "x"}})["rules"][0]
     assert quiet["runs_note"] == ""
 

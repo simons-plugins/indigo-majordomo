@@ -3,7 +3,7 @@
 The engine keeps each rule's traces in memory only, so after a restart "Recently" would be blank. This keeps a bounded
 list of *records* (see `dashboard.py`) in the plugin's preferences folder, next to `status.json`, and, outside that
 bound, a few *facts* per rule: its last run that acted, its last check that did nothing, its last failure, how many
-firings it has had and since when it has been tracked. So a rule's last line never depends on the capped list. It is
+runs it dropped to stay within the limits (and when the newest ran), and since when it has been tracked. So a rule's last line never depends on the capped list. It is
 separate from the engine: it only reads the traces the engine already holds (and the ones of a rule that was just
 removed), and the engine's own ring is not changed.
 
@@ -49,19 +49,29 @@ NOT_HANDLED = ("missed", "trigger_unknown")  # outcomes that say the due time wa
 KINDS = ("stopped", "unrecorded", "loaded")  # the judgements a missed row can carry
 
 
-def limit_per_rule(records: list) -> list:
-    """The records (oldest first) with each rule's oldest ones of each kind dropped past its limit, and the whole list
-    cut to the safety bound. Neither kind of one rule, nor any other rule, can push a record out."""
+def split_by_limit(records: list) -> tuple:
+    """(the records kept, the records dropped), both oldest first: each rule's oldest ones of each kind dropped past
+    its limit, and the whole list cut to the safety bound. Neither kind of one rule, nor any other rule, can push a
+    record out. Pure: nothing is changed."""
     limits = {"nothing": MAX_NOTHING_PER_RULE, "acted": MAX_ACTED_PER_RULE, "other": MAX_OTHER_PER_RULE}
     seen: dict = {}
-    keep = []
+    keep, over = [], []
+    cut = list(records[:-MAX_FILE_RECORDS]) if len(records) > MAX_FILE_RECORDS else []  # older than the bound allows
     for record in reversed(records[-MAX_FILE_RECORDS:]):
         key = (record["rule_id"], kind_of(record))
         seen[key] = seen.get(key, 0) + 1
         if seen[key] <= limits[key[1]]:
             keep.append(record)
+        else:
+            over.append(record)
     keep.reverse()
-    return keep
+    over.reverse()
+    return keep, cut + over  # the cut ones are older than every other record, so this is oldest first
+
+
+def limit_per_rule(records: list) -> list:
+    """The records kept by `split_by_limit`."""
+    return split_by_limit(records)[0]
 
 
 _TEXT_KEYS = ("rule_id", "rule_name", "outcome", "first_when", "last_when", "detail", "trigger")
@@ -83,7 +93,9 @@ def _valid_record(record) -> bool:
     try:
         return (isinstance(record, dict) and all(isinstance(record.get(k), str) for k in _TEXT_KEYS)
                 and isinstance(record.get("verdict", ""), str)
-                and isinstance(record.get("trigger_key", ""), str) and isinstance(record.get("shape", ""), str) and _whole(record.get("count")) and record["count"] >= 1 and _whole(record.get("step_count"))
+                and isinstance(record.get("trigger_key", ""), str) and isinstance(record.get("shape", ""), str)
+                and isinstance(record.get("why", ""), str) and isinstance(record.get("words_fault", ""), str) and isinstance(record.get("started_by", ""), str)
+                and _valid_requirements(record.get("requirements", [])) and _whole(record.get("count")) and record["count"] >= 1 and _whole(record.get("step_count"))
                 and isinstance(record.get("conditions"), list) and len(record["conditions"]) <= MAX_CONDITION_NODES + 1
                 and all(isinstance(c, dict) for c in record["conditions"])
                 and isinstance(record.get("steps"), list) and len(record["steps"]) <= MAX_STEPS
@@ -94,6 +106,13 @@ def _valid_record(record) -> bool:
                 and _aware_time(record["first_when"]) and _aware_time(record["last_when"]))
     except (ValueError, TypeError):
         return False
+
+
+def _valid_requirements(value) -> bool:
+    """The plain-words list of a record: absent (a record from before it was made) or a bounded list of lines."""
+    return isinstance(value, list) and len(value) <= 40 and all(
+        isinstance(r, dict) and isinstance(r.get("text"), str) and isinstance(r.get("found"), str)
+        and r.get("met") in ("yes", "no", "unknown", "none") and _whole(r.get("depth")) for r in value)
 
 
 def _valid_version(value) -> bool:
@@ -161,6 +180,7 @@ def _tidy_facts(facts: dict, now: datetime) -> None:
     trimmed, never a reason to lose the history. A rule of the previous build (no occurrences) gets `legacy_before`:
     the time-window match on its `fired` list and records is used for due times before this moment only."""
     for fact in facts.values():
+        fact.pop("total", None)  # the firing counter of an earlier build: it could drift from the records, so it is gone
         if "fired" in fact:
             fact["fired"] = _good_times(fact["fired"], MAX_FIRED)
         raw = fact.get("occurrences")
@@ -181,15 +201,27 @@ def _open_runs(value) -> list:
 
 def _valid_facts(facts) -> bool:
     return isinstance(facts, dict) and all(
-        isinstance(k, str) and isinstance(f, dict) and _whole(f.get("total")) and f["total"] >= 0
-        and isinstance(f.get("since"), str) and _valid_marks(f) for k, f in facts.items())
+        isinstance(k, str) and isinstance(f, dict) and isinstance(f.get("since"), str) and _valid_marks(f)
+        and _valid_dropped(f) for k, f in facts.items())
+
+
+def _valid_dropped(fact: dict) -> bool:
+    """`dropped` (runs removed to stay within the limits) and `dropped_until` (when the newest of them last ran) are
+    optional, since a file of the previous build has neither: absent reads as nothing dropped."""
+    if "dropped" in fact and not (_whole(fact["dropped"]) and fact["dropped"] >= 0):
+        return False
+    if "dropped_until" in fact:
+        if not isinstance(fact["dropped_until"], str):
+            return False
+        _aware_time(fact["dropped_until"])
+    return True
 
 
 class RunHistory:
     def __init__(self, path: str):
         self.path = path
         self.records: list = []  # oldest first
-        self.facts: dict = {}  # automation id -> acted, checked, failed (each None or a mark), total, since
+        self.facts: dict = {}  # automation id -> acted, checked, failed (each None or a mark), since, dropped, dropped_until
         self.began: str = ""  # when this history file was first made
         self.lost: Optional[dict] = None  # {"since": time, "message": text} while the notice is shown
         self.dirty = False  # something changed since the last save
@@ -232,16 +264,17 @@ class RunHistory:
                     raise ValueError("its notice of lost history is not valid")
                 _aware_time(lost["since"])
             _tidy_facts(facts, now)
-            records = limit_per_rule(data["records"])  # a version 1 file is converted here: records stay as they are
+            stored = len(data["records"])
+            self.records, self.facts = data["records"], facts
+            self._trim()  # a version 1 file is converted here: records stay as they are
+            records = self.records
             if data["version"] < 2:  # runs counted by version 1 were merged whatever the gap: say that is not known
                 for record in records:
                     if record["count"] > 1:
                         record["loose"] = True
-            self.records = records
-            self.facts = facts
             self._interrupted(_open_runs(data.get("open_runs")))
             self.began = began or aware(now)
-            if data["version"] < HISTORY_VERSION or len(records) < len(data["records"]):
+            if data["version"] < HISTORY_VERSION or len(records) < stored:
                 self.dirty = self.urgent = True  # written again in the current format, within the current limits
             self.lost = lost if lost is not None and 0 <= (now - _aware_time(lost["since"])).total_seconds() \
                 < LOST_NOTICE.total_seconds() else None
@@ -298,19 +331,18 @@ class RunHistory:
         for auto_id in auto_ids:
             self._observed.setdefault(auto_id, aware(now))
             if auto_id not in self.facts:
-                self.facts[auto_id] = {"acted": None, "checked": None, "failed": None, "total": 0,
+                self.facts[auto_id] = {"acted": None, "checked": None, "failed": None,
                                        "since": aware(now), "occurrences": []}
                 self.dirty = True
 
     def _fact(self, auto_id: str, since: str) -> dict:
-        return self.facts.setdefault(auto_id, {"acted": None, "checked": None, "failed": None, "total": 0,
+        return self.facts.setdefault(auto_id, {"acted": None, "checked": None, "failed": None,
                                                "since": since, "occurrences": []})
 
     def _note(self, auto_id: str, record: dict) -> None:
         if record["outcome"] == "missed":  # not a firing: it is neither a run nor a check
             return
         fact = self._fact(auto_id, record["first_when"])
-        fact["total"] += 1
         mark = {"when": record["last_when"], "outcome": record["outcome"]}
         if record.get("spec_version") is not None:
             mark["spec_version"] = record["spec_version"]
@@ -320,6 +352,22 @@ class RunHistory:
             fact["checked"] = {"when": record["last_when"]}
         if record["outcome"] in FAILED_OUTCOMES:
             fact["failed"] = mark
+
+    def _trim(self) -> None:
+        """Keep the records within the limits and write down what that dropped: each rule's `dropped` (runs, so a
+        merged record counts its whole count) and `dropped_until` (the newest dropped run's last time). A missed
+        report is not a run, so dropping one is not counted. Only this removes records for the limit: a deleted rule's
+        records (`prune_facts`) and an unreadable file (`lost`) are reported in their own ways."""
+        self.records[:], dropped = split_by_limit(self.records)
+        for record in dropped:
+            if record["outcome"] == "missed":
+                continue
+            fact = self._fact(record["rule_id"], record["first_when"])
+            fact["dropped"] = fact.get("dropped", 0) + record["count"]
+            if "dropped_until" not in fact or _aware_time(record["last_when"]) > _aware_time(fact["dropped_until"]):
+                fact["dropped_until"] = record["last_when"]
+        if dropped:
+            self.dirty = True
 
     # -- which due times were handled ------------------------------------------------------------------------------
 
@@ -423,7 +471,7 @@ class RunHistory:
             self._note(run["rule_id"], record)
             self.records.append(record)
         self.records.sort(key=lambda r: _aware_time(r["last_when"]))  # stable: equal times keep their order
-        self.records[:] = limit_per_rule(self.records)
+        self._trim()
         self.dirty = self.urgent = True
 
     def _note_occurrence(self, auto_id: str, due_text: str, at_text: str) -> None:
@@ -540,7 +588,7 @@ class RunHistory:
             self._note(auto_id, record)
             if add_record(self.records, record):
                 self.urgent = True
-        self.records[:] = limit_per_rule(self.records)
+        self._trim()
         self.dirty = True
 
     def ingest(self, auto_id: str, name: str, traces: list, spec_text: Optional[str],

@@ -174,6 +174,13 @@ absent when the value could not be read; the node's `verdict` is then `unknown` 
 `observed` is never a value. `subject`, `op` and `target` were added in 2026.13.0; `observed` was there before, and a
 trace from a plugin of an earlier version has no `subject`, `op` or `target`.
 
+A calendar check also carries `calendar` (the spec's own object), `parts` (a list of `name` and `ok` for each part that
+was given), `date` (the day it judged) and `weekday`. A sun check carries `want` (`up` or `down`) and, when the sun times
+could be read, `observed`: `before sunrise`, `daytime` or `after sunset`. A time window carries the `after` and `before`
+it was given and `observed`, the time of day it judged, as `HH:MM`. A device or variable check also carries `name`
+(the name without its id) and, for a device, `state`. These were added in 2026.14.0, for the plain words on the
+dashboard; a trace from an earlier version lacks them.
+
 ```json
 {"ok": true, "error": "", "snapshotAt": "2026-12-07T12:00:11+00:00", "startedAt": "2026-12-07T12:00:00+00:00",
  "stale": false, "id": "123", "loadedAt": "2026-12-07T12:00:05+00:00", "total": 1, "returned": 1, "tracesJson": "[{\"automation_id\": \"123\", \"when\": \"2026-12-07T12:00:10\", ... \"outcome\": \"ran\"}]"}
