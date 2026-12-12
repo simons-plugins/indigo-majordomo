@@ -183,3 +183,85 @@ def test_the_cases_the_reviewers_reproduced_read_right():
     nested = rule(**{"if": [{"not": {"any": [{"not": {"device": DISH, "state": "operationState", "equals": "Run"}}]}}]})
     tree = evaluate(conditions_of(nested), World({(1, "operationState"): "Idle"}), NOW)[1]
     assert verdict_for("conditions_false", tree) == f"Stopped at: {SUBJECT} was 'Idle', and it must be 'Run'"
+
+
+# -- 4. the lead cancels a single inverse check ---------------------------------------------------------------------------
+
+X = {"device": DISH, "state": "operationState"}
+HEAD = "At 20:30 or at 22:00, "
+END = ", it will send a notification."
+
+
+@pytest.mark.parametrize("spec, text", [
+    (rule(unless=[dict(X, not_equals="Run")]), "if Dishwasher Connect operationState is 'Run'"),
+    (rule(unless=[dict(X, not_one_of=["A", "B"])]), "if Dishwasher Connect operationState is 'A' or 'B'"),
+    (rule(**{"if": [{"not": {"any": [dict(X, not_equals="Run")]}}]}), "if Dishwasher Connect operationState is 'Run'"),
+    (rule(**{"if": [{"not": dict(X, not_equals="Run")}]}), "if Dishwasher Connect operationState is 'Run'"),
+    (rule(unless=[dict(X, not_equals="Run"), {"variable": GUESTS, "equals": "x"}]),
+     "if Dishwasher Connect operationState is 'Run', unless variable guests_staying is 'x'"),
+    (rule(**{"if": [dict(X, equals="Ready")], "unless": [dict(X, not_one_of=["A", "B"])]}),
+     "if Dishwasher Connect operationState is 'Ready' and Dishwasher Connect operationState is 'A' or 'B'"),
+    (rule(unless=[dict(X, equals="Run"), dict(X, equals="Pause")]),
+     "unless Dishwasher Connect operationState is 'Run' or 'Pause'"),
+    (rule(unless=[{"any": [dict(X, not_equals="Run")]}]), "unless (Dishwasher Connect operationState is not 'Run')"),
+])
+def test_a_single_inverse_check_in_unless_reads_as_the_positive_condition(spec, text):
+    assert lead(spec) == HEAD + text + END
+
+
+def test_the_page_lines_cancel_the_same_way():
+    spec = rule(**{"if": [dict(X, equals="Ready")]}, unless=[dict(X, not_equals="Run"), {"variable": GUESTS, "equals": "x"}])
+    assert only_if_lines(spec) == ["Dishwasher Connect operationState is 'Ready'", "Dishwasher Connect operationState is 'Run'",
+                                   "unless variable guests_staying is 'x'"]
+
+
+# -- 6. validation words at an unless path ----------------------------------------------------------------------------------
+
+
+def test_a_bad_item_in_unless_says_unless_not_if():
+    data = {"id": "r", "name": "R", "when": [{"time": "20:30"}], "then": [{"log": "x"}], "unless": [{"sun": "up", "after": "9:00"}, 5, {}]}
+    found = {p.path: p.message for p in validate_spec(data)}
+    assert found["unless[1]"] == 'an "unless" item must be an object, got a number'
+    assert found["unless[2]"] == ('an "unless" item must have exactly one of: device, variable, after, before, sun, calendar, '
+                                  "any, all, not")
+    assert found["unless[0]"].startswith('an "unless" item must have exactly one of')
+    data = dict(data, unless=[{"sun": "up"}], **{"if": [5]})
+    assert [p.message for p in validate_spec(data)] == ['an "if" item must be an object, got a number']
+    data = dict(data, unless=[{"any": [5]}], **{"if": []})
+    assert [(p.path, p.message) for p in validate_spec(data)] == [("unless[0].any[0]", 'an "unless" item must be an object, got a number')]
+
+
+# -- 5. the calendar forecast says unless ------------------------------------------------------------------------------------
+
+
+def forecast(loaded, indigo, **parts):
+    from bridge_check import assert_envelope
+    from test_agent_actions import call
+    data = {"id": "cal", "name": "Cal", "when": [{"time": "09:00"}], "then": [{"log": "x"}], **parts}
+    reply = assert_envelope(call(loaded, indigo, "explain", spec=json.dumps(data)), True)
+    return json.loads(reply["whenJson"])[0]
+
+
+def test_a_calendar_in_unless_is_named_as_unless_in_the_forecast_reason(loaded, indigo):
+    when = forecast(loaded, indigo, unless=[{"calendar": {"weekday": ["weekends"]}}])
+    assert when["nextCalendarFire"] == ""
+    assert when["nextCalendarFireReason"] == ("a calendar condition sits in unless, so the next matching time is not "
+                                              "worked out; nextFire is the next occurrence only")
+
+
+def test_a_calendar_in_a_group_still_says_any_or_not_and_one_in_both_says_both(loaded, indigo):
+    when = forecast(loaded, indigo, **{"if": [{"any": [{"calendar": {"weekday": ["weekends"]}}, {"sun": "up"}]}]})
+    assert "inside any or not" in when["nextCalendarFireReason"] and "unless" not in when["nextCalendarFireReason"]
+    when = forecast(loaded, indigo, **{"if": [{"any": [{"calendar": {"weekday": ["weekends"]}}, {"sun": "up"}]}],
+                                       "unless": [{"calendar": {"month": ["dec"]}}]})
+    assert when["nextCalendarFireReason"] == ("a calendar condition sits inside any or not, and one in unless, so the next "
+                                              "matching time is not worked out; nextFire is the next occurrence only")
+
+
+def test_the_other_conditions_note_mentions_unless_only_when_the_spec_has_one(loaded, indigo):
+    plain = forecast(loaded, indigo, **{"if": [{"calendar": {"weekday": ["weekdays"]}}, {"sun": "up"}]})
+    assert plain["nextCalendarFireReason"].endswith("the other conditions in if are judged when it fires")
+    both = forecast(loaded, indigo, **{"if": [{"calendar": {"weekday": ["weekdays"]}}],
+                                       "unless": [{"variable": {"id": 9, "name": "v"}, "equals": "x"}]})
+    assert both["nextCalendarFireReason"].endswith("the other conditions in if and unless are judged when it fires")
+    assert both["nextCalendarFire"] != ""

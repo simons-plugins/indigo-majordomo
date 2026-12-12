@@ -172,6 +172,27 @@ def _is_not_any(item: dict) -> bool:
     return isinstance(inner, dict) and isinstance(inner.get("any"), list) and bool(inner["any"])
 
 
+def _is_inverse(item: dict) -> bool:
+    """One device-state or variable check by `not_equals` or `not_one_of`: an exception that is such a check is the
+    same as the positive condition (`unless X is not 'a'` is `if X is 'a'`; not of any is all of the nots, in the
+    engine's logic too), and is worded that way."""
+    return isinstance(item, dict) and ("device" in item or "variable" in item) \
+        and ("not_equals" in item or "not_one_of" in item)
+
+
+def _exceptions(spec: dict) -> tuple:
+    """(positive conditions, exception items): what the rule does not run for, as the `if` conditions that cancel a
+    single inverse check, and the rest to be said as `unless A or B`. They come from `unless` and from a top-level
+    `not` over `any` in `if`."""
+    items = []
+    for item in spec.get("if", []):
+        if _is_not_any(item):
+            items.extend(item["not"]["any"])
+    items.extend(spec.get("unless", []))
+    positive = [_comparison(i, _NEGATED_PHRASE) for i in items if _is_inverse(i)]
+    return positive, [i for i in items if not _is_inverse(i)]
+
+
 def _negated(inner: dict, top: bool) -> str:
     """What `not <inner>` says. One check is turned round (`X is not 'a'`); a not over an `any` is `unless A or B` when
     it stands alone at the top of `if`, else `not (A or B)`; a not over a not cancels."""
@@ -287,15 +308,14 @@ def _head(spec: dict) -> str:
     """When a rule acts and under which conditions, as the start of a sentence (the part that says what it does is
     separate). With several triggers a calendar is written `, only on weekends` so it reads as applying to all."""
     whens = " or ".join(_when(w) for w in spec["when"])
-    plain, calendars, unless = [], [], []
+    plain, calendars = [], []
     for item in spec.get("if", []):
         if "calendar" in item:
             calendars.append(_condition(item))
-        elif _is_not_any(item):  # a `not` over an `any` at the top of `if` is an `unless`, and joins the real one
-            unless.extend(item["not"]["any"])
-        else:
+        elif not _is_not_any(item):  # a `not` over an `any` at the top of `if` is an `unless`, and joins the real one
             plain.append(_condition(item))
-    unless.extend(spec.get("unless", []))
+    positive, unless = _exceptions(spec)
+    plain.extend(positive)
     head = whens[:1].upper() + whens[1:]
     if calendars:
         head += (", only " if len(spec["when"]) > 1 else " ") + " and ".join(calendars)
@@ -364,9 +384,11 @@ def summarise(spec: dict) -> str:
 def only_if_lines(spec: dict) -> list:
     """One line for each `if` item, then one for the rule's `unless` (`unless A or B`), for the dashboard's full
     description of a rule."""
-    lines = [_condition(item, top=True) for item in spec.get("if", [])]
-    if spec.get("unless"):
-        lines.append("unless " + _alternatives(spec["unless"]))
+    lines = [_condition(item, top=True) for item in spec.get("if", []) if not _is_not_any(item)]
+    positive, unless = _exceptions(spec)
+    lines.extend(positive)
+    if unless:
+        lines.append("unless " + _alternatives(unless))
     return lines
 
 

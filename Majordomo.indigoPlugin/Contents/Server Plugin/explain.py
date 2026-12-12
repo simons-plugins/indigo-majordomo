@@ -419,14 +419,20 @@ def _calendar_fire(tod, world: ExplainWorld, at: datetime, if_items: list, silen
     elif not _has_calendar(if_items):
         out["nextCalendarFireReason"] = "there is no calendar condition in if"
     elif not _plain_calendars(if_items, calendars, others):
-        out["nextCalendarFireReason"] = ("a calendar condition sits inside any or not, so the next matching time is "
+        in_unless = any(i.get(UNLESS_MARK) and _has_calendar(i) for i in if_items)
+        elsewhere = not _plain_calendars([i for i in if_items if not i.get(UNLESS_MARK)], [], [])
+        where = ("inside any or not, and one in unless," if in_unless and elsewhere else "in unless," if in_unless
+                 else "inside any or not,")
+        out["nextCalendarFireReason"] = (f"a calendar condition sits {where} so the next matching time is "
                                          "not worked out; nextFire is the next occurrence only")
     else:
         out["nextCalendarFire"], out["nextCalendarFireReason"] = _next_calendar_fire(tod, world, at, calendars)
         if others:
             out["nextCalendarFireReason"] = " ".join(filter(None, [
                 out["nextCalendarFireReason"] + ";" if out["nextCalendarFireReason"] else "",
-                "this allows for the calendar conditions only; the other conditions in if are judged when it fires"]))
+                "this allows for the calendar conditions only; the other conditions in "
+                + ("if and unless" if any(i.get(UNLESS_MARK) for i in if_items) else "if")
+                + " are judged when it fires"]))
 
 
 def _time_when(item: dict, world: ExplainWorld, at: datetime, out: dict, silenced: str, if_items: list) -> None:

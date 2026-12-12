@@ -559,13 +559,13 @@ class _Checker:
     # ---- if --------------------------------------------------------------
 
     def condition(self, item: Any, path: str, depth: int) -> None:
-        if not self.obj(item, path, "an \"if\" item"):
+        what = "an \"unless\" item" if path.startswith("unless[") else "an \"if\" item"
+        if not self.obj(item, path, what):
             return
         if "after" in item and "before" in item:
             kind = "window"
         else:
-            kind = self.kind_of(item, path, ("device", "variable", "after", "before", "sun", "calendar") + _GROUPS,
-                                "an \"if\" item")
+            kind = self.kind_of(item, path, ("device", "variable", "after", "before", "sun", "calendar") + _GROUPS, what)
         if kind in _GROUPS and depth >= MAX_IF_DEPTH:
             self.add(path, f"conditions are nested too deeply; any / all / not may nest at most {MAX_IF_DEPTH} "
                            "levels. Flatten the conditions or split this into two automations")

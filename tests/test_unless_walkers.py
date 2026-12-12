@@ -169,7 +169,7 @@ def test_a_calendar_inside_unless_stops_the_next_calendar_time_from_being_worked
     data = rule(id="cal", unless=[{"calendar": {"weekday": ["weekends"]}}])
     reply = assert_envelope(call(loaded, indigo, "explain", spec=json.dumps(data)), True)
     when = json.loads(reply["whenJson"])[0]
-    assert when["nextCalendarFire"] == "" and "inside any or not" in when["nextCalendarFireReason"]
+    assert when["nextCalendarFire"] == "" and "sits in unless," in when["nextCalendarFireReason"]
 
 
 # -- the page --------------------------------------------------------------------------------------------------------------
