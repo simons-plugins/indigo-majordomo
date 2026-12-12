@@ -151,10 +151,11 @@ This is the selling point against HA, so it is a v1 requirement, not polish.
   switched off ("waiting to be switched on") when it controls devices, and does not act until its Indigo device is
   switched on, which any client can do (ADR-0004; the plugin's settings choose the rule). It is soft because Indigo
   cannot tell a person's tap from an agent's call: it makes switching on a separate, visible, logged act, not a defence
-  against a hostile caller. That is why the device policy above ships with the first write action instead of waiting
-  for the hard gate: an agent that can switch a rule's device on could otherwise write and run a rule that unlocks a
-  door. A **hard gate** (a one-time code sent to the phone, which the agent cannot read) is a later
-  option once notify routes exist (M5).
+  against a hostile caller. That is why the device policy above ships with the first write action: an agent that can
+  switch a rule's device on could otherwise write and run a rule that unlocks a door. A **hard gate** (a one-time code
+  sent to the phone, which the agent cannot read) was considered and not built (ADR-0013). Instead the write actions
+  (`validate`, `apply`, `rollback`) reply with the plugin's own sentence describing the rule, for the agent to show the
+  person as given.
 - **Runaway guards**: per-automation rate limit, loop detection when an
   automation's action fires its own `when`, auto-disable after repeated failures.
 - **Unknown is not false**: a device that cannot be read makes a condition
@@ -223,14 +224,16 @@ soft gate, and an agent can switch the device itself.
 - **M4** Write actions (`apply`, `delete`, `versions`, `rollback`), validated at one boundary. All four are built;
   `rollback` goes through the same validate-and-apply code as `apply`, policy included (ADR-0007).
 - **M4a** The device policy at the apply boundary (§8), pulled forward from M5 to ship with `apply` (ADR-0009). Built.
-- **M5** The hard approval gate (§8), and the rest of the safety policy (checking the policy when a rule runs, an
-  action group's contents).
+- **M5** Notify routes (§7), the device policy checked when a rule runs (and an action group's contents), and the
+  plugin's own sentence in the replies of `validate`, `apply` and `rollback` (ADR-0013). The sentence is built; the
+  rest is not.
 
 ## 13. Open questions
 
 1. Vocabulary: call each automation a "standing order" in the UI and docs, or keep "automation".
-2. Approval starts as the soft gate of ADR-0004 (the device switch, with settings for which rules start off). Whether
-   to add a hard gate (a one-time code sent to the phone) once notify routes exist is open.
+2. ~~Approval starts as the soft gate of ADR-0004 (the device switch, with settings for which rules start off).
+   Whether to add a hard gate (a one-time code sent to the phone) once notify routes exist is open.~~ Resolved by
+   ADR-0013: no hard gate. The soft gate stays, and the write actions reply with the plugin's own sentence.
 3. ~~Whether the spec folder should be a git repository the plugin commits to.~~ Resolved by ADR-0007: no. The plugin
    keeps the last 20 versions of each spec itself, as plain files.
 4. Notification: which plugin action is the default (Pushover, dom.io push).

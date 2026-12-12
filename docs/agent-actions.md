@@ -205,6 +205,8 @@ Keys:
 | `notChecked` | what was not checked, each `path` and `reason`: a plugin action's `action_id` (only the plugin is checked, as Indigo gives no way to list another plugin's action ids), its `props`, and that its `device` suits the plugin's action; `(document)` when no reference was checked at all; `id` when it could not be told whether the id is already loaded |
 | `replaces` | an automation with this id is loaded, so saving this spec would replace it. False when the id is not valid, or when that cannot be known yet (then `notChecked` says so) |
 | `fileName` | the name the spec must be saved under, `<id>.json`; empty when the id is not valid |
+| `sentence` | the plugin's own sentence for what the rule does, the one the dashboard page leads with (for example `When variable v changes, it will run "Send Note" (Messenger).`). It names things as a person knows them (a plugin action by its display names), where `summaryLine` keeps stable ids. Filled whenever the structure was valid, even if a reference then failed; empty when it was not, or when the spec cannot be described |
+| `note` | empty, except when `valid` is true: then it tells the agent to show `sentence` to the person exactly as given, not to paraphrase it, and not to switch the rule on unless the person asks |
 
 A lookup that fails is a problem of kind `lookup_failed`, never a pass: it says nothing about whether the thing
 exists. If the reference checker itself fails in an unexpected way the reply is `valid: false` with a
@@ -218,6 +220,8 @@ A spec with a plugin action, valid, with what it did not check:
 ```json
 {"ok": true, "error": "", "valid": true, "referencesChecked": true, "replaces": false, "fileName": "fresh.json",
  "problemCount": 0, "problems": [],
+ "sentence": "When variable v changes, it will write to the log and run action noSuchAction of plugin com.x.y.",
+ "note": "Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on unless they ask.",
  "notChecked": [{"path": "then[1].plugin_action.action_id",
                  "reason": "only the plugin is checked (installed and enabled); Indigo gives no way to list another plugin's action ids, so a wrong action id is not found"}]}
 ```
@@ -419,11 +423,13 @@ Keys, after `ok` and `error` (always all present):
 | `valid`, `referencesChecked`, `problemCount`, `problems` | as in `validate`, plus the policy problems |
 | `notChecked` | as in `validate`, plus what the policy could not look at: an action group step (path `then[i].action_group`: its contents cannot be inspected, so it may control a denied device); every action step of another plugin that names no device (path `then[i].plugin_action`: the policy does not know what it controls); and the props of one that names a device (a device id inside them is not inspected) |
 | `switch` | always empty: not known when the reply is made |
-| `note` | what happened and what to do next |
+| `sentence` | the plugin's own sentence for the spec, as in `validate` (display names, where `summaryLine` keeps ids). Filled for a spec that passed the structure check, so also when a reference or the policy refused it and in the identical-text no-op; empty for JSON that does not parse or a spec that fails the structure check, and when it cannot be described |
+| `note` | what happened and what to do next. A success ends with the instruction to show `sentence` to the person exactly as given, not to paraphrase it, and not to switch the rule on unless they ask |
 
 ```json
 {"ok": true, "error": "", "id": "porch", "file": "porch.json", "written": true, "replaced": false, "valid": true,
  "referencesChecked": true, "problemCount": 0, "problems": [], "notChecked": [], "switch": "",
+ "sentence": "When variable v changes, it will turn on Lamp.",
  "note": "porch.json is written. The plugin loads it on its next scans, in about 5 to 10 seconds, so this reply cannot say yet whether it loaded or what its switch will be: ..."}
 ```
 
@@ -434,8 +440,10 @@ A refusal:
  "id": "porch", "file": "", "written": false, "valid": false, "problemCount": 1,
  "problems": [{"path": "then[0].device", "kind": "policy_denied",
                "message": "device 'Back door' (id 6) may not be controlled by an applied automation: it is a lock (its subType is Lock, or its plugin set IsLockSubType). To allow it, add its id to 'Exempt device ids' in the plugin's settings (a person decides that, not the automation)"}],
- "...": "every other key empty"}
+ "sentence": "When variable v changes, it will turn on Back door.", "...": "every other key empty"}
 ```
+
+The refusal still carries `sentence`, so the person can see what was asked for; its `note` is empty.
 
 **If the new file does not load, what happens to the running version depends on why.** If the plugin reads the file
 but it does not load (it is invalid, names a device that is gone, repeats another rule's id, a reference lookup failed,
@@ -503,7 +511,7 @@ aside, writes nothing). A text that no longer validates (a device it names is go
   read, and the unreadable files); an id with no kept versions; a version file whose text is a spec with another id
   (refused, so a rollback can only ever write the file of the rule it was asked about).
 
-Keys, after `ok` and `error` (always all present, on success, refusal, no-op and failure): all of `apply`'s keys, and
+Keys, after `ok` and `error` (always all present, on success, refusal, no-op and failure): all of `apply`'s keys (so `sentence` too: it describes the version being restored, not the one now loaded), and
 `fromNumber`, the version this call tried to restore (0 when the call failed before a readable version was found, so a
 refusal for a text that no longer validates still names the version).
 

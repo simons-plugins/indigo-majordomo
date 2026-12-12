@@ -398,7 +398,7 @@ restart. See [dashboard.md](dashboard.md).
 
 ## Not built yet
 
-- A hard approval gate (a code the agent cannot read); the device switch is a soft gate.
+- A hard approval gate (a code the agent cannot read) is not planned (ADR-0013); the device switch is a soft gate.
 - Checking the device policy when a rule runs, or for an action group's contents.
 - Notify routes other than `log`.
 - Persistence of engine state: a restart re-reads baselines, and `for` timers start again. (The dashboard's run history is kept across restarts; the engine's own traces are not.)
