@@ -279,6 +279,12 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
     if (!d) return "time not in the data";
     return dayDiff(d) === 0 ? hhmm(d) : dateWord(d) + " " + hhmm(d);
   }
+  function whenSeconds(iso) {    // "11:09:41", "yesterday 20:30:00": only the Runs view, where separate runs seconds apart must differ
+    var d = parse(iso);
+    if (!d) return "time not in the data";
+    var t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return dayDiff(d) === 0 ? t : dateWord(d) + " " + t;
+  }
   function whenLong(iso) {       // "16:00 today", "16:00 yesterday", "16:00 on 5 Dec"
     var d = parse(iso);
     if (!d) return "at an unknown time";
@@ -753,6 +759,9 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
   function runWhen(row) {
     return row.count > 1 ? whenShort(row.first_when) + " to " + whenShort(row.when) : whenShort(row.when);
   }
+  function runWhenExact(row) {
+    return row.count > 1 ? whenSeconds(row.first_when) + " to " + whenSeconds(row.when) : whenSeconds(row.when);
+  }
   function runCount(rule) {   // firings in the rows listed: what the tab and the heading both count
     return (rule.runs || []).reduce(function (n, r) { return n + (r.count > 0 ? r.count : 1); }, 0);
   }
@@ -840,7 +849,7 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
 
   function runCard(r) {
     var li = el("li", "run"), dl = el("dl");
-    add(li, add(el("div", "rt"), runPill(r), el("span", "when", runWhen(r))));
+    add(li, add(el("div", "rt"), runPill(r), el("span", "when", runWhenExact(r))));
     var merged = mergedLine(r);
     if (merged) li.appendChild(el("div", "m", merged));
     if (r.verdict) add(li, el("p", "vd c-" + (r.checks || "none"), r.verdict), el("p", "m", r.text));

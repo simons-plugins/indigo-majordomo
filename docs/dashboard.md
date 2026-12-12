@@ -68,7 +68,7 @@ reload keeps it and back and forward work.
   - **Runs** lists one card per record, newest first, up to 20 per rule in the data. The tab says "Runs (N)" and the
     heading "N runs, newest first", or "N runs in M rows, newest first" when some cards stand for several runs, so the
     two numbers are always the same runs. A card for several identical runs says "first time to last time, N times,
-    less than 15 minutes apart each"; a card for one run shows its own time. Every card shows its own **Fired by**, the
+    less than 15 minutes apart each"; a card for one run shows its own time. The Runs view shows times to the second ("11:09:41", "yesterday 20:30:00"), at both ends of a merged card, so runs seconds apart are told apart; every other time on the page stays to the minute. Every card shows its own **Fired by**, the
     version it used ("Version not recorded" for a run from before versions were noted) and its steps with what each did
     or its error. Each card leads with **one sentence about the checks** (below), coloured by what happened: green when
     the checks passed, red when they stopped the rule, amber when they could not be decided. The full list of checks is

@@ -261,3 +261,13 @@ def test_the_new_row_keys_are_in_the_sample_and_the_page_reads_only_keys_the_dat
     used = set(re.findall(r"\br\.([a-z_]+)", runs_view(html)))
     assert used <= set(row) | {"conditions", "steps"}, used - set(row)
     assert all("reading" in c for r in doc["recent"] for c in r["conditions"])
+
+
+def test_a_run_card_shows_its_time_to_the_second_and_other_times_stay_to_the_minute(html):
+    exact = html[html.index("function whenSeconds"):html.index("function whenLong")]
+    assert 'second: "2-digit"' in exact and "dayDiff(d) === 0" in exact and "dateWord(d)" in exact
+    card = html[html.index("function runCard"):html.index("function filterBar")]
+    assert 'el("span", "when", runWhenExact(r))' in card and "runWhen(r)" not in card
+    both = html[html.index("function runWhenExact"):html.index("function runCount")]
+    assert "whenSeconds(row.first_when)" in both and "whenSeconds(row.when)" in both
+    assert 'second: "2-digit"' not in html.replace(exact, "")  # the status line, list, History and clock are unchanged
