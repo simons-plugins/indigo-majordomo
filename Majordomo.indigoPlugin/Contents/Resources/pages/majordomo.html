@@ -115,8 +115,17 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
 .run dl { display:grid; grid-template-columns:6rem minmax(0,1fr); gap:6px 10px; margin:10px 0 0; font-size:.95rem; }
 .run dt { color:var(--muted); } .run dd { margin:0; overflow-wrap:anywhere; } .run ol,.run ul { margin:0; padding-left:1.2rem; }
 .run li { margin:2px 0; }
-.v-true { color:var(--on); font-weight:700; } .v-false { color:var(--problem); font-weight:700; } .v-unknown { color:var(--waiting); font-weight:700; }
-.st-failed { color:var(--problem); font-weight:700; } .st-not_run { color:var(--muted); }
+.n-true,.n-false { color:var(--text); font-weight:600; } .n-unknown { color:var(--waiting); font-weight:700; text-decoration:underline dotted; }
+.st-ok { color:var(--on); font-weight:700; } .st-failed { color:var(--problem); font-weight:700; } .st-not_run { color:var(--muted); }
+.vd { margin:6px 0 0; font-weight:600; overflow-wrap:anywhere; }
+.vd.c-passed { color:var(--on); } .vd.c-stopped { color:var(--problem); } .vd.c-unknown { color:var(--waiting); }
+.chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+.chip { min-height:44px; padding:6px 14px; border:1px solid var(--line); background:var(--card); border-radius:999px; font-weight:600; color:var(--muted); }
+.chip[aria-pressed="true"] { color:var(--text); border-color:var(--accent); box-shadow:inset 0 -3px 0 var(--accent); }
+details.checks { margin-top:10px; }
+details.checks>summary { cursor:pointer; min-height:44px; display:flex; align-items:center; color:var(--accent); font-weight:600; }
+details.checks>summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:8px; }
+details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.checks li { margin:3px 0; overflow-wrap:anywhere; }
 
 .vbtn { display:block; width:100%; padding:10px 14px; min-height:56px; }
 .vbtn[aria-pressed="true"] { background:var(--pill-bg); box-shadow:inset 4px 0 0 var(--accent); }
@@ -188,7 +197,8 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   var COMMAND_URL = "/v2/api/command";
   var COMMANDS = { on: "indigo.device.turnOn", off: "indigo.device.turnOff" };
   var POLL_MS = 5000, TIMEOUT_MS = 8000, STALE_SECONDS = 65, SWITCH_WAIT_MS = 60000, SWITCH_TIMEOUT_MS = 15000;
-  var SUPPORTED_VERSION = 2;
+  var SUPPORTED_VERSION = 3;
+  var OLDEST_VERSION = 2;   // a version 2 file (an older plugin, or a page cached from before) is still drawn
   var STATUS = { on: "On", off: "Off", waiting: "Waiting", problem: "Problem" };
   var STATUS_TEXT = {
     on: "Runs when one of its starts fires and its checks pass.",
@@ -196,6 +206,8 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     waiting: "New or changed. It will not run until you switch it on."
   };
   var KIND_WORD = { ran: "Ran", nothing: "Checked", failed: "Failed", attention: "Note" };
+  var FILTERS = [["all", "All"], ["acted", "Acted"], ["nothing", "Did nothing"], ["failed", "Failed"], ["other", "Other"]];
+  var MERGE_MINUTES = 15;   // runs of one card are this close together (the plugin's own limit, MERGE_WITHIN)
   var SOURCE_WORD = { apply: "Written by an agent", file: "Edited by hand", rollback: "Rolled back" };
   var SENDING_TEXT = "Sending to Indigo…";
   var PENDING_TEXT = "Sent to Indigo. Waiting for the plugin to confirm.";
@@ -208,6 +220,8 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   var signature = null;     // what the panes were last built from
   var pollTimer = null, abortTimer = null, inflight = false;
   var route = parseHash();  // {id, tab}
+  var runFilter = "all";    // the Runs view's filter: all, acted, nothing or failed
+  var openChecks = Object.create(null);   // row id -> true while its "Show each check" is open
   var selVer = 0;           // the version shown in the History view (0 is the newest)
   var pending = Object.create(null);   // rule id -> {to, from, phase, sentAt, error}
   var confirm = null;       // the open confirm step: {id, opener, sig, changed}
@@ -264,6 +278,12 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     var d = parse(iso);
     if (!d) return "time not in the data";
     return dayDiff(d) === 0 ? hhmm(d) : dateWord(d) + " " + hhmm(d);
+  }
+  function whenSeconds(iso) {    // "11:09:41", "yesterday 20:30:00": only the Runs view, where separate runs seconds apart must differ
+    var d = parse(iso);
+    if (!d) return "time not in the data";
+    var t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return dayDiff(d) === 0 ? t : dateWord(d) + " " + t;
   }
   function whenLong(iso) {       // "16:00 today", "16:00 yesterday", "16:00 on 5 Dec"
     var d = parse(iso);
@@ -739,6 +759,29 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   function runWhen(row) {
     return row.count > 1 ? whenShort(row.first_when) + " to " + whenShort(row.when) : whenShort(row.when);
   }
+  function runWhenExact(row) {
+    return row.count > 1 ? whenSeconds(row.first_when) + " to " + whenSeconds(row.when) : whenSeconds(row.when);
+  }
+  function runCount(rule) {   // firings in the rows listed: what the tab and the heading both count
+    return (rule.runs || []).reduce(function (n, r) { return n + (r.count > 0 ? r.count : 1); }, 0);
+  }
+  function runsHeading(rule) {
+    var n = runCount(rule), rows = (rule.runs || []).length;
+    return (n === rows ? plural(n, "run", "runs") : plural(n, "run", "runs") + " in " + plural(rows, "row", "rows")) + ", newest first";
+  }
+  function mergedLine(r) {    // what a card that stands for several runs says, and no more than the data promises
+    if (!(r.count > 1)) return "";
+    var span = plural(r.count, "time", "times");
+    var latest = "; the values shown are from the latest";
+    return r.close_together === true ? span + ", less than " + MERGE_MINUTES + " minutes apart each" + latest
+      : span + " between these times; how far apart each was is not known" + latest;
+  }
+  // Every row falls under exactly one filter, so the counts add up to All: a run, a check that did nothing, a failure,
+  // and the rest (could not decide, missed, skipped, cut short ...) as Other.
+  function filterOf(r) { return r.kind === "ran" ? "acted" : r.kind === "nothing" ? "nothing" : r.kind === "failed" ? "failed" : "other"; }
+  function runsIn(runs, which) {
+    return runs.reduce(function (n, r) { return n + (which === "all" || filterOf(r) === which ? (r.count > 0 ? r.count : 1) : 0); }, 0);
+  }
 
   // An empty list of runs is not always "never ran": other rules can fill the capped history. The totals say which.
   function noRunsText(rule) {
@@ -764,7 +807,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
       ul.appendChild(li);
     });
     sec.appendChild(ul);
-    var more = button("more", "See all runs (" + (rule.runs_total || runs.length) + ") ›", "more-runs");
+    var more = button("more", "See all runs (" + runCount(rule) + ") ›", "more-runs");
     more.addEventListener("click", function () { go(rule.id, "runs"); });
     sec.appendChild(more);
     return sec;
@@ -785,45 +828,85 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     return out;
   }
 
+  function checksTree(r) {
+    var cl = el("ul");
+    r.conditions.forEach(function (c) {
+      var item = el("li");
+      item.style.marginLeft = (Math.min(c.depth || 0, 6) * 14) + "px";
+      // True and false describe the one check, in neutral type: inside a "not", false is what lets the rule go on.
+      if (c.verdict) add(item, el("span", "n-" + c.verdict, c.verdict), text(" – "));
+      item.appendChild(text(c.text + (typeof c.reading === "string" ? "; value read: " + c.reading : "") + (c.reason ? " (" + c.reason + ")" : "")));
+      cl.appendChild(item);
+    });
+    return cl;
+  }
+
+  function checksToggle(r) {
+    var d = el("details", "checks"), sum = el("summary", null, "Show each check");
+    sum.setAttribute("data-key", "checks:" + r.id);
+    d.open = openChecks[r.id] === true;
+    d.addEventListener("toggle", function () { openChecks[r.id] = d.open; });
+    add(d, sum, checksTree(r), el("p", "hint", "True and false describe each check on its own. Inside a \"not\", a false check is one that let the rule go on."));
+    return d;
+  }
+
+  function runCard(r) {
+    var li = el("li", "run"), dl = el("dl");
+    add(li, add(el("div", "rt"), runPill(r), el("span", "when", runWhenExact(r))));
+    var merged = mergedLine(r);
+    if (merged) li.appendChild(el("div", "m", merged));
+    if (r.verdict) add(li, el("p", "vd c-" + (r.checks || "none"), r.verdict), el("p", "m", r.text));
+    else li.appendChild(el("p", "s", r.text));
+    add(li, dl);
+    function row(term, node) { add(dl, el("dt", null, term), add(el("dd"), node)); }
+    if (r.trigger) row("Fired by", text(r.trigger));
+    row("Version", text(versionWord(r)));
+    if (r.steps && r.steps.length) {
+      var sl = el("ol");
+      r.steps.forEach(function (s) {
+        var item = el("li");
+        item.appendChild(text(s.text + " – "));
+        item.appendChild(el("span", s.status === "failed" ? "st-failed" : s.status === "not_run" ? "st-not_run" : "st-ok",
+                            s.status === "ok" ? "done" : s.status === "failed" ? "failed" + (s.error ? ": " + s.error : "") : "not run"));
+        sl.appendChild(item);
+      });
+      row("Steps", sl);
+    }
+    if (r.detail) row("Note", text(r.detail));
+    if (r.conditions && r.conditions.length) li.appendChild(checksToggle(r));
+    return li;
+  }
+
+  function filterBar(rule, runs) {
+    var bar = el("div", "chips");
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Show runs");
+    FILTERS.forEach(function (f) {
+      var b = button("chip", f[1] + " (" + runsIn(runs, f[0]) + ")", "filter:" + f[0]);
+      b.setAttribute("aria-pressed", runFilter === f[0] ? "true" : "false");
+      b.addEventListener("click", function () { runFilter = f[0]; render(true); });
+      bar.appendChild(b);
+    });
+    return bar;
+  }
+
   function runsView(rule) {
     var runs = rule.runs || [], out = el("div");
     if (!runs.length) {
       out.appendChild(el("p", "empty", noRunsText(rule)));
     } else {
-      out.appendChild(el("h2", "h", "Runs, newest first (" + runs.length + ")"));
+      out.appendChild(el("h2", "h", runsHeading(rule)));
+      out.appendChild(filterBar(rule, runs));
+      var total = rule.runs_total || 0, shown = runs.reduce(function (n, r) {   // firings: a missed report is not one
+        return n + (r.outcome !== "missed" ? r.count : 0);
+      }, 0);
+      if (total > shown) {
+        out.appendChild(el("p", "hint", "Showing " + shown + " of the " + total + " runs since Majordomo began tracking this rule. The filter works on these " + shown + " only, not on the whole history."));
+      }
+      var listed = runs.filter(function (r) { return runFilter === "all" || filterOf(r) === runFilter; });
+      if (!listed.length) out.appendChild(el("p", "empty", "None of the runs shown here are of this kind."));
       var ul = el("ul", "list");
-      runs.forEach(function (r) {
-        var li = el("li", "run"), dl = el("dl");
-        add(li, add(el("div", "rt"), runPill(r), el("span", "when", runWhen(r))), el("p", "s", r.text), dl);
-        function row(term, node) { add(dl, el("dt", null, term), add(el("dd"), node)); }
-        if (r.trigger) row("Fired by", text(r.trigger));
-        row("Version", text(versionWord(r)));
-        if (r.conditions && r.conditions.length) {
-          var cl = el("ul");
-          r.conditions.forEach(function (c) {
-            var item = el("li");
-            item.style.marginLeft = (Math.min(c.depth || 0, 6) * 14) + "px";
-            if (c.verdict) add(item, el("span", "v-" + c.verdict, c.verdict), text(" – "));
-            item.appendChild(text(c.text + (c.reason ? " (" + c.reason + ")" : "")));
-            cl.appendChild(item);
-          });
-          row("Checks", cl);
-        }
-        if (r.steps && r.steps.length) {
-          var sl = el("ol");
-          r.steps.forEach(function (s) {
-            var item = el("li");
-            item.appendChild(text(s.text + " – "));
-            item.appendChild(el("span", s.status === "failed" ? "st-failed" : s.status === "not_run" ? "st-not_run" : "",
-                                s.status === "ok" ? "done" : s.status === "failed" ? "failed" + (s.error ? ": " + s.error : "") : "not run"));
-            sl.appendChild(item);
-          });
-          row("Steps", sl);
-        }
-        if (r.detail) row("Note", text(r.detail));
-        if (r.count > 1) row("Count", text("Showing the latest of " + r.count + " identical runs."));
-        ul.appendChild(li);
-      });
+      listed.forEach(function (r) { ul.appendChild(runCard(r)); });
       out.appendChild(ul);
     }
     if (rule.last_failure) out.appendChild(el("p", "hint", "Last failure: " + whenLong(rule.last_failure.when) + "."));
@@ -870,7 +953,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     var bar = el("div", "tabbar");
     bar.setAttribute("role", "tablist");
     bar.setAttribute("aria-label", "Rule views");
-    var tabs = [["rule", "Rule"], ["runs", "Runs (" + (rule.runs_total || (rule.runs || []).length) + ")"], ["history", "History"]];
+    var tabs = [["rule", "Rule"], ["runs", "Runs (" + runCount(rule) + ")"], ["history", "History"]];
     tabs.forEach(function (t, index) {
       var b = button("tab", t[1], "tab:" + t[0]);
       b.setAttribute("role", "tab");
@@ -930,7 +1013,7 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
   function paneKey() {
     var p = {};
     Object.keys(pending).forEach(function (id) { p[id] = [pending[id].phase, pending[id].error]; });
-    return JSON.stringify([data ? stripTime(data) : "none", route, selVer, p, new Date().toDateString(), isStopped()]);
+    return JSON.stringify([data ? stripTime(data) : "none", route, selVer, runFilter, p, new Date().toDateString(), isStopped()]);
   }
   function draw(force) {
     renderChrome();
@@ -985,7 +1068,17 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
         o.devices = Array.isArray(o.devices) ? o.devices : [];
         return o;
       }).filter(function (o) { return typeof o.id === "string" && typeof o.name === "string"; });
-      r.runs = onlyObjects(r.runs);
+      r.runs = onlyObjects(r.runs).filter(function (x) {
+        var usable = typeof x.id === "string" && typeof x.text === "string" && typeof x.when === "string" &&
+          typeof x.count === "number" && x.count > 0 && Math.floor(x.count) === x.count &&
+          (x.verdict === undefined || typeof x.verdict === "string");
+        if (!usable) skipped++;
+        return usable;
+      }).map(function (x) {
+        x.conditions = onlyObjects(x.conditions);
+        x.steps = onlyObjects(x.steps);
+        return x;
+      });
     });
     parsed.attention = onlyObjects(parsed.attention);
     parsed.plugin_problems = onlyObjects(parsed.plugin_problems);
@@ -1034,8 +1127,9 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
         if (!isObj(parsed) || !Array.isArray(parsed.rules) || !Array.isArray(parsed.recent)) {
           throw new Error("the data file is not in the format this page expects");
         }
-        if (parsed.version !== SUPPORTED_VERSION) {
-          throw new Error("the data file is format version " + parsed.version + ", which this page does not understand; update the page");
+        if (!(parsed.version === OLDEST_VERSION || parsed.version === SUPPORTED_VERSION)) {
+          throw new Error("the data file is format version " + parsed.version + ", which this page does not understand; update the page" +
+                          (typeof parsed.version === "number" && parsed.version > SUPPORTED_VERSION ? " (the data file is newer than this page)" : ""));
         }
         lastError = "";
         loadedAt = Date.now();

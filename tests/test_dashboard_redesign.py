@@ -10,7 +10,7 @@ import dashboard
 import dashboard_detail
 import run_history
 from agent_snapshot import Entry, Snapshot
-from dashboard import build_dashboard, compact_trace, merge_adjacent
+from dashboard import add_record, build_dashboard, compact_trace
 from dashboard_detail import DashboardVersions
 from describe import MAX_SUMMARY, device_refs, lead
 from engine_trace import Trace
@@ -128,8 +128,8 @@ def test_a_rule_with_no_spec_has_no_lead_and_a_note():
     assert rule["lead"] == "" and rule["author_note"] == ""
 
 
-def test_the_format_version_is_two():
-    assert dashboard.DASHBOARD_VERSION == 2
+def test_the_format_version_is_three():
+    assert dashboard.DASHBOARD_VERSION == 3
 
 
 # -- other rules that use these devices -----------------------------------------------------------------------------
@@ -500,7 +500,9 @@ def test_runs_of_different_versions_are_not_one_row():
     b = compact_trace(trace(minute=2).to_dict(), "R", spec_of(), version=2)
     c = compact_trace(trace(minute=3).to_dict(), "R", spec_of(), version=2)
     d = compact_trace(trace(minute=4).to_dict(), "R", spec_of())  # an older record: no version
-    merged = merge_adjacent([a, b, c, d])
+    merged: list = []
+    for record in (a, b, c, d):
+        add_record(merged, dict(record))
     assert [(m.get("spec_version"), m["count"]) for m in merged] == [(1, 1), (2, 2), (None, 1)]
 
 
@@ -660,7 +662,7 @@ def test_a_true_layout_only_change_keeps_the_layout_message(tmp_path):
 
 
 def test_a_rule_with_a_last_run_but_no_runs_kept_carries_the_totals_that_say_so(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_history, "MAX_STORED", 2)
+    monkeypatch.setattr(run_history, "MAX_ACTED_PER_RULE", 2)
     h = RunHistory(str(tmp_path / "h.json"))
     h.observe(["a", "b"], NOW)
     h.ingest_all([("a", "A", [trace("a", "ran", 0)], None)], aware_for)

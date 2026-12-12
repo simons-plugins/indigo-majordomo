@@ -300,7 +300,8 @@ runs. Removing one does the same and returns its final traces.
 One record per firing, one per `trigger_unknown`, `missed` or `tripped`, and one per `engine_error`.
 Fields: `automation_id`, `when`, `fired_by` (which `when` item and why: `previous` and
 `new`, or `value`, `held_for` and `since` for a hold, `due` for an interval, `occurrence`
-for a time), `conditions` (the verdict tree, with a `reason` on each unknown), `steps`
+for a time), `conditions` (the verdict tree, with a `reason` on each unknown; a device-state or variable
+check also keeps `subject`, `op`, `target` and, when it could be read, the value read as `observed`), `steps`
 (each with `status` `ok`, `failed` or `not run`, plus `result` or `error`, and `at`, when it
 ran or completed; a delay's result states when it actually resumed, so a late resume is
 visible), `outcome` and an optional `detail`.

@@ -140,12 +140,12 @@ def _value(item: dict, world) -> dict:
     if "device" in item:
         label = f"device {_ref(item['device'])} state {item['state']} {op} {target!r}"
         read, is_text = (lambda: world.read_device_state(item["device"]["id"], item["state"])), False
-        kind = "device"
+        kind, subject = "device", f"{_ref(item['device'])} state {item['state']}"
     else:
         label = f"variable {_ref(item['variable'])} {op} {target!r}"
         read, is_text = (lambda: world.read_variable(item["variable"]["id"])), True
-        kind = "variable"
-    node = {"kind": kind, "detail": label}
+        kind, subject = "variable", f"variable {_ref(item['variable'])}"
+    node = {"kind": kind, "detail": label, "subject": subject, "op": op, "target": plain(target)}
     try:
         value = read()
     except Exception as exc:  # recorded in the trace as the reason; the item is unknown, not false

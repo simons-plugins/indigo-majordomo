@@ -20,13 +20,30 @@
   "total": 7,
   "waiting": 1
  },
- "headline": "7 rules \u00b7 4 on \u00b7 1 off \u00b7 1 waiting \u00b7 1 problem",
+ "headline": "7 rules · 4 on · 1 off · 1 waiting · 1 problem",
  "history_lost": null,
  "plugin_problems": [],
  "plugin_version": "2026.7.0",
  "recent": [
   {
-   "conditions": [],
+   "checks": "stopped",
+   "close_together": true,
+   "conditions": [
+    {
+     "depth": 0,
+     "reading": null,
+     "reason": "",
+     "text": "all of these",
+     "verdict": "false"
+    },
+    {
+     "depth": 1,
+     "reading": "35",
+     "reason": "",
+     "text": "Coffee machine (210) state waterLevel below 20",
+     "verdict": "false"
+    }
+   ],
    "count": 1,
    "detail": "",
    "first_when": "2026-12-07T17:38:00+00:00",
@@ -45,10 +62,13 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-07T17:38:00+00:00"
   },
   {
+   "checks": "",
+   "close_together": true,
    "conditions": [],
    "count": 1,
    "detail": "",
@@ -66,13 +86,31 @@
      "text": "turn on Garage heater plug"
     }
    ],
-   "text": "ran \u00b7 1 step",
+   "text": "ran · 1 step",
    "trigger": "At 06:30",
+   "verdict": "",
    "version": 2,
    "when": "2026-12-07T17:30:00+00:00"
   },
   {
-   "conditions": [],
+   "checks": "stopped",
+   "close_together": true,
+   "conditions": [
+    {
+     "depth": 0,
+     "reading": null,
+     "reason": "",
+     "text": "all of these",
+     "verdict": "false"
+    },
+    {
+     "depth": 1,
+     "reading": "35",
+     "reason": "",
+     "text": "Coffee machine (210) state waterLevel below 20",
+     "verdict": "false"
+    }
+   ],
    "count": 1,
    "detail": "",
    "first_when": "2026-12-07T17:15:00+00:00",
@@ -91,27 +129,33 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-07T17:15:00+00:00"
   },
   {
+   "checks": "passed",
+   "close_together": true,
    "conditions": [
     {
      "depth": 0,
+     "reading": null,
      "reason": "",
      "text": "all of these",
      "verdict": "true"
     },
     {
      "depth": 1,
+     "reading": null,
      "reason": "",
      "text": "sun is down",
      "verdict": "true"
     },
     {
      "depth": 1,
+     "reading": "'home'",
      "reason": "",
-     "text": "variable house_mode is 'home'",
+     "text": "variable house_mode (300) equals 'home'",
      "verdict": "true"
     }
    ],
@@ -133,10 +177,13 @@
    ],
    "text": "ran 12 times",
    "trigger": "Every 5m",
+   "verdict": "Passed: sun is down; variable house_mode (300) was 'home'",
    "version": 0,
    "when": "2026-12-07T16:55:00+00:00"
   },
   {
+   "checks": "",
+   "close_together": true,
    "conditions": [],
    "count": 1,
    "detail": "",
@@ -160,29 +207,35 @@
      "text": "turn on Tree plug right"
     }
    ],
-   "text": "ran \u00b7 2 steps",
+   "text": "ran · 2 steps",
    "trigger": "At 16:00",
+   "verdict": "",
    "version": 1,
    "when": "2026-12-07T16:00:00+00:00"
   },
   {
+   "checks": "stopped",
+   "close_together": true,
    "conditions": [
     {
      "depth": 0,
+     "reading": null,
      "reason": "",
      "text": "all of these",
      "verdict": "false"
     },
     {
      "depth": 1,
+     "reading": null,
      "reason": "",
      "text": "sun is down",
      "verdict": "false"
     },
     {
      "depth": 1,
+     "reading": "'home'",
      "reason": "",
-     "text": "variable house_mode is 'home'",
+     "text": "variable house_mode (300) equals 'home'",
      "verdict": "true"
     }
    ],
@@ -204,11 +257,29 @@
    ],
    "text": "checked 36 times, did nothing",
    "trigger": "Every 5m",
+   "verdict": "Stopped at: sun is down (false)",
    "version": 0,
    "when": "2026-12-07T15:55:00+00:00"
   },
   {
-   "conditions": [],
+   "checks": "stopped",
+   "close_together": true,
+   "conditions": [
+    {
+     "depth": 0,
+     "reading": null,
+     "reason": "",
+     "text": "all of these",
+     "verdict": "false"
+    },
+    {
+     "depth": 1,
+     "reading": "35",
+     "reason": "",
+     "text": "Coffee machine (210) state waterLevel below 20",
+     "verdict": "false"
+    }
+   ],
    "count": 1,
    "detail": "",
    "first_when": "2026-12-07T12:30:00+00:00",
@@ -227,27 +298,33 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-07T12:30:00+00:00"
   },
   {
+   "checks": "stopped",
+   "close_together": true,
    "conditions": [
     {
      "depth": 0,
+     "reading": null,
      "reason": "",
      "text": "all of these",
      "verdict": "false"
     },
     {
      "depth": 1,
+     "reading": null,
      "reason": "",
      "text": "sun is down",
      "verdict": "false"
     },
     {
      "depth": 1,
+     "reading": "'home'",
      "reason": "",
-     "text": "variable house_mode is 'home'",
+     "text": "variable house_mode (300) equals 'home'",
      "verdict": "true"
     }
    ],
@@ -269,21 +346,26 @@
    ],
    "text": "checked 6 times, did nothing",
    "trigger": "Every 5m",
+   "verdict": "Stopped at: sun is down (false)",
    "version": 0,
    "when": "2026-12-07T09:00:00+00:00"
   },
   {
+   "checks": "unknown",
+   "close_together": true,
    "conditions": [
     {
      "depth": 0,
+     "reading": null,
      "reason": "",
      "text": "all of these",
      "verdict": "unknown"
     },
     {
      "depth": 1,
+     "reading": null,
      "reason": "cannot read: Coffee machine is not responding",
-     "text": "Coffee machine waterLevel is below 20",
+     "text": "Coffee machine (210) state waterLevel below 20",
      "verdict": "unknown"
     }
    ],
@@ -305,10 +387,13 @@
    ],
    "text": "checked, could not decide",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "verdict": "Could not decide: Coffee machine (210) state waterLevel: cannot read: Coffee machine is not responding",
    "version": 0,
    "when": "2026-12-07T08:14:00+00:00"
   },
   {
+   "checks": "",
+   "close_together": true,
    "conditions": [],
    "count": 1,
    "detail": "",
@@ -334,10 +419,13 @@
    ],
    "text": "failed at step 2",
    "trigger": "At 07:00",
+   "verdict": "",
    "version": 0,
    "when": "2026-12-07T07:00:00+00:00"
   },
   {
+   "checks": "",
+   "close_together": true,
    "conditions": [],
    "count": 1,
    "detail": "",
@@ -355,13 +443,31 @@
      "text": "turn on Garage heater plug"
     }
    ],
-   "text": "ran \u00b7 1 step",
+   "text": "ran · 1 step",
    "trigger": "At 06:30",
+   "verdict": "",
    "version": 2,
    "when": "2026-12-07T06:30:00+00:00"
   },
   {
-   "conditions": [],
+   "checks": "stopped",
+   "close_together": true,
+   "conditions": [
+    {
+     "depth": 0,
+     "reading": null,
+     "reason": "",
+     "text": "all of these",
+     "verdict": "false"
+    },
+    {
+     "depth": 1,
+     "reading": "35",
+     "reason": "",
+     "text": "Coffee machine (210) state waterLevel below 20",
+     "verdict": "false"
+    }
+   ],
    "count": 1,
    "detail": "",
    "first_when": "2026-12-06T19:30:00+00:00",
@@ -380,10 +486,13 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-06T19:30:00+00:00"
   },
   {
+   "checks": "",
+   "close_together": true,
    "conditions": [],
    "count": 1,
    "detail": "",
@@ -401,12 +510,15 @@
      "text": "turn on Garage heater plug"
     }
    ],
-   "text": "ran \u00b7 1 step",
+   "text": "ran · 1 step",
    "trigger": "At 06:30",
+   "verdict": "",
    "version": 1,
    "when": "2026-12-06T17:30:00+00:00"
   },
   {
+   "checks": "",
+   "close_together": true,
    "conditions": [],
    "count": 1,
    "detail": "",
@@ -430,13 +542,31 @@
      "text": "turn on Tree plug right"
     }
    ],
-   "text": "ran \u00b7 2 steps",
+   "text": "ran · 2 steps",
    "trigger": "At 16:00",
+   "verdict": "",
    "version": 1,
    "when": "2026-12-06T16:00:00+00:00"
   },
   {
-   "conditions": [],
+   "checks": "stopped",
+   "close_together": true,
+   "conditions": [
+    {
+     "depth": 0,
+     "reading": null,
+     "reason": "",
+     "text": "all of these",
+     "verdict": "false"
+    },
+    {
+     "depth": 1,
+     "reading": "35",
+     "reason": "",
+     "text": "Coffee machine (210) state waterLevel below 20",
+     "verdict": "false"
+    }
+   ],
    "count": 1,
    "detail": "",
    "first_when": "2026-12-06T08:10:00+00:00",
@@ -455,10 +585,13 @@
    ],
    "text": "checked, did nothing",
    "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+   "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
    "version": 0,
    "when": "2026-12-06T08:10:00+00:00"
   },
   {
+   "checks": "",
+   "close_together": true,
    "conditions": [],
    "count": 1,
    "detail": "",
@@ -482,12 +615,15 @@
      "text": "turn on Tree plug right"
     }
    ],
-   "text": "ran \u00b7 2 steps",
+   "text": "ran · 2 steps",
    "trigger": "At 07:00",
+   "verdict": "",
    "version": 0,
    "when": "2026-12-06T07:00:00+00:00"
   },
   {
+   "checks": "",
+   "close_together": true,
    "conditions": [],
    "count": 1,
    "detail": "",
@@ -511,8 +647,9 @@
      "text": "run action send of plugin com.example.messenger"
     }
    ],
-   "text": "ran \u00b7 2 steps",
+   "text": "ran · 2 steps",
    "trigger": "At 18:00",
+   "verdict": "",
    "version": 1,
    "when": "2026-12-05T15:42:00+00:00"
   }
@@ -599,8 +736,8 @@
        "+        \"plugin_id\": \"com.example.messenger\",",
        "+        \"action_id\": \"send\",",
        "+        \"props\": {",
-       "+          \"webhook_url\": \"\u2026\",",
-       "+          \"phone\": \"\u2026\"",
+       "+          \"webhook_url\": \"…\",",
+       "+          \"phone\": \"…\"",
        "+        }",
        "+      }",
        "     }",
@@ -687,8 +824,8 @@
      "+        \"plugin_id\": \"com.example.messenger\",",
      "+        \"action_id\": \"send\",",
      "+        \"props\": {",
-     "+          \"webhook_url\": \"\u2026\",",
-     "+          \"phone\": \"\u2026\"",
+     "+          \"webhook_url\": \"…\",",
+     "+          \"phone\": \"…\"",
      "+        }",
      "+      }",
      "     }",
@@ -704,6 +841,8 @@
    "problem": "",
    "runs": [
     {
+     "checks": "",
+     "close_together": true,
      "conditions": [],
      "count": 1,
      "detail": "",
@@ -727,8 +866,9 @@
        "text": "run action send of plugin com.example.messenger"
       }
      ],
-     "text": "ran \u00b7 2 steps",
+     "text": "ran · 2 steps",
      "trigger": "At 18:00",
+     "verdict": "",
      "version": 1,
      "when": "2026-12-05T15:42:00+00:00"
     }
@@ -736,7 +876,7 @@
    "runs_kept": 1,
    "runs_note": "",
    "runs_total": 1,
-   "spec": "{\n  \"id\": \"waiting-demo\",\n  \"name\": \"Waiting demo\",\n  \"when\": [\n    {\n      \"time\": \"18:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 220,\n        \"name\": \"Porch light\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"plugin_action\": {\n        \"plugin_id\": \"com.example.messenger\",\n        \"action_id\": \"send\",\n        \"props\": {\n          \"webhook_url\": \"\u2026\",\n          \"phone\": \"\u2026\"\n        }\n      }\n    }\n  ]\n}",
+   "spec": "{\n  \"id\": \"waiting-demo\",\n  \"name\": \"Waiting demo\",\n  \"when\": [\n    {\n      \"time\": \"18:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 220,\n        \"name\": \"Porch light\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"plugin_action\": {\n        \"plugin_id\": \"com.example.messenger\",\n        \"action_id\": \"send\",\n        \"props\": {\n          \"webhook_url\": \"…\",\n          \"phone\": \"…\"\n        }\n      }\n    }\n  ]\n}",
    "spec_note": "The values of plugin action settings are hidden here. The full file is available through the `get` action.",
    "status": "waiting",
    "summary": "At 18:00: turn on Porch light and run action send of plugin com.example.messenger.",
@@ -844,8 +984,36 @@
    "problem": "",
    "runs": [
     {
+     "checks": "",
+     "close_together": true,
      "conditions": [],
-     "count": 2,
+     "count": 1,
+     "detail": "",
+     "first_when": "2026-12-07T17:30:00+00:00",
+     "id": "garage-heater|2026-12-07T17:30:00+00:00|ran",
+     "kind": "ran",
+     "outcome": "ran",
+     "rule_id": "garage-heater",
+     "rule_name": "Garage heater",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "ok",
+       "text": "turn on Garage heater plug"
+      }
+     ],
+     "text": "ran · 1 step",
+     "trigger": "At 06:30",
+     "verdict": "",
+     "version": 2,
+     "when": "2026-12-07T17:30:00+00:00"
+    },
+    {
+     "checks": "",
+     "close_together": true,
+     "conditions": [],
+     "count": 1,
      "detail": "",
      "first_when": "2026-12-07T06:30:00+00:00",
      "id": "garage-heater|2026-12-07T06:30:00+00:00|ran",
@@ -861,12 +1029,15 @@
        "text": "turn on Garage heater plug"
       }
      ],
-     "text": "ran 2 times",
+     "text": "ran · 1 step",
      "trigger": "At 06:30",
+     "verdict": "",
      "version": 2,
-     "when": "2026-12-07T17:30:00+00:00"
+     "when": "2026-12-07T06:30:00+00:00"
     },
     {
+     "checks": "",
+     "close_together": true,
      "conditions": [],
      "count": 1,
      "detail": "",
@@ -884,8 +1055,9 @@
        "text": "turn on Garage heater plug"
       }
      ],
-     "text": "ran \u00b7 1 step",
+     "text": "ran · 1 step",
      "trigger": "At 06:30",
+     "verdict": "",
      "version": 1,
      "when": "2026-12-06T17:30:00+00:00"
     }
@@ -993,23 +1165,28 @@
    "problem": "",
    "runs": [
     {
+     "checks": "passed",
+     "close_together": true,
      "conditions": [
       {
        "depth": 0,
+       "reading": null,
        "reason": "",
        "text": "all of these",
        "verdict": "true"
       },
       {
        "depth": 1,
+       "reading": null,
        "reason": "",
        "text": "sun is down",
        "verdict": "true"
       },
       {
        "depth": 1,
+       "reading": "'home'",
        "reason": "",
-       "text": "variable house_mode is 'home'",
+       "text": "variable house_mode (300) equals 'home'",
        "verdict": "true"
       }
      ],
@@ -1031,31 +1208,85 @@
      ],
      "text": "ran 12 times",
      "trigger": "Every 5m",
+     "verdict": "Passed: sun is down; variable house_mode (300) was 'home'",
      "version": 0,
      "when": "2026-12-07T16:55:00+00:00"
     },
     {
+     "checks": "stopped",
+     "close_together": true,
      "conditions": [
       {
        "depth": 0,
+       "reading": null,
        "reason": "",
        "text": "all of these",
        "verdict": "false"
       },
       {
        "depth": 1,
+       "reading": null,
        "reason": "",
        "text": "sun is down",
        "verdict": "false"
       },
       {
        "depth": 1,
+       "reading": "'home'",
        "reason": "",
-       "text": "variable house_mode is 'home'",
+       "text": "variable house_mode (300) equals 'home'",
        "verdict": "true"
       }
      ],
-     "count": 42,
+     "count": 36,
+     "detail": "",
+     "first_when": "2026-12-07T13:00:00+00:00",
+     "id": "porch-when-dark|2026-12-07T13:00:00+00:00|conditions_false",
+     "kind": "nothing",
+     "outcome": "conditions_false",
+     "rule_id": "porch-when-dark",
+     "rule_name": "Porch light when dark",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "not_run",
+       "text": "turn on Porch light"
+      }
+     ],
+     "text": "checked 36 times, did nothing",
+     "trigger": "Every 5m",
+     "verdict": "Stopped at: sun is down (false)",
+     "version": 0,
+     "when": "2026-12-07T15:55:00+00:00"
+    },
+    {
+     "checks": "stopped",
+     "close_together": true,
+     "conditions": [
+      {
+       "depth": 0,
+       "reading": null,
+       "reason": "",
+       "text": "all of these",
+       "verdict": "false"
+      },
+      {
+       "depth": 1,
+       "reading": null,
+       "reason": "",
+       "text": "sun is down",
+       "verdict": "false"
+      },
+      {
+       "depth": 1,
+       "reading": "'home'",
+       "reason": "",
+       "text": "variable house_mode (300) equals 'home'",
+       "verdict": "true"
+      }
+     ],
+     "count": 6,
      "detail": "",
      "first_when": "2026-12-07T08:35:00+00:00",
      "id": "porch-when-dark|2026-12-07T08:35:00+00:00|conditions_false",
@@ -1071,10 +1302,11 @@
        "text": "turn on Porch light"
       }
      ],
-     "text": "checked 42 times, did nothing",
+     "text": "checked 6 times, did nothing",
      "trigger": "Every 5m",
+     "verdict": "Stopped at: sun is down (false)",
      "version": 0,
-     "when": "2026-12-07T15:55:00+00:00"
+     "when": "2026-12-07T09:00:00+00:00"
     }
    ],
    "runs_kept": 54,
@@ -1168,6 +1400,8 @@
    "problem": "",
    "runs": [
     {
+     "checks": "",
+     "close_together": true,
      "conditions": [],
      "count": 1,
      "detail": "",
@@ -1191,12 +1425,15 @@
        "text": "turn on Tree plug right"
       }
      ],
-     "text": "ran \u00b7 2 steps",
+     "text": "ran · 2 steps",
      "trigger": "At 16:00",
+     "verdict": "",
      "version": 1,
      "when": "2026-12-07T16:00:00+00:00"
     },
     {
+     "checks": "",
+     "close_together": true,
      "conditions": [],
      "count": 1,
      "detail": "",
@@ -1222,10 +1459,13 @@
      ],
      "text": "failed at step 2",
      "trigger": "At 07:00",
+     "verdict": "",
      "version": 0,
      "when": "2026-12-07T07:00:00+00:00"
     },
     {
+     "checks": "",
+     "close_together": true,
      "conditions": [],
      "count": 1,
      "detail": "",
@@ -1249,12 +1489,15 @@
        "text": "turn on Tree plug right"
       }
      ],
-     "text": "ran \u00b7 2 steps",
+     "text": "ran · 2 steps",
      "trigger": "At 16:00",
+     "verdict": "",
      "version": 1,
      "when": "2026-12-06T16:00:00+00:00"
     },
     {
+     "checks": "",
+     "close_together": true,
      "conditions": [],
      "count": 1,
      "detail": "",
@@ -1278,8 +1521,9 @@
        "text": "turn on Tree plug right"
       }
      ],
-     "text": "ran \u00b7 2 steps",
+     "text": "ran · 2 steps",
      "trigger": "At 07:00",
+     "verdict": "",
      "version": 0,
      "when": "2026-12-06T07:00:00+00:00"
     }
@@ -1363,8 +1607,107 @@
    "problem": "",
    "runs": [
     {
-     "conditions": [],
-     "count": 3,
+     "checks": "stopped",
+     "close_together": true,
+     "conditions": [
+      {
+       "depth": 0,
+       "reading": null,
+       "reason": "",
+       "text": "all of these",
+       "verdict": "false"
+      },
+      {
+       "depth": 1,
+       "reading": "35",
+       "reason": "",
+       "text": "Coffee machine (210) state waterLevel below 20",
+       "verdict": "false"
+      }
+     ],
+     "count": 1,
+     "detail": "",
+     "first_when": "2026-12-07T17:38:00+00:00",
+     "id": "coffee-tank-low|2026-12-07T17:38:00+00:00|conditions_false",
+     "kind": "nothing",
+     "outcome": "conditions_false",
+     "rule_id": "coffee-tank-low",
+     "rule_name": "Coffee tank low",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "not_run",
+       "text": "send a notification"
+      }
+     ],
+     "text": "checked, did nothing",
+     "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+     "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
+     "version": 0,
+     "when": "2026-12-07T17:38:00+00:00"
+    },
+    {
+     "checks": "stopped",
+     "close_together": true,
+     "conditions": [
+      {
+       "depth": 0,
+       "reading": null,
+       "reason": "",
+       "text": "all of these",
+       "verdict": "false"
+      },
+      {
+       "depth": 1,
+       "reading": "35",
+       "reason": "",
+       "text": "Coffee machine (210) state waterLevel below 20",
+       "verdict": "false"
+      }
+     ],
+     "count": 1,
+     "detail": "",
+     "first_when": "2026-12-07T17:15:00+00:00",
+     "id": "coffee-tank-low|2026-12-07T17:15:00+00:00|conditions_false",
+     "kind": "nothing",
+     "outcome": "conditions_false",
+     "rule_id": "coffee-tank-low",
+     "rule_name": "Coffee tank low",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "not_run",
+       "text": "send a notification"
+      }
+     ],
+     "text": "checked, did nothing",
+     "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+     "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
+     "version": 0,
+     "when": "2026-12-07T17:15:00+00:00"
+    },
+    {
+     "checks": "stopped",
+     "close_together": true,
+     "conditions": [
+      {
+       "depth": 0,
+       "reading": null,
+       "reason": "",
+       "text": "all of these",
+       "verdict": "false"
+      },
+      {
+       "depth": 1,
+       "reading": "35",
+       "reason": "",
+       "text": "Coffee machine (210) state waterLevel below 20",
+       "verdict": "false"
+      }
+     ],
+     "count": 1,
      "detail": "",
      "first_when": "2026-12-07T12:30:00+00:00",
      "id": "coffee-tank-low|2026-12-07T12:30:00+00:00|conditions_false",
@@ -1380,23 +1723,28 @@
        "text": "send a notification"
       }
      ],
-     "text": "checked 3 times, did nothing",
+     "text": "checked, did nothing",
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+     "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
-     "when": "2026-12-07T17:38:00+00:00"
+     "when": "2026-12-07T12:30:00+00:00"
     },
     {
+     "checks": "unknown",
+     "close_together": true,
      "conditions": [
       {
        "depth": 0,
+       "reading": null,
        "reason": "",
        "text": "all of these",
        "verdict": "unknown"
       },
       {
        "depth": 1,
+       "reading": null,
        "reason": "cannot read: Coffee machine is not responding",
-       "text": "Coffee machine waterLevel is below 20",
+       "text": "Coffee machine (210) state waterLevel below 20",
        "verdict": "unknown"
       }
      ],
@@ -1418,12 +1766,71 @@
      ],
      "text": "checked, could not decide",
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+     "verdict": "Could not decide: Coffee machine (210) state waterLevel: cannot read: Coffee machine is not responding",
      "version": 0,
      "when": "2026-12-07T08:14:00+00:00"
     },
     {
-     "conditions": [],
-     "count": 2,
+     "checks": "stopped",
+     "close_together": true,
+     "conditions": [
+      {
+       "depth": 0,
+       "reading": null,
+       "reason": "",
+       "text": "all of these",
+       "verdict": "false"
+      },
+      {
+       "depth": 1,
+       "reading": "35",
+       "reason": "",
+       "text": "Coffee machine (210) state waterLevel below 20",
+       "verdict": "false"
+      }
+     ],
+     "count": 1,
+     "detail": "",
+     "first_when": "2026-12-06T19:30:00+00:00",
+     "id": "coffee-tank-low|2026-12-06T19:30:00+00:00|conditions_false",
+     "kind": "nothing",
+     "outcome": "conditions_false",
+     "rule_id": "coffee-tank-low",
+     "rule_name": "Coffee tank low",
+     "steps": [
+      {
+       "error": "",
+       "index": 0,
+       "status": "not_run",
+       "text": "send a notification"
+      }
+     ],
+     "text": "checked, did nothing",
+     "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+     "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
+     "version": 0,
+     "when": "2026-12-06T19:30:00+00:00"
+    },
+    {
+     "checks": "stopped",
+     "close_together": true,
+     "conditions": [
+      {
+       "depth": 0,
+       "reading": null,
+       "reason": "",
+       "text": "all of these",
+       "verdict": "false"
+      },
+      {
+       "depth": 1,
+       "reading": "35",
+       "reason": "",
+       "text": "Coffee machine (210) state waterLevel below 20",
+       "verdict": "false"
+      }
+     ],
+     "count": 1,
      "detail": "",
      "first_when": "2026-12-06T08:10:00+00:00",
      "id": "coffee-tank-low|2026-12-06T08:10:00+00:00|conditions_false",
@@ -1439,10 +1846,11 @@
        "text": "send a notification"
       }
      ],
-     "text": "checked 2 times, did nothing",
+     "text": "checked, did nothing",
      "trigger": "When Coffee machine waterLevel goes below 20 (now 35)",
+     "verdict": "Stopped at: Coffee machine (210) state waterLevel was 35, not below 20",
      "version": 0,
-     "when": "2026-12-06T19:30:00+00:00"
+     "when": "2026-12-06T08:10:00+00:00"
     }
    ],
    "runs_kept": 6,
@@ -1570,6 +1978,6 @@
  ],
  "running": true,
  "starting": false,
- "version": 2,
+ "version": 3,
  "written_at": "2026-12-07T17:42:00+00:00"
 }
