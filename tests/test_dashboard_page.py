@@ -211,7 +211,7 @@ def test_a_card_says_why_what_it_did_and_lists_its_checks_directly(html):
 def test_the_marks_are_text_with_labels_and_the_checks_never_say_true_or_false(html):
     assert 'var MARKS = { yes: ["✓", "Met"], no: ["✗", "Not met"], unknown: ["?", "Could not be checked"] }' in html
     view = runs_view(html)
-    assert 'mk.setAttribute("aria-label", mark[1])' in view and 'setAttribute("role", "img")' in view
+    assert 'mk.setAttribute("aria-label", mark.label)' in view and 'setAttribute("role", "img")' in view
     assert "q.text" in view and "q.found" in view and "c.verdict" not in html
     css = html[:html.index("</style>")]
     assert ".mk-yes { color:var(--on)" in css and ".mk-no { color:var(--waiting)" in css  # a not-met need is amber
@@ -315,5 +315,5 @@ def test_the_page_only_claims_what_the_data_knows_about_how_many_runs_there_are(
 
 def test_a_line_that_is_only_a_note_has_no_mark_and_a_row_with_no_why_shows_its_text(html):
     view = runs_view(html)
-    assert 'q.met === "none" ? null : MARKS.unknown' in view and "if (mark) {" in view
+    assert 'if (met === "none") return null;' in html and "if (mark) {" in view
     assert '!r.why || (r.outcome !== "ran" && r.outcome !== "conditions_false")' in view and "r.why ? \"m\" : \"s\"" in view

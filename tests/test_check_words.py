@@ -242,8 +242,8 @@ def test_a_value_that_could_not_be_read_is_unknown_never_a_guess():
 def test_a_number_that_is_not_a_number_is_unknown_and_says_what_was_read():
     item, world = dev("temp", "warm", above=20)
     why, reqs = words([item], world)
-    assert reqs[0]["met"] == "unknown" and "warm" in reqs[0]["found"] and "could not" in reqs[0]["found"]
-    assert why.startswith("Thermostat temp could not be read: ")
+    assert reqs == [req("Thermostat temp must be above 20.", "It was warm, which is not a number.", "unknown")]
+    assert why == "Thermostat temp was warm, which is not a number."
 
 
 def test_a_rule_with_no_checks_and_one_with_many():

@@ -834,15 +834,23 @@ h1.title { font-size:2rem; line-height:1.12; letter-spacing:-.02em; margin:0 0 4
     return out;
   }
 
+  // The mark of a requirement: ✓, ✗ or ? for yes, no and unknown; none for a line that is only a note; anything the page
+  // does not know is shown as unknown rather than as a claim.
+  function markOf(met) {
+    if (met === "none") return null;
+    var key = Object.prototype.hasOwnProperty.call(MARKS, met) ? met : "unknown";
+    return { glyph: MARKS[key][0], label: MARKS[key][1], cls: "mk mk-" + key };
+  }
+
   function requirementsList(r) {   // what the rule needs and what was found; a mark always means good for the rule running
     var ul = el("ul", "reqs");
     r.requirements.forEach(function (q) {
-      var li = el("li"), mark = MARKS[q.met] || (q.met === "none" ? null : MARKS.unknown);
+      var li = el("li"), mark = markOf(q.met);
       li.style.marginLeft = (Math.min(q.depth || 0, 6) * 16) + "px";
       if (mark) {   // a line that is only a note ("10 more checks are not shown.") has no mark
-        var mk = el("span", "mk mk-" + (MARKS[q.met] ? q.met : "unknown"), mark[0]);
+        var mk = el("span", mark.cls, mark.glyph);
         mk.setAttribute("role", "img");
-        mk.setAttribute("aria-label", mark[1]);
+        mk.setAttribute("aria-label", mark.label);
         li.appendChild(mk);
       }
       li.appendChild(text((mark ? " " : "") + q.text + (q.found ? " " + q.found : "")));

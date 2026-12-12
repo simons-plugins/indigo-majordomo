@@ -55,18 +55,18 @@ def split_by_limit(records: list) -> tuple:
     record out. Pure: nothing is changed."""
     limits = {"nothing": MAX_NOTHING_PER_RULE, "acted": MAX_ACTED_PER_RULE, "other": MAX_OTHER_PER_RULE}
     seen: dict = {}
-    keep = []
-    dropped = list(records[:-MAX_FILE_RECORDS]) if len(records) > MAX_FILE_RECORDS else []
+    keep, over = [], []
+    cut = list(records[:-MAX_FILE_RECORDS]) if len(records) > MAX_FILE_RECORDS else []  # older than the bound allows
     for record in reversed(records[-MAX_FILE_RECORDS:]):
         key = (record["rule_id"], kind_of(record))
         seen[key] = seen.get(key, 0) + 1
         if seen[key] <= limits[key[1]]:
             keep.append(record)
         else:
-            dropped.append(record)
+            over.append(record)
     keep.reverse()
-    dropped.reverse()
-    return keep, dropped
+    over.reverse()
+    return keep, cut + over  # the cut ones are older than every other record, so this is oldest first
 
 
 def limit_per_rule(records: list) -> list:

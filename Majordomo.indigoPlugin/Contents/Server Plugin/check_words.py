@@ -28,7 +28,6 @@ MAX_REQUIREMENTS = 30  # lines of requirements kept for one run; more are counte
 MAX_TEXT = 200
 MAX_READING = 60
 MET = {"true": "yes", "false": "no", "unknown": "unknown"}
-FLIP = {"yes": "no", "no": "yes", "unknown": "unknown"}
 HEAD_ANY = "At least one of these must be true:"
 HEAD_ALL = "All of these must be true:"
 HEAD_HOLD = "All of these must hold:"
@@ -249,12 +248,21 @@ class Leaf:
 
     def found(self) -> str:
         if self.verdict == "unknown":
-            if self.value is not None and self.node.get("kind") in ("device", "variable"):
-                return f"It was {self.value}, which could not be compared."
+            if self._was_read():
+                return f"It was {self.value}, {self._unusable()}."
             return f"could not be read: {self.reason or 'no reason was given'}."
         return self.found_text
 
+    def _was_read(self) -> bool:
+        return self.value is not None and self.node.get("kind") in ("device", "variable")
+
+    def _unusable(self) -> str:
+        """Why a value that was read still could not be judged."""
+        return "which is not a number" if self.node.get("op") in OPS else "which could not be compared"
+
     def why_unmet(self, neg: bool) -> str:
+        if self.verdict == "unknown" and self._was_read():  # the value was read: say what it was, not that it was not
+            return f"{self.subject} was {self.value}, {self._unusable()}"
         if self.verdict == "unknown":
             return f"{self.subject or self.is_subject} could not be read: {self.reason or 'no reason was given'}"
         kind = self.node.get("kind")

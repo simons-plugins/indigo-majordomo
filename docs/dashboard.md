@@ -231,7 +231,8 @@ engine's note), then, new in format 3:
     run it names the first need that was not met; for one that ran it gives the one or two readings that let it
     ("Dishwasher Connect was Ready."), else "all N checks were met."; a rule with no checks says "it has no checks.";
     it is built from the checks at the top that decided the outcome, never from one inside a group that held. A check
-    that could not be read says "<check> could not be read: <reason>."; a run that was skipped, tripped, hit an
+    that could not be read says "<check> could not be read: <reason>."; a value that was read but is not a number where a
+    number is needed says "Thermostat temp was warm, which is not a number."; a run that was skipped, tripped, hit an
     internal error or whose trigger could not be told says that instead. For a record written before these existed it
     is the stored `verdict` with anything in square brackets removed;
   * `requirements`: a list of `text` (the need, a sentence), `found` (what was found, a sentence, or empty), `met`
