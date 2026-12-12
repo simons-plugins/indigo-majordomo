@@ -105,8 +105,14 @@ def _when(item: dict) -> str:
     return f"when {text}" + (f" for {item['for']}" if "for" in item else "")
 
 
-_IF_PHRASE = {"equals": "is {}", "above": "is above {}", "below": "is below {}", "at_least": "is at least {}",
-              "at_most": "is at most {}"}
+_IF_PHRASE = {"equals": "is {}", "not_equals": "is not {}", "one_of": "is {}", "not_one_of": "is not {}",
+              "above": "is above {}", "below": "is below {}", "at_least": "is at least {}", "at_most": "is at most {}"}
+# What a `not` over one comparison says: the comparison turned round. equals and not_equals swap, one_of and
+# not_one_of swap, and a number comparison is "is not above 5".
+_NEGATED_PHRASE = {"equals": "is not {}", "not_equals": "is {}", "one_of": "is not {}", "not_one_of": "is {}",
+                   "above": "is not above {}", "below": "is not below {}", "at_least": "is not at least {}",
+                   "at_most": "is not at most {}"}
+_LISTS = ("one_of", "not_one_of")
 
 
 def _calendar(cal: dict) -> str:
@@ -132,7 +138,85 @@ def _md(text: str) -> str:
     return f"{int(text[3:])} {list(_MONTHS.values())[int(text[:2]) - 1]}"
 
 
-def _condition(item: dict) -> str:
+def _op_of(item: dict) -> str:
+    return next(k for k in _IF_PHRASE if k in item)
+
+
+def _targets(values: list) -> str:
+    """`'A', 'B' or 'C'`: a list of values the way a person says it."""
+    shown = [_value(v) for v in values]
+    return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + f" or {shown[-1]}"
+
+
+def _subject(item: dict) -> str:
+    return (f"{_shown_name(item['device'])} {item['state']}" if "device" in item
+            else f"variable {_shown_name(item['variable'])}")
+
+
+def _comparison(item: dict, phrases: dict) -> str:
+    op = _op_of(item)
+    return f"{_subject(item)} {phrases[op].format(_targets(item[op]) if op in _LISTS else _value(item[op]))}"
+
+
+def _alternatives(items: list) -> str:
+    """The items of an `any`, as `A or B`. Equals checks on one thing read as one list (`X is 'a', 'b' or 'c'`): it
+    is what they mean, and it keeps the subject from being repeated."""
+    if len(items) > 1 and all(("device" in i or "variable" in i) and "equals" in i for i in items) \
+            and len({_subject(i) for i in items}) == 1:
+        return f"{_subject(items[0])} is {_targets([i['equals'] for i in items])}"
+    return " or ".join(_condition(i) for i in items)
+
+
+def _is_not_any(item: dict) -> bool:
+    inner = item.get("not") if isinstance(item, dict) else None
+    return isinstance(inner, dict) and isinstance(inner.get("any"), list) and bool(inner["any"])
+
+
+def _is_inverse(item: dict) -> bool:
+    """One device-state or variable check by `not_equals` or `not_one_of`: an exception that is such a check is the
+    same as the positive condition (`unless X is not 'a'` is `if X is 'a'`; not of any is all of the nots, in the
+    engine's logic too), and is worded that way."""
+    return isinstance(item, dict) and ("device" in item or "variable" in item) \
+        and ("not_equals" in item or "not_one_of" in item)
+
+
+def _exceptions(spec: dict) -> tuple:
+    """(positive conditions, exception items): what the rule does not run for, as the `if` conditions that cancel a
+    single inverse check, and the rest to be said as `unless A or B`. They come from `unless` and from a top-level
+    `not` over `any` in `if`."""
+    items = []
+    for item in spec.get("if", []):
+        if _is_not_any(item):
+            items.extend(item["not"]["any"])
+    items.extend(spec.get("unless", []))
+    positive = [_comparison(i, _NEGATED_PHRASE) for i in items if _is_inverse(i)]
+    return positive, [i for i in items if not _is_inverse(i)]
+
+
+def _negated(inner: dict, top: bool) -> str:
+    """What `not <inner>` says. One check is turned round (`X is not 'a'`); a not over an `any` is `unless A or B` when
+    it stands alone at the top of `if`, else `not (A or B)`; a not over a not cancels."""
+    if "any" in inner and inner["any"]:
+        text = _alternatives(inner["any"])
+        return f"unless {text}" if top else f"not ({text})"
+    if "all" in inner:
+        return "not (" + " and ".join(_condition(i) for i in inner["all"]) + ")"
+    if "not" in inner:
+        return _condition(inner["not"])
+    if "calendar" in inner:
+        return "not " + _calendar(inner["calendar"])
+    if "sun" in inner:
+        return f"the sun is not {inner['sun']}"
+    if "after" in inner or "before" in inner:
+        if "after" in inner and "before" in inner:
+            return f"it is not between {inner['after']} and {inner['before']}"
+        return f"it is not after {inner['after']}" if "after" in inner else f"it is not before {inner['before']}"
+    return _comparison(inner, _NEGATED_PHRASE)
+
+
+def _condition(item: dict, top: bool = False) -> str:
+    """`top` says the item stands by itself in `if` (or is a member of `unless`), where a `not` over an `any` reads as
+    `unless ...`."""
     if "calendar" in item:
         return _calendar(item["calendar"])
     if "any" in item:
@@ -140,17 +224,14 @@ def _condition(item: dict) -> str:
     if "all" in item:
         return "(" + " and ".join(_condition(i) for i in item["all"]) + ")"
     if "not" in item:
-        return "not (" + _condition(item["not"]) + ")"
+        return _negated(item["not"], top)
     if "sun" in item:
         return f"the sun is {item['sun']}"
     if "after" in item or "before" in item:
         if "after" in item and "before" in item:
             return f"it is between {item['after']} and {item['before']}"
         return f"it is after {item['after']}" if "after" in item else f"it is before {item['before']}"
-    subject = (f"{_shown_name(item['device'])} {item['state']}" if "device" in item
-               else f"variable {_shown_name(item['variable'])}")
-    op = next(k for k in _IF_PHRASE if k in item)
-    return f"{subject} {_IF_PHRASE[op].format(_value(item[op]))}"
+    return _comparison(item, _IF_PHRASE)
 
 
 def _join(parts: list, last: str) -> str:
@@ -229,12 +310,19 @@ def _head(spec: dict) -> str:
     whens = " or ".join(_when(w) for w in spec["when"])
     plain, calendars = [], []
     for item in spec.get("if", []):
-        (calendars if "calendar" in item else plain).append(_condition(item))
+        if "calendar" in item:
+            calendars.append(_condition(item))
+        elif not _is_not_any(item):  # a `not` over an `any` at the top of `if` is an `unless`, and joins the real one
+            plain.append(_condition(item))
+    positive, unless = _exceptions(spec)
+    plain.extend(positive)
     head = whens[:1].upper() + whens[1:]
     if calendars:
         head += (", only " if len(spec["when"]) > 1 else " ") + " and ".join(calendars)
     if plain:
         head += ", if " + " and ".join(plain)
+    if unless:
+        head += ", unless " + _alternatives(unless)
     return head
 
 
@@ -263,11 +351,12 @@ def _ref_devices(node, out: dict) -> None:
 
 
 def device_refs(spec: dict) -> dict:
-    """{device id: name} of every Indigo device the spec names directly: in a start, a condition (also inside any, all
-    and not), a step, or a plugin action's `device`. Devices inside a plugin action's `props`, and variables and action
+    """{device id: name} of every Indigo device the spec names directly: in a start, a condition (`if` and `unless`,
+    also inside any, all and not), a step, or a plugin action's `device`. Devices inside a plugin action's `props`,
+    and variables and action
     groups, are not seen."""
     out: dict = {}
-    for key in ("when", "if", "then"):  # a spec that is not shaped like a rule yields what it can, never an error
+    for key in ("when", "if", "unless", "then"):  # a spec not shaped like a rule yields what it can, never an error
         items = spec.get(key) if isinstance(spec, dict) else None
         for item in items if isinstance(items, list) else []:
             _ref_devices(item, out)
@@ -292,5 +381,16 @@ def summarise(spec: dict) -> str:
     return f"{head}: {steps}."
 
 
-# The wording of one `when` item and one `if` item, for the dashboard's full description of a rule.
-describe_when, describe_condition = _when, _condition
+def only_if_lines(spec: dict) -> list:
+    """One line for each `if` item, then one for the rule's `unless` (`unless A or B`), for the dashboard's full
+    description of a rule."""
+    lines = [_condition(item, top=True) for item in spec.get("if", []) if not _is_not_any(item)]
+    positive, unless = _exceptions(spec)
+    lines.extend(positive)
+    if unless:
+        lines.append("unless " + _alternatives(unless))
+    return lines
+
+
+# The wording of one `when` item, for the dashboard's full description of a rule.
+describe_when = _when

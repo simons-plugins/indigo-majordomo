@@ -250,7 +250,7 @@ def test_a_bad_file_that_cannot_be_kept_aside_is_never_overwritten(tmp_path, mon
 def test_a_did_nothing_record_says_which_check_stopped_it_and_the_value_read(tmp_path):
     h = RunHistory(str(tmp_path / "h.json"))
     feed(h, at("r", "conditions_false", day(20, 0), conditions=tree("Run")))
-    assert h.records[0]["verdict"] == f"Stopped at: {SUBJECT} was 'Run', not 'Ready'"
+    assert h.records[0]["verdict"] == f"Stopped at: {SUBJECT} was 'Run', and it must be 'Ready'"
     assert h.records[0]["conditions"][1]["reading"] == "'Run'"
 
 

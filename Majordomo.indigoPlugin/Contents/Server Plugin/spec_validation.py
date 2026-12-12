@@ -9,7 +9,8 @@ separately by `reference_validation.check_references`.
 An item whose kind is ambiguous (for example one with both `device` and
 `variable`) is reported once, and its other fields are not checked until that
 is fixed. `if` groups (`any` / `all` / `not`) nest at most `MAX_IF_DEPTH`
-levels; the first group past the limit is reported and not descended into.
+levels; the first group past the limit is reported and not descended into. `unless` holds `if` items (checked the same
+way, from depth 0) and means `not` over `any` of them; the engine builds that tree (`engine_conditions.conditions_of`).
 """
 
 import calendar as _calendar
@@ -25,7 +26,9 @@ ROOT = "(document)"
 
 MODES = ("skip", "restart", "queue")
 WHEN_COMPARISONS = ("becomes", "above", "below", "at_least", "at_most", "changes")
-IF_COMPARISONS = ("equals", "above", "below", "at_least", "at_most")
+LIST_COMPARISONS = ("one_of", "not_one_of")
+IF_COMPARISONS = ("equals", "not_equals") + LIST_COMPARISONS + ("above", "below", "at_least", "at_most")
+MAX_LIST_VALUES = 20
 NUMERIC_COMPARISONS = ("above", "below", "at_least", "at_most")
 TURN_VALUES = ("on", "off", "toggle")
 SUN_VALUES = ("up", "down")
@@ -432,7 +435,14 @@ class _Checker:
                                "to compare a value use becomes, above, below, at_least or at_most")
         elif key in NUMERIC_COMPARISONS:
             self.number(value, here, f"{key} value")
-        elif variable:
+        elif key in LIST_COMPARISONS:
+            self.value_list(value, here, key, variable)
+        else:
+            self.scalar(value, here, key, variable)
+
+    def scalar(self, value: Any, here: str, key: str, variable: bool) -> None:
+        """One value to compare with: a string on a variable, a string, number or true/false on a device state."""
+        if variable:
             if not isinstance(value, str):
                 self.add(here, f"{key} value on a variable must be a string, because Indigo variables hold text; "
                                f"quote it, e.g. \"true\" or \"5\", got {_describe(value)}")
@@ -441,13 +451,40 @@ class _Checker:
         elif not _is_scalar(value):
             self.add(here, f"{key} value must be a string, number or true/false, got {_describe(value)}")
 
+    def value_list(self, value: Any, here: str, key: str, variable: bool) -> None:
+        """`one_of` / `not_one_of`: 1 to MAX_LIST_VALUES values, each as for `equals`, none twice (by the equality of
+        `equals`: 1 and 1.0 are the same value, 1 and true are not)."""
+        if not isinstance(value, list):
+            self.add(here, f"{key} must be a list of 1 to {MAX_LIST_VALUES} values, got {_describe(value)}; "
+                           "for one value use equals or not_equals")
+            return
+        if not value:
+            self.add(here, f"{key} must not be empty; give 1 to {MAX_LIST_VALUES} values")
+            return
+        if len(value) > MAX_LIST_VALUES:
+            self.add(here, f"{key} has {len(value)} values; at most {MAX_LIST_VALUES} are allowed")
+            return  # an oversized list is one problem; its entries are not walked
+        first: dict = {}
+        for i, one in enumerate(value):
+            there = f"{here}[{i}]"
+            before = len(self.problems)
+            self.scalar(one, there, key, variable)
+            if len(self.problems) != before:
+                continue
+            same = (type(one) is bool, one)  # True and 1 are equal in Python but are not the same value here
+            if same in first:
+                self.add(there, f"duplicate value {_echo(one)} (the same as {key}[{first[same]}]); "
+                                "list each value once")
+            else:
+                first[same] = i
+
     # ---- top level -------------------------------------------------------
 
     def spec(self, data: Any, file_stem: Optional[str]) -> None:
         if not isinstance(data, dict):
             self.add(ROOT, f"a spec must be a JSON object, got {_type_name(data)}")
             return
-        self.unknown_keys(data, "", ("id", "name", "description", "when", "if", "then", "mode"))
+        self.unknown_keys(data, "", ("id", "name", "description", "when", "if", "unless", "then", "mode"))
         self.spec_id(data, file_stem)
         if "name" not in data:
             self.add("name", "missing \"name\"; give the automation a short human-readable name")
@@ -459,6 +496,8 @@ class _Checker:
             self.add("mode", f"mode must be one of: {', '.join(MODES)}; got {_describe(data['mode'])}")
         self.section(data, "when", True, self.when_item)
         self.section(data, "if", False, lambda item, path: self.condition(item, path, 0))
+        if "unless" in data:  # present, so it must be a non-empty list: an empty one would say nothing
+            self.section(data, "unless", True, lambda item, path: self.condition(item, path, 0))
         self.section(data, "then", True, self.step)
 
     def section(self, data: dict, key: str, required: bool, check) -> None:
@@ -521,13 +560,13 @@ class _Checker:
     # ---- if --------------------------------------------------------------
 
     def condition(self, item: Any, path: str, depth: int) -> None:
-        if not self.obj(item, path, "an \"if\" item"):
+        what = "an \"unless\" item" if path.startswith("unless[") else "an \"if\" item"
+        if not self.obj(item, path, what):
             return
         if "after" in item and "before" in item:
             kind = "window"
         else:
-            kind = self.kind_of(item, path, ("device", "variable", "after", "before", "sun", "calendar") + _GROUPS,
-                                "an \"if\" item")
+            kind = self.kind_of(item, path, ("device", "variable", "after", "before", "sun", "calendar") + _GROUPS, what)
         if kind in _GROUPS and depth >= MAX_IF_DEPTH:
             self.add(path, f"conditions are nested too deeply; any / all / not may nest at most {MAX_IF_DEPTH} "
                            "levels. Flatten the conditions or split this into two automations")

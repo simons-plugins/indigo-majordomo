@@ -623,6 +623,7 @@ EXAMPLE_WATCHES = {
     "coffee-tank-low.json": ({(542294765, "tankPercentUsed")}, set()),
     "coffee-tank-refilled.json": ({(542294765, "pumpSecondsSinceRefill")}, set()),
     "dehumidifier-tank-full.json": ({(1300000001, "tankFull")}, set()),
+    "dishwasher-not-running.json": (set(), set()),
     "freezer-too-warm.json": ({(1300000007, "temperature")}, set()),
     "porch-light-evening.json": (set(), set()),
     "weekday-morning-lights-off.json": (set(), set()),

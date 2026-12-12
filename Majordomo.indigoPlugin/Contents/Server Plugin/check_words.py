@@ -21,7 +21,7 @@ fault to its caller. `started_by` words what set a run off.
 import re
 from typing import Optional
 
-from engine_trace import safe_repr
+from engine_trace import kind_phrase, safe_repr, value_kind
 from spec_validation import DAY_NAMES, DAY_SHORTHANDS, MONTH_NAMES
 
 MAX_REQUIREMENTS = 30  # lines of requirements kept for one run; more are counted
@@ -45,6 +45,10 @@ DAY_FULL = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", 
 MONTH_FULL = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
               "November", "December")
 OPS = {"above": "above", "below": "below", "at_least": "at least", "at_most": "at most"}
+LIST_OPS = ("one_of", "not_one_of")
+INVERSE_OPS = ("not_equals", "not_one_of")  # their sentences say "must not be" where the others say "must be"
+KIND_NAMES = {"switch": "a switch", "number": "a number", "text": "text", "nothing": "nothing"}
+VALUE_OPS = ("equals", "not_equals", *LIST_OPS, *OPS)
 
 
 class _Odd(Exception):
@@ -132,8 +136,11 @@ class Leaf:
         self.rest = self.found_text = self.when_text = self.ran = ""
         self.value = None
         self.equals_text = None
+        self.inverse = False  # the check is itself a "must not be" (not_equals, not_one_of)
+        self.bare = False  # when the sentence says "must not be", the values are left out (they are in the line above)
+        self.mismatch = None  # (what was read, what the rule gives, their kinds) when they are of different kinds
         kind = node.get("kind")
-        if kind in ("device", "variable") and isinstance(node.get("name"), str) and node.get("op") in ("equals", *OPS):
+        if kind in ("device", "variable") and isinstance(node.get("name"), str) and node.get("op") in VALUE_OPS:
             self._value(node, kind)
         elif kind == "calendar" and isinstance(node.get("parts"), list) and isinstance(node.get("calendar"), dict):
             self._calendar(node)
@@ -152,13 +159,24 @@ class Leaf:
         self.name = name
         self.subject = self.is_subject = f"{name} {clip(node.get('state', ''), 60)}".strip() if kind == "device" else name
         op, raw_target = node["op"], node.get("target")
-        target = plain_value(raw_target)
+        if op in LIST_OPS and not (isinstance(raw_target, list) and raw_target):
+            raise _Odd()
         found = plain_value(node["observed"]) if "observed" in node else None
-        ambiguous = (op == "equals" and "observed" in node and node.get("verdict") == "false" and found == target)
-        if ambiguous:  # the same words for two different things: say which kind each is
-            target, found = kinded(raw_target), kinded(node["observed"])
-        self.rest = target if op == "equals" else f"{OPS[op]} {target}"
+        equality = op in ("equals", "not_equals", *LIST_OPS)
+        targets = raw_target if op in LIST_OPS else [raw_target]
+        shown = [plain_value(t) for t in targets]
+        if equality and "observed" in node and node.get("verdict") == "unknown":
+            seen = node["observed"]
+            bad = [t for t in targets if value_kind(t) != value_kind(seen)]
+            if bad:
+                self.mismatch = (kind_phrase(seen), kind_phrase(bad[0]), KIND_NAMES.get(value_kind(seen), value_kind(seen)),
+                                 KIND_NAMES.get(value_kind(bad[0]), value_kind(bad[0])))
+                shown = [kinded(t) for t in targets]  # the requirement names the kind it gives
+        target = _join_or(shown, values=True) if op in LIST_OPS else shown[0]
+        self.rest = f"{OPS[op]} {target}" if op in OPS else target
         self.equals_text = target if op == "equals" else None
+        self.inverse = op in INVERSE_OPS
+        self.bare = op in ("equals", *INVERSE_OPS)
         if found is not None:
             self.value = found
             self.found_text = f"It was {found}."
@@ -240,14 +258,16 @@ class Leaf:
 
     # -- sentences
     def must(self, neg: bool) -> str:
-        be = ("must not be " if neg else "must be ") + self.rest + "."
+        be = ("must not be " if neg != self.inverse else "must be ") + self.rest + "."
         return f"{self.subject} {be}" if self.subject else be[:1].upper() + be[1:]
 
     def statement(self, neg: bool) -> str:
-        return f"{self.is_subject} is {'not ' if neg else ''}{self.rest}."
+        return f"{self.is_subject} is {'not ' if neg != self.inverse else ''}{self.rest}."
 
     def found(self) -> str:
         if self.verdict == "unknown":
+            if self.mismatch:
+                return f"It was {self.value}, which is {self.mismatch[2]}, and the rule gives {self.mismatch[3]}."
             if self._was_read():
                 return f"It was {self.value}, {self._unusable()}."
             return f"could not be read: {self.reason or 'no reason was given'}."
@@ -261,6 +281,9 @@ class Leaf:
         return "which is not a number" if self.node.get("op") in OPS else "which could not be compared"
 
     def why_unmet(self, neg: bool) -> str:
+        if self.verdict == "unknown" and self.mismatch:
+            return (f"{self.subject} could not be compared: it is {self.mismatch[0]} and the rule gives "
+                    f"{self.mismatch[1]}")
         if self.verdict == "unknown" and self._was_read():  # the value was read: say what it was, not that it was not
             return f"{self.subject} was {self.value}, {self._unusable()}"
         if self.verdict == "unknown":
@@ -269,8 +292,8 @@ class Leaf:
         if kind in ("device", "variable"):
             if self.value is None:
                 return f"{self.name} did not meet what it needs"
-            if neg:
-                return f"{self.name} was {self.value}, and it must not be" + ("" if self.equals_text is not None else f" {self.rest}")
+            if neg != self.inverse:
+                return f"{self.name} was {self.value}, and it must not be" + ("" if self.bare else f" {self.rest}")
             return f"{self.name} was {self.value}, and it must be {self.rest}"
         tail = f", and {self.found_text[0].lower()}{self.found_text[1:-1]}" if self.found_text else ""
         return ("it does not run " if neg else "it only runs ") + self.when_text + tail

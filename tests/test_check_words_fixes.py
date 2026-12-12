@@ -238,15 +238,17 @@ def test_an_empty_text_says_empty():
         "houseMode must be empty."
 
 
-def test_a_text_and_a_number_or_a_switch_that_read_the_same_say_what_kind_each_is():
+def test_a_text_and_a_number_or_a_switch_that_read_the_same_are_unknown_and_say_what_kind_each_is():
     item = {"device": HEAT, "state": "level", "equals": 21}
     why, reqs = words([item], World({(HEAT["id"], "level"): "21"}))
-    assert reqs[0]["found"] == 'It was the text "21".' and reqs[0]["text"] == "Thermostat level must be the number 21."
-    assert why == 'Thermostat was the text "21", and it must be the number 21.'
+    assert reqs[0]["found"] == "It was 21, which is text, and the rule gives a number."
+    assert reqs[0]["text"] == "Thermostat level must be the number 21." and reqs[0]["met"] == "unknown"
+    assert why == 'Thermostat level could not be compared: it is the text "21" and the rule gives the number 21.'
     item = {"device": LAMP, "state": "onOffState", "equals": "on"}
     why, reqs = words([item], World({(LAMP["id"], "onOffState"): True}))
-    assert reqs[0]["found"] == "It was a switch that is on." and reqs[0]["text"] == 'Lamp onOffState must be the text "on".'
-    assert why == 'Lamp was a switch that is on, and it must be the text "on".'
+    assert reqs[0]["found"] == "It was on, which is a switch, and the rule gives text."
+    assert reqs[0]["text"] == 'Lamp onOffState must be the text "on".' and reqs[0]["met"] == "unknown"
+    assert why == 'Lamp onOffState could not be compared: it is a switch (on) and the rule gives the text "on".'
 
 
 def test_a_list_of_values_that_contain_a_comma_or_an_or_is_quoted():

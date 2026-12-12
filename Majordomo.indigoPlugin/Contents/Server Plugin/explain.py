@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple, Optional
 
 from describe import describe_step  # noqa: F401  (the one wording of a step; explain shows it with ids)
-from engine_conditions import FALSE, TRUE, UNKNOWN, evaluate, resolve_time
+from engine_conditions import FALSE, TRUE, UNKNOWN, UNLESS_MARK, conditions_of, evaluate, resolve_time
 from engine_trace import plain, safe_repr
 from engine_triggers import ValueTrigger, make_trigger
 from engine_world import reason_of
@@ -419,14 +419,20 @@ def _calendar_fire(tod, world: ExplainWorld, at: datetime, if_items: list, silen
     elif not _has_calendar(if_items):
         out["nextCalendarFireReason"] = "there is no calendar condition in if"
     elif not _plain_calendars(if_items, calendars, others):
-        out["nextCalendarFireReason"] = ("a calendar condition sits inside any or not, so the next matching time is "
+        in_unless = any(i.get(UNLESS_MARK) and _has_calendar(i) for i in if_items)
+        elsewhere = not _plain_calendars([i for i in if_items if not i.get(UNLESS_MARK)], [], [])
+        where = ("inside any or not, and one in unless," if in_unless and elsewhere else "in unless," if in_unless
+                 else "inside any or not,")
+        out["nextCalendarFireReason"] = (f"a calendar condition sits {where} so the next matching time is "
                                          "not worked out; nextFire is the next occurrence only")
     else:
         out["nextCalendarFire"], out["nextCalendarFireReason"] = _next_calendar_fire(tod, world, at, calendars)
         if others:
             out["nextCalendarFireReason"] = " ".join(filter(None, [
                 out["nextCalendarFireReason"] + ";" if out["nextCalendarFireReason"] else "",
-                "this allows for the calendar conditions only; the other conditions in if are judged when it fires"]))
+                "this allows for the calendar conditions only; the other conditions in "
+                + ("if and unless" if any(i.get(UNLESS_MARK) for i in if_items) else "if")
+                + " are judged when it fires"]))
 
 
 def _time_when(item: dict, world: ExplainWorld, at: datetime, out: dict, silenced: str, if_items: list) -> None:
@@ -482,9 +488,15 @@ def _children(item: dict):
     return [item["not"]] if "not" in item else None
 
 
-def _tree(node: dict, item: dict, path: str, world: ExplainWorld, names: dict, top: bool = False) -> dict:
-    """The engine's node for `item`, with its path and where its value came from. The tree mirrors the spec."""
+def _tree(node: dict, item: dict, path: str, world: ExplainWorld, names: dict, top: bool = False,
+          unless_level: int = 0) -> dict:
+    """The engine's node for `item`, with its path and where its value came from. The tree mirrors the spec. The
+    `not` built from `unless` (and the `any` under it) is at path `unless`, and its members at `unless[0]`, ..."""
+    if item.get(UNLESS_MARK):  # level 1 is the marked `not`, level 2 the `any` directly under it
+        path, unless_level = "unless", 1
     out = {"path": path, "kind": node["kind"], "verdict": node["verdict"]}
+    if node.get(UNLESS_MARK):
+        out[UNLESS_MARK] = True
     for key in ("detail", "reason"):
         if key in node:
             out[key] = _clip(node[key])
@@ -493,8 +505,9 @@ def _tree(node: dict, item: dict, path: str, world: ExplainWorld, names: dict, t
     kids = _children(item)
     if kids is not None:
         label = next(k for k in ("all", "any", "not") if k in item)
-        base = path if top else f"{path}.{label}"
-        out["children"] = [_tree(n, i, base if label == "not" and not top else f"{base}[{j}]", world, names)
+        base = path if top or unless_level else f"{path}.{label}"
+        out["children"] = [_tree(n, i, base if label == "not" and not top else f"{base}[{j}]", world, names,
+                                 unless_level=2 if unless_level == 1 else 0)
                            for j, (n, i) in enumerate(zip(node["children"], kids))]
         return out
     if "device" in item:
@@ -546,10 +559,11 @@ def explain(spec: dict, world: ExplainWorld, at: datetime, tripped: bool,
     """
     held = SWITCH_WORDS.get(switch or "on")
     silenced = ("tripped" if tripped else held[1] if held else "")
-    whens = [_when(i, item, world, at, silenced, spec.get("if", [])) for i, item in enumerate(spec["when"])]
-    verdict, tree = evaluate(spec.get("if", []), world, at)
+    items = conditions_of(spec)  # `if`, then what `unless` means, so the dry run judges it the way a run does
+    whens = [_when(i, item, world, at, silenced, items) for i, item in enumerate(spec["when"])]
+    verdict, tree = evaluate(items, world, at)
     names: dict = {}
-    conditions = _tree(tree, {"all": spec.get("if", [])}, "if", world, names, top=True)
+    conditions = _tree(tree, {"all": items}, "if", world, names, top=True)
     steps = spec["then"]
     would_act = verdict == TRUE and not tripped and not held
     if tripped:

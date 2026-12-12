@@ -16,7 +16,7 @@ from collections import deque
 from datetime import datetime, timedelta
 from typing import Any
 
-from engine_conditions import FALSE, TRUE, evaluate
+from engine_conditions import FALSE, TRUE, conditions_of, evaluate
 from engine_model import Automation, InvalidSpec, Run, Watched
 from engine_trace import STEP_FAILED, STEP_OK, Ring, Trace, plain
 from engine_triggers import FIRE, HOLD, MISSED, UNKNOWN, UNSET, ValueTrigger, make_trigger
@@ -341,7 +341,7 @@ class Engine:
         if not self._live(auto) or auto.tripped:
             return
         trace = Trace(auto.id, now, fired_by, auto.spec["then"])
-        verdict, tree = evaluate(auto.spec.get("if", []), self.world, now, _due_day(fired_by))
+        verdict, tree = evaluate(conditions_of(auto.spec), self.world, now, _due_day(fired_by))
         trace.conditions = plain(tree)
         if verdict != TRUE:
             trace.outcome = "conditions_false" if verdict == FALSE else "conditions_unknown"

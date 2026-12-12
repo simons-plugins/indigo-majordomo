@@ -51,7 +51,7 @@ def test_a_device_triggered_rule_firing_every_second_for_a_minute_is_one_record_
     assert [r["count"] for r in h.records] == [60]
     record = h.records[0]
     assert "(now 59)" in record["trigger"] and record["conditions"][2]["reading"] == "59"  # the newest values
-    assert record["verdict"] == "Stopped at: variable houseMode (7) was 'away', not 'home'"
+    assert record["verdict"] == "Stopped at: variable houseMode (7) was 'away', and it must be 'home'"
 
 
 def test_when_a_verdict_flips_or_the_detail_differs_it_is_a_new_row(tmp_path):

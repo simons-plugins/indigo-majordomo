@@ -231,6 +231,8 @@ def _references(spec: dict) -> Iterable:
         yield from _item_refs(item, f"when[{i}]")
     for i, item in enumerate(spec.get("if", [])):
         yield from _condition_refs(item, f"if[{i}]")
+    for i, item in enumerate(spec.get("unless", [])):
+        yield from _condition_refs(item, f"unless[{i}]")
     for i, step in enumerate(spec.get("then", [])):
         path = f"then[{i}]"
         if "device" in step:

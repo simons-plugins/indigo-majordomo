@@ -72,7 +72,8 @@ readable so that you can check what it wrote.
 - time windows, including overnight ones, and whether the sun is up
 - the calendar: days of the week, months, days of the month, and a yearly date
   range such as 1 December to 6 January
-- any of these combined with "any of", "all of" and "not"
+- any of these combined with "any of", "all of" and "not", and exceptions with "unless"
+- a value being one of a list, none of a list, or not a given value
 
 **It can do**
 
