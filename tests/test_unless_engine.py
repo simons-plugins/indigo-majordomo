@@ -138,16 +138,18 @@ def test_the_comparisons_on_a_device_string(value, one_of, not_one_of, not_equal
 
 @pytest.mark.parametrize("value, target, expect", [
     (5, [5, 6], "true"), (5.0, [5], "true"), (7, [5, 6], "false"), (True, [True], "true"),
-    (True, [1], "false"), (1, [True], "false"), ("5", [5], "false"), (5, ["5"], "false"), (False, [True, False], "true"),
+    (True, [1], "unknown"), (1, [True], "unknown"), ("5", [5], "unknown"), (5, ["5"], "unknown"),
+    (False, [True, False], "true"),
 ])
 def test_one_of_uses_exactly_the_equality_of_equals(value, target, expect):
     w = World({(1, "operationState"): value})
     assert verdict_of(spec_of(**{"if": [dish(one_of=target)]}), w)[0] == expect
     same = verdict_of(spec_of(**{"if": [dish(equals=target[0])]}), w)[0]
     assert (same == "true") <= (expect == "true")  # one_of holds whenever the first item's equals does
+    assert (same == "unknown") == (expect == "unknown") or len(target) > 1
 
 
-@pytest.mark.parametrize("value, expect", [(5, "false"), (7, "true"), ("5", "true"), (True, "true")])
+@pytest.mark.parametrize("value, expect", [(5, "false"), (7, "true"), ("5", "unknown"), (True, "unknown")])
 def test_not_equals_is_the_opposite_of_equals_on_a_number(value, expect):
     w = World({(1, "operationState"): value})
     assert verdict_of(spec_of(**{"if": [dish(not_equals=5)]}), w)[0] == expect

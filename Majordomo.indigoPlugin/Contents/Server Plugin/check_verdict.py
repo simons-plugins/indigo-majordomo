@@ -77,10 +77,33 @@ def _expected(op, target, false: bool) -> Optional[str]:
     return None
 
 
-def _leaf(node: dict, false: bool, forbidden: bool = False) -> str:
+EQUALITY_OPS = ("equals", "not_equals", "one_of", "not_one_of")
+
+
+def _equality_leaf(node: dict, reading: str, subject: str, need: bool) -> str:
+    """A check on one value by equality, worded by what the rule REQUIRES of the value, whatever the comparison and
+    however many `not`s sit above it. `need` is whether the rule needs the check, as written, to hold (an even number
+    of nots above it). The value must be among the listed ones when that is `need` and the comparison is not an
+    inverse one, or the other way round; whether the check held says whether it was."""
+    op, target = node.get("op"), node.get("target")
+    targets = target if isinstance(target, list) else [target]
+    shown = _list_of(targets)
+    one = len(targets) == 1
+    want_in = need != (op in ("not_equals", "not_one_of"))
+    text = f"{subject} was {reading}"
+    if (node.get("verdict") == "true") == need:  # it was as the rule needs it
+        return text + ("" if one else f", one of {shown}") if want_in else f"{text}, not {shown}"
+    if want_in:
+        return f"{text}, and it must be {'' if one else 'one of '}{shown}"
+    return f"{text}, which it must not be"
+
+
+def _leaf(node: dict, false: bool, forbidden: bool = False, need: bool = True) -> str:
     """A check that is not a group. `false` says the clause explains a check that did not hold; `forbidden` says it
     held but a `not` above it makes that the reason the rule stopped."""
     reading, subject = reading_text(node), node.get("subject")
+    if reading is not None and isinstance(subject, str) and subject and node.get("op") in EQUALITY_OPS:
+        return _equality_leaf(node, reading, subject, need)
     tail = ", which it must not be" if forbidden and not false else ""
     if reading is not None and isinstance(subject, str) and subject:
         text = f"{subject} was {reading}"
@@ -106,7 +129,7 @@ def _merged(nodes: list) -> Optional[str]:
     return f"{nodes[0]['subject']} was {reading_text(nodes[0])}, not {', '.join(targets[:-1])} or {targets[-1]}"
 
 
-def _clauses(node, false: bool, out: list, forbidden: bool = False) -> None:
+def _clauses(node, false: bool, out: list, forbidden: bool = False, nots: int = 0) -> None:
     """Add the clauses that say why `node` held (`false` False) or did not hold (`false` True). Raises _Unsure when a
     node's own verdict is not the one expected, or has an odd shape."""
     if not isinstance(node, dict):
@@ -118,7 +141,7 @@ def _clauses(node, false: bool, out: list, forbidden: bool = False) -> None:
     if kind == "not":
         if len(kids) != 1:
             raise _Unsure()
-        _clauses(kids[0], not false, out, forbidden=false)  # a not that did not hold: its check held, and must not
+        _clauses(kids[0], not false, out, forbidden=false, nots=nots + 1)  # a not that did not hold: its check held
     elif kind in ("all", "any"):
         if not kids and not (kind == "all" and not false):
             raise _Unsure()
@@ -130,15 +153,15 @@ def _clauses(node, false: bool, out: list, forbidden: bool = False) -> None:
                     out.append(merged)
                     return
             for kid in kids:
-                _clauses(kid, false, out, forbidden)
+                _clauses(kid, false, out, forbidden, nots)
         else:
             want = "false" if false else "true"
             first = next((k for k in kids if isinstance(k, dict) and k.get("verdict") == want), None)
             if first is None:
                 raise _Unsure()
-            _clauses(first, false, out, forbidden)
+            _clauses(first, false, out, forbidden, nots)
     else:
-        out.append(_leaf(node, false, forbidden))
+        out.append(_leaf(node, false, forbidden, need=nots % 2 == 0))
 
 
 def _first_unknown(node, trail: int = 0) -> str:

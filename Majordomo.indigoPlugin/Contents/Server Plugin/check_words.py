@@ -21,7 +21,7 @@ fault to its caller. `started_by` words what set a run off.
 import re
 from typing import Optional
 
-from engine_trace import safe_repr
+from engine_trace import kind_phrase, safe_repr, value_kind
 from spec_validation import DAY_NAMES, DAY_SHORTHANDS, MONTH_NAMES
 
 MAX_REQUIREMENTS = 30  # lines of requirements kept for one run; more are counted
@@ -47,6 +47,7 @@ MONTH_FULL = ("January", "February", "March", "April", "May", "June", "July", "A
 OPS = {"above": "above", "below": "below", "at_least": "at least", "at_most": "at most"}
 LIST_OPS = ("one_of", "not_one_of")
 INVERSE_OPS = ("not_equals", "not_one_of")  # their sentences say "must not be" where the others say "must be"
+KIND_NAMES = {"switch": "a switch", "number": "a number", "text": "text", "nothing": "nothing"}
 VALUE_OPS = ("equals", "not_equals", *LIST_OPS, *OPS)
 
 
@@ -162,16 +163,15 @@ class Leaf:
         found = plain_value(node["observed"]) if "observed" in node else None
         equality = op in ("equals", "not_equals", *LIST_OPS)
         targets = raw_target if op in LIST_OPS else [raw_target]
-        # A reading that looks like what it was compared with but is not the same value (the switch that is on, and the
-        # text "on") would read as a contradiction: say which kind each is.
-        looks_equal = found in [plain_value(t) for t in targets] if equality else False
-        ambiguous = (looks_equal and "observed" in node
-                     and node.get("verdict") == ("true" if op in INVERSE_OPS else "false"))
-        if ambiguous:
-            found = kinded(node["observed"])
-            shown = [kinded(t) for t in targets]
-        else:
-            shown = [plain_value(t) for t in targets]
+        shown = [plain_value(t) for t in targets]
+        self.mismatch = None  # (what was read, what the rule gives, their kinds) when the two are of different kinds
+        if equality and "observed" in node and node.get("verdict") == "unknown":
+            seen = node["observed"]
+            bad = [t for t in targets if value_kind(t) != value_kind(seen)]
+            if bad:
+                self.mismatch = (kind_phrase(seen), kind_phrase(bad[0]), KIND_NAMES.get(value_kind(seen), value_kind(seen)),
+                                 KIND_NAMES.get(value_kind(bad[0]), value_kind(bad[0])))
+                shown = [kinded(t) for t in targets]  # the requirement names the kind it gives
         target = _join_or(shown, values=True) if op in LIST_OPS else shown[0]
         self.rest = f"{OPS[op]} {target}" if op in OPS else target
         self.equals_text = target if op == "equals" else None
@@ -266,6 +266,8 @@ class Leaf:
 
     def found(self) -> str:
         if self.verdict == "unknown":
+            if self.mismatch:
+                return f"It was {self.value}, which is {self.mismatch[2]}, and the rule gives {self.mismatch[3]}."
             if self._was_read():
                 return f"It was {self.value}, {self._unusable()}."
             return f"could not be read: {self.reason or 'no reason was given'}."
@@ -279,6 +281,9 @@ class Leaf:
         return "which is not a number" if self.node.get("op") in OPS else "which could not be compared"
 
     def why_unmet(self, neg: bool) -> str:
+        if self.verdict == "unknown" and self.mismatch:
+            return (f"{self.subject} could not be compared: it is {self.mismatch[0]} and the rule gives "
+                    f"{self.mismatch[1]}")
         if self.verdict == "unknown" and self._was_read():  # the value was read: say what it was, not that it was not
             return f"{self.subject} was {self.value}, {self._unusable()}"
         if self.verdict == "unknown":

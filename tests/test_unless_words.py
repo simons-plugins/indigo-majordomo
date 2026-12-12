@@ -183,14 +183,6 @@ def test_a_list_of_values_with_a_comma_or_an_or_is_quoted_and_empty_text_reads_e
     assert reqs[0]["found"] == "It was empty."
 
 
-def test_words_that_would_read_the_same_say_their_kinds():
-    spec = rule(**{"if": [state(not_one_of=["on", "off"])]})
-    why, reqs = checks(spec, World({(1, "operationState"): True}))  # the switch is on; the text "on" is not the switch
-    assert reqs[0]["text"] == 'Dishwasher Connect operationState must not be the text "on" or the text "off".'
-    assert reqs[0]["found"] == "It was a switch that is on."
-    assert reqs[0]["met"] == "yes"
-
-
 @pytest.mark.parametrize("cmp, text", [
     ({"one_of": ["a", "b"]}, "must be a or b."), ({"not_one_of": ["a", "b"]}, "must not be a or b."), ({"not_equals": "a"}, "must not be a.")])
 def test_an_unreadable_value_says_it_could_not_be_read_for_all_three(cmp, text):
@@ -243,8 +235,8 @@ def verdict(spec, world):
 
 
 @pytest.mark.parametrize("value, text", [
-    ("Ready", "Passed: Dishwasher Connect (1) state operationState was 'Ready', not one of 'Run', 'DelayedStart', 'Pause' or 'Finished'"),
-    ("Run", "Stopped at: Dishwasher Connect (1) state operationState was 'Run', which is one of 'Run', 'DelayedStart', 'Pause' or 'Finished'"),
+    ("Ready", "Passed: Dishwasher Connect (1) state operationState was 'Ready', not 'Run', 'DelayedStart', 'Pause' or 'Finished'"),
+    ("Run", "Stopped at: Dishwasher Connect (1) state operationState was 'Run', which it must not be"),
 ])
 def test_the_verdict_sentence_for_not_one_of(value, text):
     assert verdict(NEW, dish_world(value)) == text
@@ -252,7 +244,7 @@ def test_the_verdict_sentence_for_not_one_of(value, text):
 
 def test_the_verdict_sentence_for_one_of_and_not_equals_and_unless():
     assert verdict(rule(**{"if": [state(one_of=["Ready", "Standby"])]}), dish_world("Pause")) == (
-        "Stopped at: Dishwasher Connect (1) state operationState was 'Pause', not one of 'Ready' or 'Standby'")
+        "Stopped at: Dishwasher Connect (1) state operationState was 'Pause', and it must be one of 'Ready' or 'Standby'")
     assert verdict(rule(**{"if": [state(not_equals="Run")]}), dish_world("Run")) == (
         "Stopped at: Dishwasher Connect (1) state operationState was 'Run', which it must not be")
     assert verdict(UNLESS, World(variables={2: "false", 4: "true"})).startswith("Stopped at: variable holiday (4) was 'true'")

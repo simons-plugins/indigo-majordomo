@@ -48,6 +48,32 @@ def plain(value: Any, _depth: int = 0) -> Any:
     return {"repr": safe_repr(value), "type": kind.__name__}
 
 
+def value_kind(value: Any) -> str:
+    """What a value is, for comparing like with like: `switch` (true/false), `number`, `text`, `nothing`, or the type's
+    name. A switch is not a number and a number is not text, whatever they look like."""
+    if value is None:
+        return "nothing"
+    if isinstance(value, bool):
+        return "switch"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "text"
+    return type(value).__name__
+
+
+def kind_phrase(value: Any) -> str:
+    """A value with its kind said: `a switch (on)`, `the number 5`, `the text "on"`, `nothing`."""
+    kind = value_kind(value)
+    if kind == "switch":
+        return f"a switch ({'on' if value else 'off'})"
+    if kind == "number":
+        return f"the number {int(value) if isinstance(value, float) and value.is_integer() else value}"
+    if kind == "text":
+        return f'the text "{value}"'
+    return "nothing" if kind == "nothing" else f"a value of type {kind}"
+
+
 class Trace:
     """What fired an automation, what its conditions said, what each step did, and how it ended.
 

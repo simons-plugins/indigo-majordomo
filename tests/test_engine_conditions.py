@@ -147,9 +147,9 @@ def test_device_and_variable_comparisons_give_true_and_false():
     world = FakeWorld(temp=5, var="7")
     world.devices[(1, "on")] = True
     cases = [
-        (temp(equals=5), "ran"), (temp(equals=True), "conditions_false"),
+        (temp(equals=5), "ran"), (temp(equals=True), "conditions_unknown"),  # a number is not a switch: unknown
         ({"device": DEV, "state": "on", "equals": True}, "ran"),
-        ({"device": DEV, "state": "on", "equals": 1}, "conditions_false"),
+        ({"device": DEV, "state": "on", "equals": 1}, "conditions_unknown"),
         (temp(at_least=5), "ran"), (temp(above=5), "conditions_false"),
         (temp(at_most=5), "ran"), (temp(below=5), "conditions_false"),
         ({"variable": VAR, "above": 6}, "ran"), ({"variable": VAR, "equals": "7.0"}, "conditions_false"),

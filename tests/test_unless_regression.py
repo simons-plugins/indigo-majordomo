@@ -2,7 +2,7 @@
 
 `fixtures/pre_unless_golden.json` was made from the code before that change: for each spec in the corpus (every file in
 `examples/` and a table of `if` shapes), the structural problems, the condition tree the engine builds, the words of the
-checks, and (for a spec with no `not`, whose sentence is allowed to change) its lead and summary line.
+checks (the one-line verdict is not kept here: its wording for a failed `equals` changed on purpose), and (for a spec with no `not`, whose sentence is allowed to change) its lead and summary line.
 """
 
 import glob
@@ -12,7 +12,6 @@ from datetime import datetime, time
 
 import pytest
 
-from check_verdict import verdict_for
 from check_words import explain_checks
 from describe import lead, summarise
 from engine_conditions import evaluate
@@ -80,7 +79,7 @@ def snapshot(spec: dict) -> dict:
     verdict, tree = evaluate(items, World(), NOW)
     why, requirements = explain_checks("ran" if verdict == "true" else "conditions_false", tree)
     out = {"problems": [str(p) for p in validate_spec(spec)], "verdict": verdict, "tree": tree, "why": why,
-           "requirements": requirements, "sentence": verdict_for("ran", tree)}
+           "requirements": requirements}
     if "not" not in json.dumps(items):
         out["lead"], out["summary"] = lead(spec), summarise(spec)
     return out

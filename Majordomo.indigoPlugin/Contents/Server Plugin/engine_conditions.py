@@ -12,7 +12,7 @@ import operator
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
-from engine_trace import plain, safe_repr
+from engine_trace import kind_phrase, plain, safe_repr, value_kind
 from engine_world import reason_of
 from spec_validation import DAY_NAMES, IF_COMPARISONS, TimeOfDay, calendar_parts, parse_time
 
@@ -174,6 +174,12 @@ def _value(item: dict, world) -> dict:
     try:
         if op in EQUALITY_OPS:
             targets = target if op in ("one_of", "not_one_of") else [target]
+            mismatched = [t for t in targets if value_kind(t) != value_kind(value)]
+            if mismatched:  # a switch is not text and a number is not text: `not_equals "on"` of a switch would be true
+                # for ever, so a different kind is unknown (with both said), never a verdict
+                node.update(verdict=UNKNOWN, reason=f"the value read is {kind_phrase(value)} but the rule compares "
+                                                    f"it with {kind_phrase(mismatched[0])}")
+                return node
             held = any(same_value(value, t) for t in targets)
             node["verdict"] = TRUE if held == (op in ("equals", "one_of")) else FALSE
             return node

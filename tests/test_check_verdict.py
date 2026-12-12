@@ -50,7 +50,7 @@ def test_a_passing_not_any_says_what_was_read_and_what_it_was_not():
 
 
 def test_a_plain_equals_that_failed_says_what_it_needed_and_a_numeric_check_says_its_comparison():
-    assert verdict_sentence(root(leaf(), verdict="false")) == f"Stopped at: {SUBJECT} was 'Run', not 'Ready'"
+    assert verdict_sentence(root(leaf(), verdict="false")) == f"Stopped at: {SUBJECT} was 'Run', and it must be 'Ready'"
     assert verdict_sentence(root(leaf("above", 20, 25, "true"), verdict="true")) == f"Passed: {SUBJECT} was 25, above 20"
     assert verdict_sentence(root(leaf("below", 20, 25, "false"), verdict="false")) == \
         f"Stopped at: {SUBJECT} was 25, not below 20"
@@ -110,7 +110,8 @@ def test_a_tree_of_an_odd_shape_falls_back_to_a_short_honest_form_and_never_rais
 def test_when_the_walk_rejects_a_tree_but_a_false_leaf_exists_that_leaf_is_named_never_a_group():
     unread = leaf(observed=..., verdict="unknown")
     inconsistent = group("any", [unread, leaf(observed="Run", verdict="false")], "false")
-    assert verdict_for("conditions_false", root(inconsistent, verdict="false")) == f"Stopped at: {SUBJECT} was 'Run'"
+    assert verdict_for("conditions_false", root(inconsistent, verdict="false")) == (
+        f"Stopped at: {SUBJECT} was 'Run', and it must be 'Ready'")
 
 
 @pytest.mark.parametrize("op,target,read,words", [("above", 20, 15, "above 20"), ("below", 20, 25, "below 20"),
@@ -165,7 +166,7 @@ def test_the_tree_cut_at_twenty_nodes_still_gets_a_verdict_from_the_whole_tree()
     kids = [leaf(target=str(i), observed=str(i), verdict="true") for i in range(MAX_CONDITION_NODES + 5)]
     kids.append(leaf(observed="Run"))
     tree = root(*kids, verdict="false")
-    assert verdict_sentence(tree) == f"Stopped at: {SUBJECT} was 'Run', not 'Ready'"
+    assert verdict_sentence(tree) == f"Stopped at: {SUBJECT} was 'Run', and it must be 'Ready'"
     assert flatten_conditions(tree)[-1]["text"].endswith("more not shown")
 
 

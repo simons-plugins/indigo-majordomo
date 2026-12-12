@@ -808,7 +808,8 @@ def test_odd_live_values_are_carried_as_plain_json_never_a_crash(world, indigo, 
     first = whens(reply)[0]
     assert first["source"] == "live" and first["holdsNow"] == "unknown" and first["value"] is not None
     leaf = tree(reply)["children"][0]
-    assert leaf["verdict"] == "false" and "observed" in leaf  # equals False: a different value, not an error
+    assert leaf["verdict"] == "unknown" and "observed" in leaf  # a value of another kind than False: unknown, not an error
+    assert "the rule compares it with a switch (off)" in leaf["reason"]
     device_inputs = [i for i in reply["inputs"] if i["kind"] == "device"]
     assert device_inputs and all(i["source"] == "live" for i in device_inputs)
     for i in device_inputs:

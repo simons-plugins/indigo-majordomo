@@ -3,7 +3,6 @@
   "lead": "When Lelit Bianca monitor tankPercentUsed reaches 70 or more, it will send a notification.",
   "problems": [],
   "requirements": [],
-  "sentence": "Passed: it had no conditions",
   "summary": "When Lelit Bianca monitor tankPercentUsed reaches 70 or more: send a notification.",
   "tree": {
    "children": [],
@@ -18,7 +17,6 @@
   "lead": "When Lelit Bianca monitor pumpSecondsSinceRefill becomes 0, it will send a notification.",
   "problems": [],
   "requirements": [],
-  "sentence": "Passed: it had no conditions",
   "summary": "When Lelit Bianca monitor pumpSecondsSinceRefill becomes 0: send a notification.",
   "tree": {
    "children": [],
@@ -33,7 +31,6 @@
   "lead": "When Meaco dehumidifier tankFull becomes true, it will send a notification.",
   "problems": [],
   "requirements": [],
-  "sentence": "Passed: it had no conditions",
   "summary": "When Meaco dehumidifier tankFull becomes true: send a notification.",
   "tree": {
    "children": [],
@@ -48,7 +45,6 @@
   "lead": "When Garage freezer sensor temperature goes above -12 for 30m, it will write to the log, send a notification and run action group Freezer alarm.",
   "problems": [],
   "requirements": [],
-  "sentence": "Passed: it had no conditions",
   "summary": "When Garage freezer sensor temperature goes above -12 for 30m: write to the log, send a notification and run action group Freezer alarm.",
   "tree": {
    "children": [],
@@ -87,7 +83,6 @@
     "text": "holiday_mode must not be true."
    }
   ],
-  "sentence": "Stopped at: variable anyone_home (1300000005) was 'home', not 'true'; variable guests_staying (1300000009) was 'home', not 'true'",
   "tree": {
    "children": [
     {
@@ -150,7 +145,6 @@
     "text": "Must be a weekday."
    }
   ],
-  "sentence": "Stopped at: calendar weekday [\"weekdays\"]: no (false)",
   "summary": "At 09:00 on weekdays: turn off Hall light.",
   "tree": {
    "children": [
@@ -199,7 +193,6 @@
     "text": "heating_season must be true."
    }
   ],
-  "sentence": "Stopped at: variable heating_season (1300000004) was 'home', not 'true'",
   "summary": "When Study window onOffState becomes true for 5m, if Study radiator heatSetpoint is above 12 and variable heating_season is '...: set the heat setpoint of Study radiator to 12 and send a notification.",
   "tree": {
    "children": [
@@ -248,7 +241,6 @@
     "text": "houseMode must be away."
    }
   ],
-  "sentence": "Stopped at: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
   "summary": "At 20:30 or at 22:00, if (Dishwasher Connect operationState is 'Run' and variable houseMode is 'away'): turn on Lamp.",
   "tree": {
    "children": [
@@ -309,7 +301,6 @@
     "text": "Dishwasher Connect operationState is Pause."
    }
   ],
-  "sentence": "Stopped at: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run' or 'Pause'",
   "summary": "At 20:30 or at 22:00, if (Dishwasher Connect operationState is 'Run' or Dishwasher Connect operationState is 'Pause'): turn on Lamp.",
   "tree": {
    "children": [
@@ -359,7 +350,6 @@
     "text": "Must be Saturday or Sunday."
    }
   ],
-  "sentence": "Passed: calendar weekday [\"weekends\"]: yes",
   "summary": "At 20:30 or at 22:00, only on weekends: turn on Lamp.",
   "tree": {
    "children": [
@@ -402,7 +392,6 @@
     "text": "Dishwasher Connect operationState must be Run."
    }
   ],
-  "sentence": "Stopped at: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
   "summary": "At 20:30 or at 22:00, if Dishwasher Connect operationState is 'Run': turn on Lamp.",
   "tree": {
    "children": [
@@ -465,7 +454,6 @@
     "text": "The time is after 17:00."
    }
   ],
-  "sentence": "Stopped at: calendar weekday [\"weekdays\"]: no (false)",
   "summary": "At 20:30 or at 22:00, only on weekdays, if the sun is up and Dishwasher Connect operationState is 'Ready' and (variable houseMode is 'home' or it is after 17:00): turn on Lamp.",
   "tree": {
    "children": [
@@ -542,7 +530,6 @@
   "lead": "At 20:30 or at 22:00, it will turn on Lamp.",
   "problems": [],
   "requirements": [],
-  "sentence": "Passed: it had no conditions",
   "summary": "At 20:30 or at 22:00: turn on Lamp.",
   "tree": {
    "children": [],
@@ -563,7 +550,6 @@
     "text": "Dishwasher Connect operationState must not be Run."
    }
   ],
-  "sentence": "Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
   "tree": {
    "children": [
     {
@@ -612,7 +598,6 @@
     "text": "houseMode is not away."
    }
   ],
-  "sentence": "Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
   "tree": {
    "children": [
     {
@@ -665,7 +650,6 @@
     "text": "Dishwasher Connect operationState must not be Run, Pause or Finished."
    }
   ],
-  "sentence": "Passed: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run', 'Pause' or 'Finished'",
   "tree": {
    "children": [
     {
@@ -730,7 +714,6 @@
     "text": "Dishwasher Connect operationState must be Run."
    }
   ],
-  "sentence": "Stopped at: Dishwasher Connect (1717661374) state operationState was 'Ready', not 'Run'",
   "tree": {
    "children": [
     {
@@ -780,7 +763,6 @@
     "text": "Dishwasher Connect power must be at most 9."
    }
   ],
-  "sentence": "Passed: Dishwasher Connect (1717661374) state power was 7, above 5; Dishwasher Connect (1717661374) state power was 7, at most 9",
   "summary": "At 20:30 or at 22:00, if Dishwasher Connect power is above 5 and Dishwasher Connect power is at most 9: turn on Lamp.",
   "tree": {
    "children": [
@@ -824,7 +806,6 @@
     "text": "The sun must be down."
    }
   ],
-  "sentence": "Stopped at: sun is down (false)",
   "summary": "At 20:30 or at 22:00, if the sun is down: turn on Lamp.",
   "tree": {
    "children": [
@@ -853,7 +834,6 @@
     "text": "houseMode must be away."
    }
   ],
-  "sentence": "Stopped at: variable houseMode (4400) was 'home', not 'away'",
   "summary": "At 20:30 or at 22:00, if variable houseMode is 'away': turn on Lamp.",
   "tree": {
    "children": [
@@ -885,7 +865,6 @@
     "text": "The time must be between 22:00 and 06:00."
    }
   ],
-  "sentence": "Stopped at: after 22:00 before 06:00 (false)",
   "summary": "At 20:30 or at 22:00, if it is between 22:00 and 06:00: turn on Lamp.",
   "tree": {
    "children": [
