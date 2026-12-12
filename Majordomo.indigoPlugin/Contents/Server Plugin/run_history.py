@@ -3,7 +3,7 @@
 The engine keeps each rule's traces in memory only, so after a restart "Recently" would be blank. This keeps a bounded
 list of *records* (see `dashboard.py`) in the plugin's preferences folder, next to `status.json`, and, outside that
 bound, a few *facts* per rule: its last run that acted, its last check that did nothing, its last failure, how many
-firings it has had and since when it has been tracked. So a rule's last line never depends on the capped list. It is
+runs it dropped to stay within the limits (and when the newest ran), and since when it has been tracked. So a rule's last line never depends on the capped list. It is
 separate from the engine: it only reads the traces the engine already holds (and the ones of a rule that was just
 removed), and the engine's own ring is not changed.
 
