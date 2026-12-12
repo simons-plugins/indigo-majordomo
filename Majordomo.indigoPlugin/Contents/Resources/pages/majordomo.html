@@ -206,7 +206,7 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
     waiting: "New or changed. It will not run until you switch it on."
   };
   var KIND_WORD = { ran: "Ran", nothing: "Checked", failed: "Failed", attention: "Note" };
-  var FILTERS = [["all", "All"], ["acted", "Acted"], ["nothing", "Did nothing"], ["failed", "Failed"]];
+  var FILTERS = [["all", "All"], ["acted", "Acted"], ["nothing", "Did nothing"], ["failed", "Failed"], ["other", "Other"]];
   var MERGE_MINUTES = 15;   // runs of one card are this close together (the plugin's own limit, MERGE_WITHIN)
   var SOURCE_WORD = { apply: "Written by an agent", file: "Edited by hand", rollback: "Rolled back" };
   var SENDING_TEXT = "Sending to Indigo…";
@@ -772,10 +772,13 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
   function mergedLine(r) {    // what a card that stands for several runs says, and no more than the data promises
     if (!(r.count > 1)) return "";
     var span = plural(r.count, "time", "times");
-    return r.close_together === true ? span + ", less than " + MERGE_MINUTES + " minutes apart each"
-      : span + " between these times; how far apart each was is not known";
+    var latest = "; the values shown are from the latest";
+    return r.close_together === true ? span + ", less than " + MERGE_MINUTES + " minutes apart each" + latest
+      : span + " between these times; how far apart each was is not known" + latest;
   }
-  function filterOf(r) { return r.kind === "ran" ? "acted" : r.kind === "nothing" ? "nothing" : r.kind === "failed" ? "failed" : ""; }
+  // Every row falls under exactly one filter, so the counts add up to All: a run, a check that did nothing, a failure,
+  // and the rest (could not decide, missed, skipped, cut short ...) as Other.
+  function filterOf(r) { return r.kind === "ran" ? "acted" : r.kind === "nothing" ? "nothing" : r.kind === "failed" ? "failed" : "other"; }
   function runsIn(runs, which) {
     return runs.reduce(function (n, r) { return n + (which === "all" || filterOf(r) === which ? (r.count > 0 ? r.count : 1) : 0); }, 0);
   }
@@ -894,7 +897,9 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
     } else {
       out.appendChild(el("h2", "h", runsHeading(rule)));
       out.appendChild(filterBar(rule, runs));
-      var total = rule.runs_total || 0, shown = runCount(rule);
+      var total = rule.runs_total || 0, shown = runs.reduce(function (n, r) {   // firings: a missed report is not one
+        return n + (r.outcome !== "missed" ? r.count : 0);
+      }, 0);
       if (total > shown) {
         out.appendChild(el("p", "hint", "Showing " + shown + " of the " + total + " runs since Majordomo began tracking this rule. The filter works on these " + shown + " only, not on the whole history."));
       }
@@ -1064,13 +1069,14 @@ details.checks ul { margin:4px 0 0; padding-left:0; list-style:none; } details.c
         return o;
       }).filter(function (o) { return typeof o.id === "string" && typeof o.name === "string"; });
       r.runs = onlyObjects(r.runs).filter(function (x) {
-        var usable = typeof x.id === "string" && typeof x.text === "string" && typeof x.when === "string";
+        var usable = typeof x.id === "string" && typeof x.text === "string" && typeof x.when === "string" &&
+          typeof x.count === "number" && x.count > 0 && Math.floor(x.count) === x.count &&
+          (x.verdict === undefined || typeof x.verdict === "string");
         if (!usable) skipped++;
         return usable;
       }).map(function (x) {
         x.conditions = onlyObjects(x.conditions);
         x.steps = onlyObjects(x.steps);
-        if (!(x.count > 0)) x.count = 1;
         return x;
       });
     });

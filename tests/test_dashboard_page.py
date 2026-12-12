@@ -229,7 +229,8 @@ def test_a_merged_card_says_how_far_apart_only_when_the_data_promises_it(html):
 
 
 def test_the_filter_has_four_choices_counts_and_says_it_works_on_what_is_shown(html):
-    assert 'var FILTERS = [["all", "All"], ["acted", "Acted"], ["nothing", "Did nothing"], ["failed", "Failed"]]' in html
+    assert ('var FILTERS = [["all", "All"], ["acted", "Acted"], ["nothing", "Did nothing"], ["failed", "Failed"], '
+            '["other", "Other"]]') in html
     bar = html[html.index("function filterBar"):html.index("function runsView")]
     assert "aria-pressed" in bar and 'button("chip"' in bar and "runsIn(runs, f[0])" in bar
     assert "The filter works on these " in html and "not on the whole history" in html
@@ -271,3 +272,23 @@ def test_a_run_card_shows_its_time_to_the_second_and_other_times_stay_to_the_min
     both = html[html.index("function runWhenExact"):html.index("function runCount")]
     assert "whenSeconds(row.first_when)" in both and "whenSeconds(row.when)" in both
     assert 'second: "2-digit"' not in html.replace(exact, "")  # the status line, list, History and clock are unchanged
+
+
+def test_every_row_falls_under_exactly_one_filter_so_the_counts_add_up_to_all(html):
+    func = html[html.index("function filterOf"):html.index("function runsIn")]
+    assert '"acted"' in func and '"nothing"' in func and '"failed"' in func and ': "other"' in func
+    assert 'return ""' not in func and 'ran' in func  # nothing is left without a filter
+    assert "r.outcome !== \"missed\"" in html  # the "of the total" hint counts firings, and a missed report is not one
+
+
+def test_a_merged_card_says_its_values_are_the_latest(html):
+    merged = html[html.index("function mergedLine"):html.index("function filterOf")]
+    assert "the values shown are from the latest" in merged
+    assert merged.count("the values shown are from the latest") == 1 and merged.count("+ latest") == 2  # both wordings
+
+
+def test_a_row_with_no_usable_count_or_a_verdict_that_is_not_text_is_dropped_and_counted_not_repaired(html):
+    norm = html[html.index("function normalise"):html.index("// -- loading")]
+    assert "typeof x.count === \"number\"" in norm and "x.count > 0" in norm and "Math.floor(x.count) === x.count" in norm
+    assert "x.verdict === undefined || typeof x.verdict === \"string\"" in norm  # a version 2 row has none: that is fine
+    assert "x.count = 1" not in norm and "skipped++" in norm

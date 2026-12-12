@@ -7,9 +7,13 @@ firings it has had and since when it has been tracked. So a rule's last line nev
 separate from the engine: it only reads the traces the engine already holds (and the ones of a rule that was just
 removed), and the engine's own ring is not changed.
 
-Records that are consecutive for one rule (other rules' records between them do not keep them apart), identical and
-close together in time are stored as one with a count, so a rule that fires every second and
-finds its conditions false costs one record, not the whole list.
+Each rule keeps its last 20 records of each of three kinds (see `dashboard.kind_of`): runs that started or failed,
+checks that did nothing, and the rest. Two records of one rule are stored as one with a count when they are consecutive
+for that rule (other rules' records between them do not keep them apart) and share an identity (see
+`dashboard._identity`: the outcome, the spec version, the engine's note, the steps and their statuses, which `when`
+item fired without its value, and the checks with their verdicts without the values read) and the later starts less
+than 15 minutes after the earlier ends. The merged record keeps the newest run's values. So a rule that fires every
+second and keeps being stopped by the same check costs one record, not the whole list.
 
 Everything here is called from the plugin's loop only. Times are text with a UTC offset, taken from an aware clock by
 the caller. A file that does not exist is a normal first run. A file that cannot be read, or is not what this plugin
@@ -25,14 +29,15 @@ from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 from dashboard import (ACTED_OUTCOMES, FAILED_OUTCOMES, MAX_CONDITION_NODES, MAX_STEPS, add_record, aware,
-                       compact_trace)
+                       compact_trace, kind_of)
 from engine_trace import LIVE_OUTCOMES
 from engine_triggers import TIME_GRACE
 
 HISTORY_FILE = "run-history.json"
 HISTORY_VERSION = 2  # 1: one shared list of 300 records; 2: per-rule limits, a verdict on each record
-MAX_ACTED_PER_RULE = 20  # records kept per rule that acted or failed (anything but "conditions not met")
+MAX_ACTED_PER_RULE = 20  # records kept per rule whose run started or failed (ran, failed, abandoned ...)
 MAX_NOTHING_PER_RULE = 20  # records kept per rule that checked and did nothing, counted apart from the above
+MAX_OTHER_PER_RULE = 20  # records kept per rule of the rest (missed, unknown, skipped ...), counted apart from both
 MAX_FILE_RECORDS = 20000  # a safety bound on what is read from or kept in a file (so also on the rules it holds)
 LOST_NOTICE = timedelta(days=7)  # how long the dashboard says the history was lost
 MAX_FIRED = 50  # firing times a file of the previous build kept per rule (read only, for `legacy_before`)
@@ -43,15 +48,11 @@ MAX_OPEN = 50  # open runs read from a file (a plugin has a few at a time)
 NOT_HANDLED = ("missed", "trigger_unknown")  # outcomes that say the due time was not acted on
 KINDS = ("stopped", "unrecorded", "loaded")  # the judgements a missed row can carry
 
-def kind_of(record: dict) -> str:
-    """"nothing" for a run whose conditions were not met, "acted" for every other outcome (ran, failed, missed ...)."""
-    return "nothing" if record["outcome"] == "conditions_false" else "acted"
-
 
 def limit_per_rule(records: list) -> list:
     """The records (oldest first) with each rule's oldest ones of each kind dropped past its limit, and the whole list
     cut to the safety bound. Neither kind of one rule, nor any other rule, can push a record out."""
-    limits = {"nothing": MAX_NOTHING_PER_RULE, "acted": MAX_ACTED_PER_RULE}
+    limits = {"nothing": MAX_NOTHING_PER_RULE, "acted": MAX_ACTED_PER_RULE, "other": MAX_OTHER_PER_RULE}
     seen: dict = {}
     keep = []
     for record in reversed(records[-MAX_FILE_RECORDS:]):
@@ -81,7 +82,8 @@ def _whole(value) -> bool:
 def _valid_record(record) -> bool:
     try:
         return (isinstance(record, dict) and all(isinstance(record.get(k), str) for k in _TEXT_KEYS)
-                and isinstance(record.get("verdict", ""), str) and _whole(record.get("count")) and record["count"] >= 1 and _whole(record.get("step_count"))
+                and isinstance(record.get("verdict", ""), str)
+                and isinstance(record.get("trigger_key", ""), str) and isinstance(record.get("shape", ""), str) and _whole(record.get("count")) and record["count"] >= 1 and _whole(record.get("step_count"))
                 and isinstance(record.get("conditions"), list) and len(record["conditions"]) <= MAX_CONDITION_NODES + 1
                 and all(isinstance(c, dict) for c in record["conditions"])
                 and isinstance(record.get("steps"), list) and len(record["steps"]) <= MAX_STEPS
@@ -564,6 +566,10 @@ class RunHistory:
         """Drop the facts of rules that no longer exist (the caller says which do, once it knows them all)."""
         for auto_id in set(self.facts) - set(keep):
             del self.facts[auto_id]
+            self.dirty = True
+        gone = [r for r in self.records if r["rule_id"] not in keep]  # a deleted rule's records go with its facts
+        if gone:
+            self.records[:] = [r for r in self.records if r["rule_id"] in keep]
             self.dirty = True
 
     # -- saving ----------------------------------------------------------------------------------------------------

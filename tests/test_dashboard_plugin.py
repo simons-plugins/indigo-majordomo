@@ -358,14 +358,6 @@ class Poke:
         fire(p, clock, f"v{self.n}", f"v{self.n - 1}")
 
 
-@pytest.fixture
-def merge_ignoring_trigger(monkeypatch):
-    """A variable rule has to see a new value to fire, and the trigger text carries it, so two of its firings are never
-    the same result. These tests are about what saving does when only a count moves, so they let the trigger text differ."""
-    import dashboard
-    monkeypatch.setattr(dashboard, "RESULT_KEYS", tuple(k for k in dashboard.RESULT_KEYS if k != "trigger"))
-
-
 def spy(monkeypatch):
     writes = []
     real = os.replace
@@ -374,7 +366,7 @@ def spy(monkeypatch):
 
 
 def test_a_chatty_rule_does_not_rewrite_the_history_or_the_data_every_few_seconds(
-        indigo, tmp_path, clock, monkeypatch, merge_ignoring_trigger):
+        indigo, tmp_path, clock, monkeypatch):
     p = started(indigo, tmp_path, clock, files={"c": chatty()})
     poke = Poke()
     poke(p, clock)  # a new record: saved and written promptly
@@ -408,7 +400,7 @@ def test_a_new_record_is_still_saved_and_written_within_seconds_even_after_a_cha
     assert [r["rule_id"] for r in data(tmp_path)["recent"]][0] == "d"
 
 
-def test_shutdown_saves_a_history_that_only_moved_counts(indigo, tmp_path, clock, merge_ignoring_trigger):
+def test_shutdown_saves_a_history_that_only_moved_counts(indigo, tmp_path, clock):
     p = started(indigo, tmp_path, clock, files={"c": chatty()})
     poke = Poke()
     poke(p, clock)

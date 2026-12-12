@@ -41,6 +41,14 @@ def feed(history, *traces, rule="r"):
     history.ingest(rule, rule.upper(), list(traces), None, aware_of)
 
 
+def stored(*records):
+    """What ingest would have stored for these records, oldest first."""
+    out: list = []
+    for record in records:
+        dashboard.add_record(out, dict(record))
+    return out
+
+
 def day(hour, minute, second=0):
     return datetime(2026, 12, 7, hour, minute, second)
 
@@ -71,17 +79,18 @@ def test_the_gap_is_from_the_last_time_of_the_previous_record_so_a_steady_burst_
     assert [r["count"] for r in h.records] == [5]
 
 
-def test_a_different_check_stopping_the_rule_or_a_different_value_read_is_not_merged_even_inside_the_window(tmp_path):
+def test_a_different_check_stopping_the_rule_is_a_new_row_but_a_different_value_read_by_the_same_check_is_not(tmp_path):
     h = RunHistory(str(tmp_path / "h.json"))
     feed(h, at("r", "conditions_false", day(20, 0), conditions=tree("Run")),
          at("r", "conditions_false", day(20, 1), conditions=tree("Run")),
          at("r", "conditions_false", day(20, 2), conditions=tree("Pause")))
-    assert [r["count"] for r in h.records] == [2, 1]
+    assert [r["count"] for r in h.records] == [3]  # the same check decided each time; the value moved
+    assert h.records[0]["conditions"][1]["reading"] == "'Pause'"  # the newest values are kept
     other = tree("Pause")
     other["children"][0]["subject"] = "Another thing state x"
     other["children"][0]["detail"] = "device Another thing state x equals 'Ready'"
     feed(h, at("r", "conditions_false", day(20, 3), conditions=other))
-    assert [r["count"] for r in h.records] == [2, 1, 1]
+    assert [r["count"] for r in h.records] == [3, 1]
 
 
 def test_a_different_trigger_step_result_or_outcome_is_not_merged(tmp_path):
@@ -132,10 +141,12 @@ def test_acted_records_are_capped_at_twenty_per_rule_without_touching_did_nothin
     assert [r["trigger"] for r in h.records if r["outcome"] == "ran"][-1] == "At 29"
 
 
-def test_failed_missed_and_unknown_outcomes_count_with_the_acted_ones(tmp_path):
+def test_there_are_three_kinds_acted_nothing_and_other(tmp_path):
     assert run_history.kind_of({"outcome": "conditions_false"}) == "nothing"
-    for outcome in ("ran", "failed", "missed", "conditions_unknown", "skipped_busy", "abandoned", "interrupted"):
+    for outcome in ("ran", "failed", "engine_error", "tripped", "abandoned", "interrupted"):
         assert run_history.kind_of({"outcome": outcome}) == "acted"
+    for outcome in ("missed", "trigger_unknown", "skipped_busy", "conditions_unknown", "something_new"):
+        assert run_history.kind_of({"outcome": outcome}) == "other"
 
 
 def test_totals_and_last_run_facts_do_not_depend_on_the_capped_lists(tmp_path):
@@ -162,7 +173,8 @@ def test_a_file_cannot_make_the_history_unbounded(tmp_path, monkeypatch):
 
 def v1_record(rule="r", count=1, first="2026-12-07T08:00:00+00:00", last="2026-12-07T08:30:00+00:00", outcome="ran"):
     rec = compact_trace(at(rule, outcome, day(8, 0)).to_dict(), rule.upper(), None, first)
-    rec.pop("verdict", None)
+    for key in ("verdict", "trigger_key", "shape"):  # a version 1 file has none of these
+        rec.pop(key, None)
     rec.update(count=count, first_when=first, last_when=last)
     return rec
 
@@ -261,18 +273,18 @@ def records_of(h):
     return list(h.records)
 
 
-def test_the_dashboard_is_version_three_and_publishes_twenty_rows_per_rule_mixing_both_kinds_by_time(tmp_path):
+def test_the_dashboard_is_version_three_and_publishes_twenty_rows_of_each_kind_per_rule_mixed_by_time(tmp_path):
     assert dashboard.DASHBOARD_VERSION == 3 and dashboard.MAX_RULE_RUNS == 20
     h = RunHistory(str(tmp_path / "h.json"))
-    for i in range(30):
+    for i in range(60):
         feed(h, at("r", "ran" if i % 2 else "conditions_false", day(0, 0) + timedelta(minutes=20 * i),
-                   conditions=tree(f"v{i}")))
-    doc = build([entry("r")], records_of(h), facts=h.facts)
+                   conditions=tree(f"v{i}"), trigger_time=str(i)))
+    doc = build([entry("r")], h.records, facts=h.facts)
     runs = doc["rules"][0]["runs"]
-    assert len(runs) == 20
+    assert len(runs) == 40 and [r["kind"] for r in runs].count("ran") == 20  # twenty of each kind are kept and shown
     stamps = [r["when"] for r in runs]
     assert stamps == sorted(stamps, reverse=True) and {r["kind"] for r in runs} == {"ran", "nothing"}
-    assert runs[0]["when"].startswith("2026-12-07T09:40")
+    assert runs[0]["when"].startswith("2026-12-07T19:40")
 
 
 def test_each_row_has_its_verdict_checks_flag_and_exact_time_and_the_conditions_carry_readings(tmp_path):
@@ -286,13 +298,21 @@ def test_each_row_has_its_verdict_checks_flag_and_exact_time_and_the_conditions_
     assert rows[0]["count"] == 1 and rows[0]["first_when"] == rows[0]["when"]
 
 
-def test_an_old_record_without_a_verdict_still_gets_an_honest_one():
-    old = v1_record(outcome="conditions_false")
+def test_an_old_record_without_a_verdict_gets_a_fixed_honest_sentence_by_outcome_only():
+    expected = {"conditions_false": "Stopped at: the check that stopped it was not recorded",
+                "conditions_unknown": "Could not decide: the check was not recorded",
+                "ran": "Passed: all checks", "failed": "Passed: all checks", "abandoned": "Passed: all checks",
+                "missed": "", "interrupted": "", "skipped_busy": "", "engine_error": ""}
+    for outcome, sentence in expected.items():
+        old = v1_record(outcome=outcome)
+        if outcome == "missed":
+            old["missed"] = {"kind": "unrecorded", "due": ""}
+        assert build([entry("r")], [old])["rules"][0]["runs"][0]["verdict"] == sentence, outcome
+    old = v1_record(outcome="conditions_false")  # its flat list of checks is not read: nothing is guessed from it
     old["conditions"] = [{"depth": 0, "text": "all of these", "verdict": "false", "reason": ""},
                          {"depth": 1, "text": "device D state s equals 1", "verdict": "false", "reason": ""}]
     row = build([entry("r")], [old])["rules"][0]["runs"][0]
-    assert row["verdict"] == "Stopped at: device D state s equals 1 (the value read was not recorded)"
-    assert row["checks"] == "stopped"
+    assert row["verdict"] == "Stopped at: the check that stopped it was not recorded" and row["checks"] == "stopped"
 
 
 def test_rows_without_checks_have_no_verdict_and_no_checks_flag():
@@ -302,14 +322,14 @@ def test_rows_without_checks_have_no_verdict_and_no_checks_flag():
     assert row["verdict"] == "" and row["checks"] == ""
 
 
-def test_the_totals_and_the_note_are_truthful_when_records_were_dropped_or_rows_cut():
+def test_the_totals_and_the_note_are_truthful_when_records_were_dropped():
     recs = [dict(v1_record(first=f"2026-12-07T{h:02d}:00:00+00:00", last=f"2026-12-07T{h:02d}:00:00+00:00"),
                  trigger=str(h), count=1) for h in range(23)]
     doc = build([entry("r")], recs, facts={"r": {"acted": None, "checked": None, "failed": None, "total": 60,
                                                "since": "x"}})
     rule = doc["rules"][0]
     assert (rule["runs_total"], rule["runs_kept"], len(rule["runs"])) == (60, 23, 20)
-    assert "Earlier runs are no longer kept." in rule["runs_note"] and "newest 20" in rule["runs_note"]
+    assert rule["runs_note"] == "Earlier runs are no longer kept."
     quiet = build([entry("r")], recs[:3], facts={"r": {"acted": None, "checked": None, "failed": None, "total": 3,
                                                        "since": "x"}})["rules"][0]
     assert quiet["runs_note"] == ""
@@ -318,10 +338,10 @@ def test_the_totals_and_the_note_are_truthful_when_records_were_dropped_or_rows_
 def test_merged_rows_keep_count_first_when_and_when():
     a = dict(v1_record(first="2026-12-07T08:00:00+00:00", last="2026-12-07T08:00:00+00:00"), trigger="t")
     b = dict(a, first_when="2026-12-07T08:10:00+00:00", last_when="2026-12-07T08:10:00+00:00")
-    row = build([entry("r")], [a, b])["rules"][0]["runs"][0]
+    row = build([entry("r")], stored(a, b))["rules"][0]["runs"][0]
     assert (row["count"], row["first_when"], row["when"]) == (2, "2026-12-07T08:00:00+00:00", "2026-12-07T08:10:00+00:00")
     far = dict(a, first_when="2026-12-07T09:00:00+00:00", last_when="2026-12-07T09:00:00+00:00")
-    assert len(build([entry("r")], [a, far])["rules"][0]["runs"]) == 2
+    assert len(build([entry("r")], stored(a, far))["rules"][0]["runs"]) == 2
 
 
 def test_a_record_carried_over_from_version_one_does_not_promise_its_runs_were_close_together(tmp_path):
@@ -412,7 +432,7 @@ def test_a_merge_across_passes_moves_the_record_to_where_its_new_time_belongs(tm
     pass_of(h, ("a", nothing("a", day(10, 0))), ("b", at("b", "ran", day(10, 2))))
     pass_of(h, ("a", nothing("a", day(10, 3))))
     assert [(r["rule_id"], r["count"]) for r in h.records] == [("b", 1), ("a", 2)]
-    assert h.urgent is True or h.dirty  # only a count moved: still saved, never lost
+    assert h.dirty is True  # only a count moved: still saved at the next save, though not urgently
     h.urgent = False
     pass_of(h, ("a", nothing("a", day(10, 4))))
     assert h.urgent is False and h.records[-1]["count"] == 3  # a count alone is not an urgent save
@@ -432,14 +452,15 @@ def test_the_per_rule_limits_still_hold_when_rules_interleave(tmp_path):
     assert stamps == sorted(stamps)
 
 
-def test_merge_adjacent_merges_per_rule_and_orders_by_the_newer_run():
-    def rec(rule, minute, outcome="conditions_false"):
+def test_the_stored_records_are_never_merged_again_when_the_data_file_is_built():
+    """Records are merged once, at ingest. Two did-nothing records with an acted one between them (since dropped, say)
+    stay two rows: joining them would say nothing happened in between."""
+    def rec(minute, outcome="conditions_false"):
         stamp = f"2026-12-07T10:{minute:02d}:00+00:00"
-        return dict(v1_record(rule, first=stamp, last=stamp, outcome=outcome), trigger="t")
-    merged = dashboard.merge_adjacent([rec("a", 0), rec("b", 1), rec("a", 2), rec("b", 3)])
-    assert [(r["rule_id"], r["count"]) for r in merged] == [("a", 2), ("b", 2)]
-    kept = dashboard.merge_adjacent([rec("a", 0), rec("a", 1, "ran"), rec("a", 2)])
-    assert [r["outcome"] for r in kept] == ["conditions_false", "ran", "conditions_false"]
+        return dict(v1_record("a", first=stamp, last=stamp, outcome=outcome), trigger="t")
+    rows = build([entry("a")], [rec(0), rec(5)])["rules"][0]["runs"]
+    assert [r["count"] for r in rows] == [1, 1]
+    assert not hasattr(dashboard, "merge_adjacent")
 
 
 # -- an odd trace --------------------------------------------------------------------------------------------------

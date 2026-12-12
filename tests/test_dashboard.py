@@ -13,7 +13,7 @@ import dashboard
 import dashboard_files
 import run_history
 from agent_snapshot import Entry, FailedFile, Snapshot
-from dashboard import build_dashboard, compact_trace, merge_adjacent
+from dashboard import add_record, build_dashboard, compact_trace
 from dashboard_sample import SAMPLE_NOW, SPECS, build_sample
 from engine_trace import Trace
 from run_history import RunHistory
@@ -122,8 +122,16 @@ def test_the_stopped_flag_and_version_fields():
 # -- collapsing -----------------------------------------------------------------------------------------------------
 
 
+def merged(*records):
+    """The records as the history stores them: merged once, as each run is recorded."""
+    out: list = []
+    for rec in records:
+        add_record(out, dict(rec))
+    return out
+
+
 def test_consecutive_runs_of_one_rule_with_one_outcome_are_one_row_with_a_count_and_a_range():
-    records = [record("r", minute=m) for m in (0, 1, 2)]
+    records = merged(*[record("r", minute=m) for m in (0, 1, 2)])
     doc = build([entry("r")], records)
     assert len(doc["recent"]) == 1
     row = doc["recent"][0]
@@ -138,17 +146,17 @@ def test_a_different_outcome_between_two_runs_keeps_them_apart():
 
 def test_a_run_of_another_rule_between_two_runs_does_not_keep_them_apart_in_recent_or_in_the_rule_list():
     entries = [entry("r"), entry("s")]
-    doc = build(entries, [record("r", minute=0), record("s", minute=1), record("r", minute=2)])
+    doc = build(entries, merged(record("r", minute=0), record("s", minute=1), record("r", minute=2)))
     assert [(r["rule_id"], r["count"]) for r in doc["recent"]] == [("r", 2), ("s", 1)]  # newest first: r at minute 2
     rule_r = next(r for r in doc["rules"] if r["id"] == "r")
     assert len(rule_r["runs"]) == 1 and rule_r["runs"][0]["count"] == 2  # within the rule they are consecutive
 
 
-def test_merge_adjacent_does_not_change_its_input_and_is_idempotent():
-    records = [record("r", minute=0), record("r", minute=1)]
-    before = json.dumps(records)
-    once = merge_adjacent(records)
-    assert json.dumps(records) == before and merge_adjacent(once) == once and once[0]["count"] == 2
+def test_add_record_merges_the_next_run_into_the_rules_latest_record():
+    stored = []
+    assert add_record(stored, record("r", minute=0)) is True
+    assert add_record(stored, record("r", minute=1)) is False
+    assert len(stored) == 1 and stored[0]["count"] == 2
 
 
 # -- rows and their detail ------------------------------------------------------------------------------------------

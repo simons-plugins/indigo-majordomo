@@ -22,7 +22,6 @@ MAX_VERDICT = 400  # characters of the whole sentence
 MAX_READING = 80  # characters of one value read
 MAX_CLAUSES = 6  # clauses in one sentence; more are counted ("and 2 more")
 NOT_RECORDED = "the check that stopped it was not recorded"
-VALUE_UNRECORDED = "(the value read was not recorded)"
 OP_WORDS = {"equals": "", "above": "above", "below": "below", "at_least": "at least", "at_most": "at most"}
 VALUE_KINDS = ("device", "variable")
 
@@ -60,17 +59,19 @@ def _text_of(node: dict) -> str:
     return str(node.get("detail") or node.get("kind") or "a check")
 
 
-def _leaf(node: dict, false: bool) -> str:
-    """A check that is not a group. `false` says the clause explains a check that did not hold."""
+def _leaf(node: dict, false: bool, forbidden: bool = False) -> str:
+    """A check that is not a group. `false` says the clause explains a check that did not hold; `forbidden` says it
+    held but a `not` above it makes that the reason the rule stopped."""
     reading, subject = reading_text(node), node.get("subject")
+    tail = ", which it must not be" if forbidden and not false else ""
     if reading is not None and isinstance(subject, str) and subject:
         text = f"{subject} was {reading}"
         op = node.get("op")
         if false or op != "equals":
             words = " ".join(w for w in (OP_WORDS.get(op, str(op)), _shown(node.get("target"))) if w)
             text += f", {'not ' if false else ''}{words}"
-        return text
-    return f"{_text_of(node)} (false)" if false else _text_of(node)
+        return text + tail
+    return f"{_text_of(node)} (false)" if false else _text_of(node) + tail
 
 
 def _merged(nodes: list) -> Optional[str]:
@@ -84,7 +85,7 @@ def _merged(nodes: list) -> Optional[str]:
     return f"{nodes[0]['subject']} was {reading_text(nodes[0])}, not {', '.join(targets[:-1])} or {targets[-1]}"
 
 
-def _clauses(node, false: bool, out: list) -> None:
+def _clauses(node, false: bool, out: list, forbidden: bool = False) -> None:
     """Add the clauses that say why `node` held (`false` False) or did not hold (`false` True). Raises _Unsure when a
     node's own verdict is not the one expected, or has an odd shape."""
     if not isinstance(node, dict):
@@ -96,7 +97,7 @@ def _clauses(node, false: bool, out: list) -> None:
     if kind == "not":
         if len(kids) != 1:
             raise _Unsure()
-        _clauses(kids[0], not false, out)
+        _clauses(kids[0], not false, out, forbidden=false)  # a not that did not hold: its check held, and must not
     elif kind in ("all", "any"):
         if not kids and not (kind == "all" and not false):
             raise _Unsure()
@@ -108,15 +109,15 @@ def _clauses(node, false: bool, out: list) -> None:
                     out.append(merged)
                     return
             for kid in kids:
-                _clauses(kid, false, out)
+                _clauses(kid, false, out, forbidden)
         else:
             want = "false" if false else "true"
             first = next((k for k in kids if isinstance(k, dict) and k.get("verdict") == want), None)
             if first is None:
                 raise _Unsure()
-            _clauses(first, false, out)
+            _clauses(first, false, out, forbidden)
     else:
-        out.append(_leaf(node, false))
+        out.append(_leaf(node, false, forbidden))
 
 
 def _first_unknown(node, trail: int = 0) -> str:
@@ -130,15 +131,21 @@ def _first_unknown(node, trail: int = 0) -> str:
     return f"{name}: {reason}" if isinstance(reason, str) and reason else f"{name}: could not be decided"
 
 
-def _first_false_leaf(node, trail: int = 0) -> str:
-    """The first check that is false, for the short form (a `not` is not looked inside: its false child passed)."""
+def _false_leaf(node, trail: int = 0) -> Optional[str]:
+    """The first check that is not a group and is false, looked for through `all` and `any` only (a false check under
+    a `not` is one that passed). None when there is none: a group is never named."""
     if not isinstance(node, dict) or trail > 30:
-        raise _Unsure()
+        return None
     if node.get("kind") in ("all", "any"):
         for kid in _children(node):
             if isinstance(kid, dict) and kid.get("verdict") == "false":
-                return _first_false_leaf(kid, trail + 1)
-    return _leaf(node, False)
+                found = _false_leaf(kid, trail + 1)
+                if found:
+                    return found
+        return None
+    if node.get("kind") == "not":
+        return None
+    return _leaf(node, False) if node.get("verdict") == "false" else None
 
 
 def verdict_sentence(tree) -> str:
@@ -175,54 +182,21 @@ def verdict_for(outcome: str, tree) -> str:
         if tree.get("verdict") == "true":
             return "Passed: all checks"
         if tree.get("verdict") == "false":
-            return _clip("Stopped at: " + _first_false_leaf(tree), MAX_VERDICT)
+            found = _false_leaf(tree)
+            return _clip("Stopped at: " + found, MAX_VERDICT) if found else f"Stopped at: {NOT_RECORDED}"
         return "Could not decide: a check could not be decided" if tree.get("verdict") == "unknown" else ""
     except Exception:
         return f"Stopped at: {NOT_RECORDED}" if outcome == "conditions_false" else ""
 
 
-# -- a record from before this build: only the flat list of checks is kept ---------------------------------------------
+# -- a record saved before sentences were kept ----------------------------------------------------------------------------
 
 
-def legacy_verdict(outcome: str, flat) -> str:
-    """The sentence for a stored record that has none, from its flat list of checks (`depth`, `text`, `verdict`). It
-    cannot name a value (none was kept): it names the check and says so. Never raises."""
-    try:
-        return _legacy(outcome, flat)
-    except Exception:
-        return f"Stopped at: {NOT_RECORDED}" if outcome == "conditions_false" else ""
-
-
-def _legacy(outcome: str, flat) -> str:
-    entries = [e for e in flat if isinstance(e, dict)] if isinstance(flat, list) else []
-    cut = bool(entries) and entries[-1].get("verdict") == "" and "more not shown" in str(entries[-1].get("text"))
-    if outcome != "conditions_false":
-        if not entries or entries[0].get("verdict") not in ("true", "unknown"):
-            return ""
-        return "Passed: all checks" if entries[0]["verdict"] == "true" else ""
-    if not entries:
+def unrecorded_verdict(outcome: str) -> str:
+    """The sentence for a stored record that has none. Nothing is worked out from what was kept: it is a fixed
+    statement by outcome, saying that the check was not recorded where that matters."""
+    if outcome == "conditions_false":
         return f"Stopped at: {NOT_RECORDED}"
-    in_not = [False] * len(entries)  # is this entry inside a "not this" node
-    stack: list = []
-    for i, e in enumerate(entries):
-        depth = e.get("depth") if isinstance(e.get("depth"), int) else 0
-        while stack and stack[-1][0] >= depth:
-            stack.pop()
-        in_not[i] = any(is_not for _d, is_not in stack)
-        stack.append((depth, e.get("text") == "not this"))
-    for i, e in enumerate(entries):  # a false check outside every "not" that has nothing false below it
-        below = i + 1 < len(entries) and entries[i + 1].get("depth", 0) > e.get("depth", 0)
-        if e.get("verdict") == "false" and not in_not[i] and not below and e.get("text") != "not this":
-            return _clip(f"Stopped at: {e.get('text')} {VALUE_UNRECORDED}", MAX_VERDICT)
-    for i, e in enumerate(entries):  # else a "not" whose check held
-        if e.get("text") == "not this" and e.get("verdict") == "false" and not in_not[i]:
-            j = i + 1
-            while j + 1 < len(entries) and entries[j].get("verdict") == "true" and \
-                    entries[j + 1].get("depth", 0) > entries[j].get("depth", 0):
-                j += 1
-            if j < len(entries):
-                return _clip(f"Stopped at: this was true, but must not be: {entries[j].get('text')} {VALUE_UNRECORDED}",
-                             MAX_VERDICT)
-    if cut:
-        return "Stopped at: a check that is not shown here (the list of checks was cut)"
-    return f"Stopped at: {NOT_RECORDED}"
+    if outcome == "conditions_unknown":
+        return "Could not decide: the check was not recorded"
+    return "Passed: all checks" if outcome in ("ran", "failed", "abandoned") else ""

@@ -5,9 +5,11 @@ that was never read?"""
 import json
 from datetime import datetime
 
+import pytest
+
 import check_verdict
 import engine_conditions
-from check_verdict import legacy_verdict, reading_text, verdict_for, verdict_sentence
+from check_verdict import reading_text, unrecorded_verdict, verdict_for, verdict_sentence
 from dashboard import MAX_CONDITION_NODES, flatten_conditions
 from engine_world import CannotRead
 
@@ -38,7 +40,7 @@ NOT_BUSY = lambda observed, verdict: group("not", [group("any", [
 
 def test_a_check_that_stopped_the_rule_names_the_value_that_was_read():
     tree = root(NOT_BUSY("Run", "false"), verdict="false")
-    assert verdict_sentence(tree) == f"Stopped at: {SUBJECT} was 'Run'"
+    assert verdict_sentence(tree) == f"Stopped at: {SUBJECT} was 'Run', which it must not be"
 
 
 def test_a_passing_not_any_says_what_was_read_and_what_it_was_not():
@@ -97,42 +99,66 @@ def test_no_conditions_and_no_tree_are_stated_not_left_blank():
 def test_a_tree_of_an_odd_shape_falls_back_to_a_short_honest_form_and_never_raises():
     odd = {"kind": "all", "verdict": "true", "children": [{"kind": "any", "verdict": "false", "children": ["x"]}]}
     assert verdict_for("ran", odd) == "Passed: all checks"  # the parts disagree with the whole: no guess
-    bad = {"kind": "all", "verdict": "false", "children": [{"kind": "device", "detail": "device X state y equals 1",
-                                                           "verdict": "true"}, 5]}
-    assert verdict_for("conditions_false", bad).startswith("Stopped at: ")
-    assert verdict_for("ran", {"verdict": object()}) in ("Passed: all checks", "")
+    no_false_leaf = {"kind": "all", "verdict": "false", "children": [
+        {"kind": "device", "detail": "device X state y equals 1", "verdict": "true"}, 5]}
+    assert verdict_for("conditions_false", no_false_leaf) == "Stopped at: the check that stopped it was not recorded"
+    only_groups = {"kind": "all", "verdict": "false", "children": [{"kind": "any", "verdict": "false", "children": []}]}
+    assert verdict_for("conditions_false", only_groups) == "Stopped at: the check that stopped it was not recorded"
+    assert verdict_for("ran", {"verdict": object()}) == ""
+
+
+def test_when_the_walk_rejects_a_tree_but_a_false_leaf_exists_that_leaf_is_named_never_a_group():
+    unread = leaf(observed=..., verdict="unknown")
+    inconsistent = group("any", [unread, leaf(observed="Run", verdict="false")], "false")
+    assert verdict_for("conditions_false", root(inconsistent, verdict="false")) == f"Stopped at: {SUBJECT} was 'Run'"
+
+
+@pytest.mark.parametrize("op,target,read,words", [("above", 20, 15, "above 20"), ("below", 20, 25, "below 20"),
+                                                  ("at_least", 20, 15, "at least 20"), ("at_most", 20, 25, "at most 20")])
+def test_a_comparison_other_than_equals_says_what_it_needed(op, target, read, words):
+    sentence = verdict_sentence(root(leaf(op, target, read, "false"), verdict="false"))
+    assert sentence == f"Stopped at: {SUBJECT} was {read}, not {words}"
+
+
+def test_the_engine_keeps_the_comparison_so_the_sentence_can_say_it():
+    for op, target, read in (("above", 20, 15), ("below", 20, 25), ("at_least", 20, 15)):
+        item = {"device": DISH, "state": "temp", op: target}
+        verdict, tree = engine_conditions.evaluate([item], World(read), datetime(2026, 12, 7, 12, 0))
+        node = tree["children"][0]
+        assert verdict == "false" and node["op"] == op and node["target"] == target and node["observed"] == read
+        assert verdict_for("conditions_false", tree) == \
+            f"Stopped at: Dishwasher Connect (1717661374) state temp was {read}, not {OPS[op]} {target}"
+
+
+OPS = {"above": "above", "below": "below", "at_least": "at least"}
+
+
+def test_a_passing_all_of_eight_checks_says_six_and_counts_the_rest():
+    tree = root(*[leaf(target=str(i), observed=str(i), verdict="true") for i in range(8)], verdict="true")
+    sentence = verdict_sentence(tree)
+    assert sentence.endswith("; and 2 more") and sentence.count("; ") == 6  # six clauses, then "and 2 more"
+    assert sentence.startswith("Passed: ")
+
+
+def test_a_not_of_a_single_equals_check_says_what_it_was_and_what_it_was_not():
+    tree = root(group("not", [group("any", [leaf(target="A", observed="C", verdict="false")], "false")], "true"),
+                verdict="true")
+    assert verdict_sentence(tree) == f"Passed: {SUBJECT} was 'C', not 'A'"
+
+
+def test_a_record_with_no_stored_sentence_gets_one_fixed_sentence_by_outcome():
+    assert unrecorded_verdict("conditions_false") == "Stopped at: the check that stopped it was not recorded"
+    assert unrecorded_verdict("conditions_unknown") == "Could not decide: the check was not recorded"
+    for outcome in ("ran", "failed", "abandoned"):
+        assert unrecorded_verdict(outcome) == "Passed: all checks"
+    for outcome in ("missed", "interrupted", "skipped_busy", "trigger_unknown", "engine_error", "tripped", "x"):
+        assert unrecorded_verdict(outcome) == ""
 
 
 def test_the_verdict_is_bounded():
     huge = leaf(observed="y" * 500)
     huge["subject"] = "s" * 500
     assert len(verdict_for("conditions_false", root(huge, verdict="false"))) <= check_verdict.MAX_VERDICT
-
-
-def test_a_record_from_before_this_build_says_the_value_was_not_recorded():
-    flat = [{"depth": 0, "text": "all of these", "verdict": "false", "reason": ""},
-            {"depth": 1, "text": "not this", "verdict": "false", "reason": ""},
-            {"depth": 2, "text": "any of these", "verdict": "true", "reason": ""},
-            {"depth": 3, "text": f"device {SUBJECT} equals 'Run'", "verdict": "true", "reason": ""}]
-    assert legacy_verdict("conditions_false", flat) == (
-        f"Stopped at: this was true, but must not be: device {SUBJECT} equals 'Run' "
-        "(the value read was not recorded)")
-    plain = [{"depth": 0, "text": "all of these", "verdict": "false", "reason": ""},
-             {"depth": 1, "text": "device D state s equals 1", "verdict": "false", "reason": ""}]
-    assert legacy_verdict("conditions_false", plain) == \
-        "Stopped at: device D state s equals 1 (the value read was not recorded)"
-
-
-def test_a_cut_list_of_checks_does_not_pretend_to_know_the_stopper():
-    cut = [{"depth": 0, "text": "all of these", "verdict": "false", "reason": ""},
-           {"depth": 1, "text": "device A state s equals 1", "verdict": "true", "reason": ""},
-           {"depth": 0, "text": "3 more not shown", "verdict": "", "reason": ""}]
-    assert "cut" in legacy_verdict("conditions_false", cut)
-    assert legacy_verdict("conditions_false", []) == "Stopped at: the check that stopped it was not recorded"
-    assert legacy_verdict("ran", []) == ""
-    assert legacy_verdict("ran", [{"depth": 0, "text": "all of these", "verdict": "true", "reason": ""}]) == \
-        "Passed: all checks"
-    assert legacy_verdict("missed", cut) == ""
 
 
 def test_the_tree_cut_at_twenty_nodes_still_gets_a_verdict_from_the_whole_tree():

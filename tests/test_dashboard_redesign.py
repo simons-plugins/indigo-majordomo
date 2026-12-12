@@ -10,7 +10,7 @@ import dashboard
 import dashboard_detail
 import run_history
 from agent_snapshot import Entry, Snapshot
-from dashboard import build_dashboard, compact_trace, merge_adjacent
+from dashboard import add_record, build_dashboard, compact_trace
 from dashboard_detail import DashboardVersions
 from describe import MAX_SUMMARY, device_refs, lead
 from engine_trace import Trace
@@ -500,7 +500,9 @@ def test_runs_of_different_versions_are_not_one_row():
     b = compact_trace(trace(minute=2).to_dict(), "R", spec_of(), version=2)
     c = compact_trace(trace(minute=3).to_dict(), "R", spec_of(), version=2)
     d = compact_trace(trace(minute=4).to_dict(), "R", spec_of())  # an older record: no version
-    merged = merge_adjacent([a, b, c, d])
+    merged: list = []
+    for record in (a, b, c, d):
+        add_record(merged, dict(record))
     assert [(m.get("spec_version"), m["count"]) for m in merged] == [(1, 1), (2, 2), (None, 1)]
 
 
