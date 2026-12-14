@@ -651,3 +651,27 @@ def test_a_lookup_that_raises_inside_the_running_plugin_changes_nothing_but_the_
     assert reply["ok"] is True
     assert json.loads(reply["stepsJson"])[0]["description"] == (
         f"ask plugin '{PID}' to run its action '{AID}' (Indigo does not say whether it acted)")
+
+
+def test_a_permission_error_is_an_expected_failure_and_logs_nothing(indigo, tmp_path, caplog):
+    install(indigo, tmp_path)
+
+    def denied(path):
+        raise PermissionError("nope")
+
+    log = logging.getLogger("names-permission")
+    with caplog.at_level(logging.DEBUG, logger="names-permission"):
+        assert PluginActionNames(indigo, read_file=denied, logger=log)(PID, AID) == ("Messenger", "")
+    assert [r for r in caplog.records if r.name == "names-permission"] == []
+
+
+def test_an_unexpected_failure_is_logged_at_debug_by_the_names_lookup(indigo, tmp_path, caplog):
+    install(indigo, tmp_path)
+
+    def broken(path):
+        raise RuntimeError("boom")
+
+    log = logging.getLogger("names-unexpected")
+    with caplog.at_level(logging.DEBUG, logger="names-unexpected"):
+        assert PluginActionNames(indigo, read_file=broken, logger=log)(PID, AID) == ("Messenger", "")
+    assert [r.levelno for r in caplog.records if r.name == "names-unexpected"] == [logging.DEBUG]

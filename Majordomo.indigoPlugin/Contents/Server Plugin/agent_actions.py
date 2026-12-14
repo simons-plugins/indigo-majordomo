@@ -29,6 +29,7 @@ import device_policy
 from describe import clipped_lead, summarise
 from engine import TRACE_LIMIT
 from explain import ExplainWorld, NOTHING_ASSUMED, explain, live_values_used, parse_assume, parse_at
+from plugin_action_check import ActionReview, review_plugin_actions
 from reference_validation import LOOKUP_FAILED, NOT_FOUND, check_references
 from spec_validation import ID_RE, ROOT, Problem, validate_spec_text
 from spec_versions import VersionError
@@ -43,6 +44,7 @@ MAX_VERSION_NUMBER_CHARS = 9
 MAX_REASON_CHARS = 200
 SHOW_SENTENCE = ("Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on "
                  "unless they ask.")
+MAX_WARNINGS = 20
 NO_SENTENCE = ("The plugin could not put this rule into words (details in the Indigo event log). Do not describe it "
                "yourself: tell the person, and have them read the rule on the page or with `explain` before it is "
                "switched on.")
@@ -63,17 +65,18 @@ _EMPTY = {
     "traces": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "loadedAt": "", "total": 0,
                "returned": 0, "tracesJson": "[]"},
     "validate": {"valid": False, "referencesChecked": False, "replaces": False, "fileName": "",
-                 "problemCount": 0, "problems": [], "notChecked": [], "sentence": "", "note": ""},
+                 "problemCount": 0, "problems": [], "warnings": [], "notChecked": [], "sentence": "", "note": ""},
     "explain": {"snapshotAt": "", "startedAt": "", "stale": False, "source": "", "id": "", "name": "",
                 "tripped": False, "at": "", "atAssumed": False, "verdict": "", "wouldAct": False,
                 "outcome": "", "switch": "", "summaryLine": "", "summary": "", "whenJson": "[]", "conditionsJson": "{}", "stepsJson": "[]",
-                "inputs": [], "unusedAssumptions": [], "problemCount": 0, "problems": [], "notChecked": []},
+                "inputs": [], "unusedAssumptions": [], "problemCount": 0, "problems": [], "warnings": [],
+                "notChecked": []},
     "versions": {"snapshotAt": "", "startedAt": "", "stale": False, "id": "", "loaded": False, "currentNumber": 0,
                  "count": 0, "versions": [], "unreadableCount": 0, "unreadable": [], "note": "", "number": 0,
                  "specJson": ""},
     "apply": {"id": "", "file": "", "written": False, "replaced": False, "valid": False, "referencesChecked": False,
-              "problemCount": 0, "problems": [], "notChecked": [], "switch": "", "overwroteUnloaded": False, "note": "",
-              "sentence": ""},
+              "problemCount": 0, "problems": [], "warnings": [],
+              "notChecked": [], "switch": "", "overwroteUnloaded": False, "note": "", "sentence": ""},
     "delete": {"id": "", "file": "", "deleted": False, "loaded": False, "note": ""},
 }
 _EMPTY["rollback"] = dict(_EMPTY["apply"], fromNumber=0)
@@ -156,6 +159,32 @@ def _whole_number(raw) -> Optional[int]:
 
 def _problem(p: Problem) -> dict:
     return {"path": p.path, "kind": p.kind, "message": p.message}
+
+
+def _warning_items(warnings: list) -> list:
+    """The reply's `warnings`: at most MAX_WARNINGS, then one `more_warnings` item saying how many were left out."""
+    items = [_problem(w) for w in warnings[:MAX_WARNINGS]]
+    if len(warnings) > MAX_WARNINGS:
+        items.append({"path": "then", "kind": "more_warnings",
+                      "message": f"{len(warnings) - MAX_WARNINGS} more warnings were left out; correct these and "
+                                 "validate again to see them"})
+    return items
+
+
+def _warned(result: dict) -> dict:
+    """A write action's reply without its private warning count, its `note` led by the sentence about the warnings."""
+    total = result.pop("_total")
+    return dict(result, note=_note(result["note"], total))
+
+
+def _note(note: str, total: int) -> str:
+    """`note`, led by the sentence telling the agent to read `warnings` when there are `total` of them. It must be
+    true whether or not the rule is already running, so it does not say "before the rule is switched on"."""
+    if not total:
+        return note
+    what = "1 warning" if total == 1 else f"{total} warnings"
+    return (f"{what} in `warnings`: the plugin could not confirm something about a plugin action step. "
+            f"Read {'it' if total == 1 else 'them'} and tell the person; the rule may already be running. {note}")
 
 
 def _outcome(o) -> dict:
@@ -415,24 +444,32 @@ class AgentActions:
             return ""
 
     def _reference_problems(self, data: dict) -> tuple:
-        """(problems, checked) of the references of a structurally valid spec; a failed check is never a pass."""
+        """(problems, checked, review) of the references of a structurally valid spec; a failed check is never a pass.
+        `review` holds the warnings and the plugin-action `notChecked` entries (plugin_action_check)."""
+        resolver = _Once(self._resolver)
         try:
-            return check_references(data, _Once(self._resolver), check_names=True), True
+            problems = check_references(data, resolver, check_names=True)
         except Exception as exc:  # a lookup that failed in a way nobody classified is not a pass
             return [Problem(ROOT, f"checking references failed unexpectedly ({type(exc).__name__}: {exc}); "
-                                  "this says nothing about the spec", LOOKUP_FAILED)], False
+                                  "this says nothing about the spec", LOOKUP_FAILED)], False, ActionReview()
+        try:
+            review = review_plugin_actions(data, resolver, {p.path for p in problems}, self._log)
+        except Exception as exc:  # the references were checked; only the action check is missing, and it says so
+            self._log.warning(f"checking plugin actions failed unexpectedly ({type(exc).__name__}: {exc})")
+            review = ActionReview(not_checked=[{"path": ROOT, "reason": "the plugin actions were not checked: the "
+                                                f"check failed unexpectedly ({type(exc).__name__}: {exc})"}])
+        return problems + review.problems, True, review
 
     def _validate(self, props) -> dict:
         text = self._text(props, "spec", "the automation spec as JSON text")
         data, problems = self._structure(text, "validate")
         spec_id = data.get("id") if isinstance(data, dict) else None
         id_ok = isinstance(spec_id, str) and not any(p.path == "id" for p in problems)
-        not_checked = []
-        checked = False
+        checked, review = False, ActionReview()
         if not problems:
-            problems, checked = self._reference_problems(data)
+            problems, checked, review = self._reference_problems(data)
         if checked:
-            not_checked = _skipped_by_design(data)
+            not_checked = review.not_checked
         else:
             not_checked = [{"path": ROOT, "reason": "no reference was checked, because the spec has problems that "
                                                     "stop the check; fix them and validate again"}]
@@ -447,8 +484,9 @@ class AgentActions:
         sentence = "" if problems else self._sentence(data)  # only for a spec with no problem at all
         return {"valid": not problems, "referencesChecked": checked, "replaces": replaces,
                 "fileName": f"{spec_id}.json" if id_ok else "", "problemCount": len(problems),
-                "problems": [_problem(p) for p in problems], "notChecked": not_checked, "sentence": sentence,
-                "note": ("" if problems else SHOW_SENTENCE if sentence else NO_SENTENCE)}
+                "problems": [_problem(p) for p in problems], "warnings": _warning_items(review.warnings),
+                "notChecked": not_checked, "sentence": sentence,
+                "note": "" if problems else _note(SHOW_SENTENCE if sentence else NO_SENTENCE, len(review.warnings))}
 
     @staticmethod
     def _optional(props, name: str, what: str) -> Optional[str]:
@@ -479,6 +517,7 @@ class AgentActions:
         except ValueError as exc:
             raise CallError(str(exc)) from None
         meta: dict = {}
+        review = ActionReview()  # a loaded rule is not reviewed, so its warnings are empty
         if auto_id is not None:
             entry, meta = self._entry(props)
             data, problems = self._structure(entry.spec_text, "explain")
@@ -488,9 +527,9 @@ class AgentActions:
         else:
             data, problems = self._structure(spec_text, "explain")
             if not problems:
-                problems, _ = self._reference_problems(data)
+                problems, _, review = self._reference_problems(data)
             tripped, source, switch = False, "spec", None
-            skipped = [] if problems else _skipped_by_design(data)
+            skipped = [] if problems else review.not_checked
             skipped.append({"path": "switch", "reason": "this spec is not loaded, so it has no device yet: when it is "
                                                         "applied the plugin makes one, on or off as its settings say "
                                                         "(new automations start)"})
@@ -499,7 +538,8 @@ class AgentActions:
         if problems:
             raise CallError(f"the spec has {len(problems)} problem{'s' if len(problems) != 1 else ''}, so it cannot "
                             "be explained; fix them (validate gives the same list) and call explain again",
-                            {"problemCount": len(problems), "problems": [_problem(p) for p in problems]})
+                            {"problemCount": len(problems), "problems": [_problem(p) for p in problems],
+                             "warnings": _warning_items(review.warnings)})
         world = ExplainWorld(self._reader_factory(), assumed)
         payload = explain(data, world, at, tripped, switch, self._action_names)
         unused = payload["unusedAssumptions"]
@@ -527,7 +567,9 @@ class AgentActions:
                     {"path": "then", "reason": "whether each step would succeed in Indigo: nothing is sent to Indigo"}]
         line = entry.summary_line if auto_id is not None and entry.summary_line else summarise(data)
         return dict(meta, source=source, id=data["id"], name=data["name"], tripped=tripped,
-                    switch=switch or "", summaryLine=line, at=at.isoformat(), atAssumed=at_text is not None, notChecked=skipped, **payload)
+                    switch=switch or "", summaryLine=line, at=at.isoformat(), atAssumed=at_text is not None,
+                    notChecked=skipped,
+                    warnings=_warning_items(review.warnings), **payload)
 
 
     def _version_number(self, props, required: bool = False) -> int:
@@ -660,7 +702,7 @@ class AgentActions:
 
     def _apply(self, props) -> dict:
         text = self._text(props, "spec", "the whole automation spec as JSON text")
-        return self._write_spec("apply", text, self._reason(props), "apply")
+        return _warned(self._write_spec("apply", text, self._reason(props), "apply"))
 
     def _write_spec(self, action: str, text: str, reason: str, source: str, must_be_id: str = "",
                     next_step: str = "", switch_note: str = "") -> dict:
@@ -668,7 +710,8 @@ class AgentActions:
         it. Only a spec that was accepted and written, or found identical to what is loaded, gets one."""
         result = self._write_checked(action, text, reason, source, must_be_id, next_step, switch_note)
         sentence = self._sentence(json.loads(text))  # it parsed and passed every check, or nothing would be here
-        return dict(result, sentence=sentence, note=result["note"] + " " + (SHOW_SENTENCE if sentence else NO_SENTENCE))
+        return dict(result, sentence=sentence,
+                    note=result["note"] + " " + (SHOW_SENTENCE if sentence else NO_SENTENCE))
 
     def _write_checked(self, action: str, text: str, reason: str, source: str, must_be_id: str, next_step: str,
                        switch_note: str) -> dict:
@@ -687,12 +730,13 @@ class AgentActions:
         if must_be_id and isinstance(data, dict) and isinstance(data.get("id"), str) and data["id"] != must_be_id:
             raise CallError(f"the text holds a spec whose id is {data['id']!r}, not {must_be_id!r}, so {action} "
                             "refused it; nothing was written")
-        checked = False
+        checked, review = False, ActionReview()
         if not problems:
-            problems, checked = self._reference_problems(data)
+            problems, checked, review = self._reference_problems(data)
             problems = problems + self._policy_problems(data, problems, settings)
+        warnings = _warning_items(review.warnings)
         if checked:
-            not_checked = _skipped_by_design(data) + device_policy.not_inspected(data)
+            not_checked = review.not_checked + device_policy.not_inspected(data)
         else:
             again = next_step or f"fix them and call {action} again"
             not_checked = [{"path": ROOT, "reason": "no reference was checked, because the spec has problems that "
@@ -703,7 +747,8 @@ class AgentActions:
                             f"fix them (validate gives the structure and reference problems for a spec) and call "
                             f"{action} again"),
                             {"valid": False, "referencesChecked": checked, "problemCount": len(problems),
-                             "problems": [_problem(p) for p in problems], "notChecked": not_checked,
+                             "problems": [_problem(p) for p in problems], "warnings": warnings,
+                             "notChecked": not_checked,
                              "id": data.get("id", "") if isinstance(data, dict) and isinstance(data.get("id"), str)
                              else ""})
         snap = self._fresh_snapshot("nothing was written")
@@ -718,7 +763,8 @@ class AgentActions:
                                 "know which file to replace; nothing was written. Fix the file name by hand")
         failed_names = {f.file for f in snap.failed_files}
         keep = {"id": auto_id, "file": name, "replaced": entry is not None, "valid": True, "referencesChecked": True,
-                "problemCount": 0, "problems": [], "notChecked": not_checked}
+                "problemCount": 0, "problems": [], "warnings": warnings, "notChecked": not_checked,
+                "_total": len(review.warnings)}  # `_total` is for `_warned`, which removes it
         if not os.path.isdir(snap.folder):
             raise CallError(f"the automations folder {snap.folder} does not exist, so nothing was written. The "
                             f"plugin creates it again on its next scan; call {action} again after a few seconds")
@@ -818,8 +864,9 @@ class AgentActions:
             if not exc.extra.get("id"):  # a text with no usable id of its own leaves it empty
                 exc.extra["id"] = auto_id
             raise
-        return dict(result, fromNumber=number,
-                    note=f"The text of version {number} was put through the same checks as apply. {result['note']}")
+        return _warned(dict(result, fromNumber=number,
+                            note=f"The text of version {number} was put through the same checks as apply. "
+                                 f"{result['note']}"))
 
     def _delete(self, props) -> dict:
         """Remove a spec file and nothing else: kept versions stay, and the rule's device stays and shows problem."""
@@ -885,22 +932,3 @@ class _Once:
             raise value
 
         return ask
-
-
-def _skipped_by_design(spec: dict) -> list:
-    """What the reference check does not look at in a structurally valid spec."""
-    skipped = []
-    for i, step in enumerate(spec.get("then", [])):
-        action = step.get("plugin_action")
-        if action is None:
-            continue
-        here = f"then[{i}].plugin_action"
-        skipped.append({"path": f"{here}.action_id", "reason": "only the plugin is checked (installed and enabled); "
-                        "Indigo gives no way to list another plugin's action ids, so a wrong action id is not found"})
-        if "props" in action:
-            skipped.append({"path": f"{here}.props", "reason": "prop names and values are not checked against the "
-                            "action's declared fields; Indigo silently drops a prop name the action does not know"})
-        if "device" in action:
-            skipped.append({"path": f"{here}.device", "reason": "only that the device exists is checked, not that "
-                            "this plugin's action accepts it"})
-    return skipped

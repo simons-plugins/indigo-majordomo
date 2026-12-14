@@ -196,18 +196,28 @@ Prop `spec` (required): the whole automation spec as JSON text (one string, not 
 structure, then, only if the structure is valid, every device, variable, action group, plugin and notify route
 the spec names against Indigo, including that names match and that a device has the state it is watched for or
 can do what a step asks. A spec over 256 KB of text is refused. Each distinct lookup is made once per call.
-Keys:
+For a plugin action step it also reads the other plugin's own `Actions.xml` (ADR-0014; only for a plugin that is
+installed and enabled). Keys:
 
 | Key | Meaning |
 |---|---|
 | `valid` | no problem found. Read it with `notChecked` |
 | `referencesChecked` | false when the structure was already invalid, so no reference was looked at |
 | `problemCount`, `problems` | each `path`, `kind`, `message` |
-| `notChecked` | what was not checked, each `path` and `reason`: a plugin action's `action_id` (only the plugin is checked, as Indigo gives no way to list another plugin's action ids), its `props`, and that its `device` suits the plugin's action; `(document)` when no reference was checked at all; `id` when it could not be told whether the id is already loaded |
+| `warnings` | each `path`, `kind`, `message`, like a problem, but never blocking and never changing `valid`, `ok`, `written` or `sentence`. Kind `unknown_prop` (path `then[i].plugin_action.props.<name>`): the prop is not one of the input fields the action declares, and the action declares at least one (a plugin may read a prop it does not declare, or set its fields at run time, so this can be a false alarm); kind `needs_device` (path `then[i].plugin_action`): the action is set up on a device (it has a `deviceFilter`) and the step names none. At most 20 are listed; with more, a last item of kind `more_warnings` at path `then` says how many were left out. Always present, `[]` when there is none. Warnings are advice: the rule may already be running when they are read. When there is one on a success the `note` starts with a sentence giving the true count and telling you to read them and tell the person |
+| `notChecked` | what was not checked, each `path` and `reason`: a plugin action's `action_id` when the other plugin's Actions.xml could not be read or lists no actions (the reason says why), or when the plugin itself did not pass; its `props` (always: the values, and which fields the action needs, are never checked, because Indigo's files do not say; and the names, when the file could not be read or the action declares no fields), and that its `device` suits the plugin's action; `(document)` when no reference was checked at all; `id` when it could not be told whether the id is already loaded |
 | `replaces` | an automation with this id is loaded, so saving this spec would replace it. False when the id is not valid, or when that cannot be known yet (then `notChecked` says so) |
 | `fileName` | the name the spec must be saved under, `<id>.json`; empty when the id is not valid |
 | `sentence` | the plugin's own sentence for what the rule does, the one the dashboard page leads with, cut to 1000 characters as the page cuts it (the last is `…`), for example `When variable v changes, it will run "Send Note" (Messenger).` It names things as a person knows them (a plugin action by its display names), where `summaryLine` keeps stable ids. **Filled only when `valid` is true**; empty whenever there is a problem of any kind (structure, a reference, a name that differs), and when the spec cannot be described (see `note`). `validate` does not apply the device policy, so a spec that `apply` would refuse as a lock still gets its sentence here |
-| `note` | empty when `valid` is false. When `valid` is true and `sentence` is filled: `Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on unless they ask.` When `valid` is true and `sentence` is empty: `The plugin could not put this rule into words (details in the Indigo event log). Do not describe it yourself: tell the person, and have them read the rule on the page or with `explain` before it is switched on.` |
+| `note` | empty when `valid` is false. When `valid` is true and `sentence` is filled: `Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on unless they ask.` When `valid` is true and `sentence` is empty: `The plugin could not put this rule into words (details in the Indigo event log). Do not describe it yourself: tell the person, and have them read the rule on the page or with `explain` before it is switched on.` Either begins, when `warnings` is not empty, with `N warnings in `warnings`: the plugin could not confirm something about a plugin action step. Read them and tell the person; the rule may already be running.` (`1 warning ... Read it ...` for one; N is the true total, even when the list is capped) |
+
+An `action_id` that a cleanly read Actions.xml does not list is a problem of kind `not_found` at
+`then[i].plugin_action.action_id`; the message names the plugin and the closest ids it lists (or up to ten of them
+and how many more), each quoted exactly, and says when a listed id differs only in spaces or in upper and lower case.
+A separator (an `<Action>` with neither a `Name` nor a `CallbackMethod`) is not an action: it is never listed, never
+suggested and a step naming it is refused. A file that could not be read (no folder, missing, over 256 KB, not XML, with a DOCTYPE or
+entity, outside the plugin's folder) is never "not found": it is a `notChecked` entry. The file is the one on disk,
+which may differ from what a running plugin accepts until it restarts.
 
 A lookup that fails is a problem of kind `lookup_failed`, never a pass: it says nothing about whether the thing
 exists. If the reference checker itself fails in an unexpected way the reply is `valid: false` with a
@@ -221,15 +231,17 @@ A spec with a plugin action, valid, with what it did not check:
 ```json
 {"ok": true, "error": "", "valid": true, "referencesChecked": true, "replaces": false, "fileName": "fresh.json",
  "problemCount": 0, "problems": [],
- "sentence": "When variable v changes, it will write to the log and run action noSuchAction of plugin com.x.y.",
- "note": "Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on unless they ask.",
- "notChecked": [{"path": "then[1].plugin_action.action_id",
-                 "reason": "only the plugin is checked (installed and enabled); Indigo gives no way to list another plugin's action ids, so a wrong action id is not found"}]}
+ "warnings": [{"path": "then[1].plugin_action.props.titel", "kind": "unknown_prop",
+               "message": "prop 'titel' is not one of the fields action 'sendNote' declares. The closest is 'title'. It declares: 'title', 'message'. A plugin ignores a prop it does not read, so check the spelling; it is a warning because a plugin may read a prop it does not declare"}],
+ "sentence": "When variable v changes, it will write to the log and run \"Send Note\" (Messenger) with 1 setting.",
+ "note": "1 warning in `warnings`: the plugin could not confirm something about a plugin action step. Read it and tell the person; the rule may already be running. Show the person `sentence` exactly as given: do not paraphrase it, and do not switch the rule on unless they ask.",
+ "notChecked": [{"path": "then[1].plugin_action.props",
+                 "reason": "the values of a plugin action's props, and which of its fields it needs, are not checked: Indigo's files do not say"}]}
 ```
 
 ```json
 {"ok": true, "error": "", "valid": false, "referencesChecked": true, "replaces": false, "fileName": "fresh.json",
- "problemCount": 1,
+ "problemCount": 1, "warnings": [],
  "notChecked": [],
  "problems": [{"path": "when[0].variable", "kind": "not_found",
                "message": "no variable with id 77 exists in Indigo; look up the right id for 'v' (it may be unpublished or deleted)"}]}
@@ -283,6 +295,7 @@ Keys of the reply, after `ok` and `error` (all always present):
 | `inputs` | every value read (a value longer than 500 characters of JSON is cut and ends with `...[truncated: ...]`, in `whenJson`, `conditionsJson` and `valueJson` alike; the comparison itself used the whole value): `kind` (`device`, `variable` or `sun`), `id` (0 for `sun`), `name` (for `sun`, the date the times are for), `state`, `source` (`live`, `assumed` or `unreadable`), `valueJson` (empty when unreadable) and `reason` (why it could not be read) |
 | `unusedAssumptions` | always empty when `ok`: an assumption nothing reads fails the call, and the failed reply lists them here |
 | `problemCount`, `problems` | only when a `spec` is refused: `path`, `kind`, `message` |
+| `warnings` | for a `spec`, as in `validate` (a wrong `action_id` refuses the explain as it refuses a validate; a misspelt prop is a warning, so a dry run that says `wouldAct` may still carry one). `[]` for a loaded rule (`id`), which is not reviewed, and on every failure with nothing to report. `explain` has no `note`, so read this key |
 | `notChecked` | what explain did not look at, each `path` and `reason`: whether a run is already in progress (what `mode` would do), whether a step would succeed in Indigo, whether a spec that is not loaded is tripped, and what `validate` skips. Always present: path `when` (each `when` item's engine state: its baseline, a hold being timed, time occurrences already handled; explain does not read it, so whether a change would fire a trigger depends on it) and path `runaway` (the breaker could stop a run that `wouldAct` reports) |
 
 A `calendar` node in `conditionsJson` has `kind` `calendar`, `source` `clock`, `observed` such as `sat 2026-12-12`
@@ -343,7 +356,7 @@ A worked example: a spec that is not loaded, asked about 17:00 with the house mo
                {"index": 1, "kind": "log", "description": "write 'porch on' to the Indigo event log", "wouldRun": true}],
  "inputs": [{"kind": "device", "id": 5, "name": "Porch light", "state": "onState", "source": "live", "valueJson": "false", "reason": ""},
             {"kind": "variable", "id": 9, "name": "house_mode", "state": "", "source": "assumed", "valueJson": "\"home\"", "reason": ""}],
- "unusedAssumptions": [], "problemCount": 0, "problems": [],
+ "unusedAssumptions": [], "problemCount": 0, "problems": [], "warnings": [],
  "notChecked": [{"path": "mode", "reason": "whether a run of this automation is already in progress, which its mode (skip, restart, queue) would act on"}]}
 ```
 
@@ -388,7 +401,8 @@ Saves an automation. Props: `spec` (required: the whole spec as JSON text, one s
 (optional: one line of at most 200 characters, kept with the saved version). It runs, in this order:
 
 1. Every check `validate` makes, by the same code: the structure, then every device, variable, action group, plugin and
-   notify route the spec names, including that names match.
+   notify route the spec names, including that names match, and each plugin action step against the other plugin's
+   own Actions.xml (ADR-0014).
 2. The device policy ([ADR-0009](adr/0009-device-policy-at-the-apply-boundary.md), [running.md](running.md#the-device-policy)):
    the spec is refused if a step runs an action of a denied plugin (whether or not it names a device, and whatever the
    exempt list says), or controls a lock, a garage or door controller, a device flagged `MCPMustConfirm`, a device
@@ -421,7 +435,7 @@ Keys, after `ok` and `error` (always all present):
 | `written` | true when the file was written. False when nothing was written: a failure, or the text was identical to what is loaded and the file on disk, read just now, holds exactly that text (the snapshot is not trusted for this: a revert straight after another apply is written), which `note` says |
 | `replaced` | an automation with this id was loaded, so its file was replaced |
 | `overwroteUnloaded` | the file `<id>.json` was on disk and had not loaded (failing, waiting to be processed, or a hand edit over a loaded rule) and was replaced. No version of that text was kept; `note` says so. Allowed, so that an agent can repair its own failed apply |
-| `valid`, `referencesChecked`, `problemCount`, `problems` | as in `validate`, plus the policy problems |
+| `valid`, `referencesChecked`, `problemCount`, `problems`, `warnings` | as in `validate`, plus the policy problems. A warning never stops the write; on a success with one, `note` ends with the sentence about `warnings` given under `validate` |
 | `notChecked` | as in `validate`, plus what the policy could not look at: an action group step (path `then[i].action_group`: its contents cannot be inspected, so it may control a denied device); every action step of another plugin that names no device (path `then[i].plugin_action`: the policy does not know what it controls); and the props of one that names a device (a device id inside them is not inspected) |
 | `switch` | always empty: not known when the reply is made |
 | `sentence` | the plugin's own sentence for the spec, as in `validate` (display names, cut to 1000 characters). **Filled only on a success**, including the identical-text no-op; empty on every refusal and failure (structure, a reference, a name, the device policy, a stale snapshot, a write that failed), and when the spec cannot be described |
@@ -429,7 +443,7 @@ Keys, after `ok` and `error` (always all present):
 
 ```json
 {"ok": true, "error": "", "id": "porch", "file": "porch.json", "written": true, "replaced": false, "valid": true,
- "referencesChecked": true, "problemCount": 0, "problems": [], "notChecked": [], "switch": "",
+ "referencesChecked": true, "problemCount": 0, "problems": [], "warnings": [], "notChecked": [], "switch": "",
  "sentence": "When variable v changes, it will turn on Lamp.",
  "note": "porch.json is written. The plugin loads it on its next scans, in about 5 to 10 seconds, so this reply cannot say yet whether it loaded or what its switch will be: ..."}
 ```
@@ -518,7 +532,7 @@ refusal for a text that no longer validates still names the version).
 
 ```json
 {"ok": true, "error": "", "id": "porch", "file": "porch.json", "written": true, "replaced": true, "valid": true,
- "referencesChecked": true, "problemCount": 0, "problems": [], "notChecked": [], "switch": "",
+ "referencesChecked": true, "problemCount": 0, "problems": [], "warnings": [], "notChecked": [], "switch": "",
  "overwroteUnloaded": false, "fromNumber": 3,
  "note": "The text of version 3 was put through the same checks as apply. porch.json is written. ..."}
 ```

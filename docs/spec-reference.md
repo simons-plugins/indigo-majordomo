@@ -222,10 +222,10 @@ How it is evaluated:
 | set a cooling target | `device`, `cool_setpoint`: whole number (a current limit, see below) |
 | set a variable | `variable`, `set`: string |
 | run an action group | `action_group`: reference |
-| run a plugin's action | `plugin_action`: `{"plugin_id": str, "action_id": str, "device"?: reference, "props"?: object}`. `props` must be what an `indigo.Dict` accepts: booleans, numbers, strings, and lists or objects of those (nested), never `null`; keys are ASCII with no spaces, start with a letter and do not start with `xml` |
+| run a plugin's action | `plugin_action`: `{"plugin_id": str, "action_id": str, "device"?: reference, "props"?: object}`. `props` must be what an `indigo.Dict` accepts: booleans, numbers, strings, and lists or objects of those (nested), never `null`; keys are ASCII with no spaces, start with a letter and do not start with `xml`. Look the action up first (if the MCP Lite plugin is installed, its tool `list_plugin_actions` lists a plugin's actions and their field names): a wrong `action_id` is refused, a prop name the action does not declare is a warning, and prop values are not checked |
 | wait | `delay`: duration |
 | write to the event log | `log`: non-empty string |
-| notify | `notify`: `{"message": non-empty str, "title"?: str, "via"?: route name, or non-empty list of route names}` |
+| write a message to the log | `notify`: `{"message": non-empty str, "title"?: str, "via"?: route name, or non-empty list of route names}`; the only route is `log` |
 
 A step may not act on a **Majordomo automation device** (the Indigo device the plugin makes for each automation; it is its
 on/off switch): a `device` in a step, or in a `plugin_action`, that is one is refused, with the path of the step. That keeps
@@ -321,11 +321,19 @@ and the notify routes named in `via` (a notify with no `via` uses the default
 route and is not checked). Names are not checked when the plugin loads a file
 from its folder: a rename in Indigo never stops an automation.
 
-- A plugin action is checked by its plugin only: the plugin must be installed and enabled. Indigo gives no
-  way to list another plugin's action ids, so a wrong `action_id` is **not** found at load or at run time: the
-  step is "dispatched" and Indigo does not report that the other plugin ignored it. A plugin that is installed
+- A plugin action is checked first by its plugin: it must be installed and enabled. A plugin that is installed
   but not enabled is reported as "could not be checked" (it may not have started yet) and the file is tried again.
-- The only notify route is `log`. Any other name is reported as not found.
+- Then, when you validate, apply or roll back, the plugin reads the other plugin's own `Actions.xml`. An `action_id`
+  that file does not list is **refused** (problem kind `not_found`, with the closest ids it does list). A prop name
+  that is not one of the action's declared input fields, or an action that is set up on a device when the step names
+  none, is a **warning** (in `warnings`, kinds `unknown_prop` and `needs_device`): it never blocks, but tell the
+  person. Prop values, and which fields an action needs, are never checked, because Indigo's files do not say.
+  If the file cannot be read, or lists no actions, nothing is refused: `notChecked` says so. The action is not
+  checked when the plugin loads a file from its folder, so a wrong id written into a file by hand is "dispatched"
+  at run time: Indigo does not report that the other plugin ignored it.
+- The only notify route is `log`; any other name is reported as not found. A notification to a phone or by email
+  is not a route: write it as a `plugin_action` step for the plugin that sends it (the action's own fields hold the
+  title and message), and look that action up first.
 - A step needs a device that can do it (problem kind `unsupported`, at the step): `brightness` needs a dimmer
   device, `heat_setpoint` and `cool_setpoint` need a thermostat device, and `turn` (on, off, toggle) needs a device
   that has an on state. If that cannot be looked up it is "could not be checked", never "unsupported".

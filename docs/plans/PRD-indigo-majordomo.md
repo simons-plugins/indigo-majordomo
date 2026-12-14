@@ -89,18 +89,23 @@ no embedded code in v1.
   stored name.
 - `then` (in order): device on/off/toggle/brightness/setpoint, set variable,
   execute action group, execute any plugin's action, delay, log (a line in
-  the Indigo event log), notify (via a route the user chooses in settings;
-  the log is a valid route). No branching and no embedded scripts, matching a
+  the Indigo event log), notify (log only; a notification to a
+  phone or by email is a plugin action step, see below and ADR-0014). No branching and no embedded scripts, matching a
   native trigger: two outcomes are two automations.
 - `mode`: what happens if it fires while still running (skip, restart, queue).
 
-Notify routes: `notify` is a thin layer over "execute another plugin's
-action". A route maps `title` and `message` (and an optional recipient) onto
-one plugin's send action and its own field names, so any plugin with a send
-action can be a route: dom.io push, Pushover, email. `via` takes one route or
-a list. Routes are defined once in settings, not in each automation. The
-trace records a notification as dispatched, not delivered, because Indigo
-does not report whether the other plugin succeeded.
+Notifications: there are no notify routes (ADR-0014 replaces the idea this
+section first had, a named route mapping `title` and `message` onto one
+plugin's send action). A rule names its notification action directly as a
+`plugin_action` step (dom.io push, Pushover, email), the way an Indigo
+trigger carries its own action settings, so changing where an alert goes is a
+new version of the rule, visible in its history. `notify` stays and writes to
+the log only. Because the agent must then know another plugin's action id and
+field names, `validate`, `apply` and `rollback` check a `plugin_action` step
+against that plugin's own Actions.xml: a wrong action id is refused, an
+unknown prop name is a warning. The trace records a notification as
+dispatched, not delivered, because Indigo does not report whether the other
+plugin succeeded.
 
 Known limit: the plugin can watch device states and variables, not another
 plugin's custom events (Indigo delivers those only to native triggers). An
@@ -224,9 +229,9 @@ soft gate, and an agent can switch the device itself.
 - **M4** Write actions (`apply`, `delete`, `versions`, `rollback`), validated at one boundary. All four are built;
   `rollback` goes through the same validate-and-apply code as `apply`, policy included (ADR-0007).
 - **M4a** The device policy at the apply boundary (§8), pulled forward from M5 to ship with `apply` (ADR-0009). Built.
-- **M5** Notify routes (§7), the device policy checked when a rule runs (and an action group's contents), and the
-  plugin's own sentence in the replies of `validate`, `apply` and `rollback` (ADR-0013). The sentence is built; the
-  rest is not.
+- **M5** The check of a plugin action step against the other plugin's action file (ADR-0014, built), and the device
+  policy checked when a rule runs (and an action group's contents; not built). Notify routes are dropped (ADR-0014).
+  The plugin's own sentence in the replies of `validate`, `apply` and `rollback` (ADR-0013) is built.
 
 ## 13. Open questions
 

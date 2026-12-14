@@ -787,7 +787,9 @@ def test_not_checked_in_spec_mode_lists_exactly_these(world, indigo):
     assert set(notes) == {"then[6].plugin_action.action_id", "then[6].plugin_action.props", "tripped", "when",
                           "runaway", "mode", "then", "switch"}
     assert "not loaded" in notes["tripped"] and "no device yet" in notes["switch"] and "in progress" in notes["mode"]
-    assert "only the plugin is checked" in notes["then[6].plugin_action.action_id"]
+    assert notes["then[6].plugin_action.action_id"] == (
+        "the plugin's Actions.xml could not be read (the plugin reports no folder for its files), so whether action "
+        "'go' exists is not checked")
     assert "nothing is sent to Indigo" in notes["then"]
 
 

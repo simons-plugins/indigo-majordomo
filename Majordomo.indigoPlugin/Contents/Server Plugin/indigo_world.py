@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional, Tuple
 
 from device_policy import DeviceFacts, is_set
 from engine_world import CannotRead, device_unreadable
+from plugin_action_check import ActionFile, ActionFileUnreadable, ActionInfo, NOT_INPUT_FIELDS
 from reference_validation import DeviceInfo, LookupFailed, ReferenceNotFound, Unsupported
 
 LOG_ROUTE = "log"
@@ -90,13 +91,81 @@ def _clean_name(value: Any, plugin: bool = False) -> str:
     return text if len(text) <= MAX_NAME else text[:MAX_NAME - 3].rstrip() + "..."
 
 
+class _TooBig(ValueError):
+    """The file is larger than MAX_ACTIONS_BYTES."""
+
+
 def _read_capped(path: str) -> bytes:
     """The file's bytes, or OSError / ValueError when it is not a readable file within MAX_ACTIONS_BYTES."""
     with open(path, "rb") as handle:
         data = handle.read(MAX_ACTIONS_BYTES + 1)
     if len(data) > MAX_ACTIONS_BYTES:
-        raise ValueError("file is too large")
+        raise _TooBig("file is too large")
     return data
+
+
+def _action_info(action) -> ActionInfo:
+    """One `<Action>`: its display name, the ids of its real input fields (every `Field` under its `ConfigUI` whose
+    type is not a label or a separator) and its `deviceFilter`."""
+    fields = []
+    for ui in action.findall("ConfigUI"):
+        for item in ui.iter("Field"):
+            if item.get("type") not in NOT_INPUT_FIELDS and item.get("id"):
+                fields.append(item.get("id"))
+    return ActionInfo(_clean_name(action.findtext("Name")), tuple(fields), action.get("deviceFilter") or "")
+
+
+def read_actions_file(plugin, read: Callable = _read_capped) -> ActionFile:
+    """The one safe reader of another plugin's `Contents/Server Plugin/Actions.xml`, for the names lookup and the
+    check of a plugin action step. Only a file that resolves inside the plugin's folder is read, at most
+    MAX_ACTIONS_BYTES of it, and not one with a DOCTYPE, an ENTITY or a NUL (which would hide one in a wide
+    encoding). Only the root's own `<Action>` children count, a separator (no Name and no CallbackMethod) is not
+    an action, and when two share an id the first wins.
+
+    Returns an `ActionFile`, or raises `ActionFileUnreadable` with the reason in plain words; `unexpected` is set
+    when the failure was none of the expected ones."""
+    try:
+        plugin_name = _clean_name(plugin.pluginDisplayName, plugin=True)
+    except Exception:
+        plugin_name = ""
+    try:
+        folder = plugin.pluginFolderPath
+    except Exception:
+        folder = ""
+    if not isinstance(folder, str) or not folder:
+        raise ActionFileUnreadable("the plugin reports no folder for its files")
+    try:
+        root = os.path.realpath(folder)
+        path = os.path.realpath(os.path.join(root, "Contents", "Server Plugin", "Actions.xml"))
+        if os.path.commonpath([root, path]) != root:
+            raise ActionFileUnreadable("it is not inside the plugin's own folder")  # a link out is not followed
+        data = read(path)
+        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+            raise ActionFileUnreadable("it declares a DOCTYPE or an entity, and is not read")
+        if b"\x00" in data:  # a wide encoding such as UTF-16, which would also hide a declaration from the check above
+            raise ActionFileUnreadable("it holds a NUL byte (it may be in a wide encoding such as UTF-16), and is "
+                                       "not read")
+        tree = ET.fromstring(data)
+    except ActionFileUnreadable:
+        raise
+    except FileNotFoundError:
+        raise ActionFileUnreadable("it has no Actions.xml") from None
+    except _TooBig:
+        raise ActionFileUnreadable(f"it is larger than {MAX_ACTIONS_BYTES // 1024} KB") from None
+    except ET.ParseError:
+        raise ActionFileUnreadable("it is not valid XML") from None
+    except (OSError, ValueError) as exc:  # unreadable: expected
+        raise ActionFileUnreadable(_what(exc)) from None
+    except Exception as exc:  # e.g. LookupError for an unknown encoding in the XML declaration
+        raise ActionFileUnreadable(_what(exc), unexpected=exc) from None
+    actions: dict = {}
+    for action in tree.findall("Action"):
+        action_id = action.get("id")
+        if action.find("Name") is None and action.find("CallbackMethod") is None:
+            continue  # an `<Action>` with neither is a separator in the plugin's action menu, not an action
+        if action_id is not None and action_id not in actions:
+            actions[action_id] = _action_info(action)
+    return ActionFile(plugin_name, actions)
 
 
 class PluginActionNames:
@@ -170,32 +239,13 @@ class PluginActionNames:
         except Exception:
             plugin_name = ""
         try:
-            folder = plugin.pluginFolderPath
-        except Exception:
-            folder = ""
-        return plugin_name, self._action_name(plugin_id, folder, action_id)
-
-    def _action_name(self, plugin_id: str, folder: Any, action_id: str) -> str:
-        if not isinstance(folder, str) or not folder:
-            return ""
-        try:
-            root = os.path.realpath(folder)
-            path = os.path.realpath(os.path.join(root, "Contents", "Server Plugin", "Actions.xml"))
-            if os.path.commonpath([root, path]) != root:
-                return ""  # a link out of the plugin's folder is not followed
-            data = self._read(path)
-            if b"<!DOCTYPE" in data or b"<!ENTITY" in data or b"\x00" in data:
-                return ""  # no declarations; a NUL means a wide encoding, which would hide one from this check
-            tree = ET.fromstring(data)
-        except (OSError, ValueError, ET.ParseError):  # unreadable, too big, or not XML: expected, silent
-            return ""
-        except Exception as exc:  # e.g. LookupError for an unknown encoding in the XML declaration
-            self._unexpected((plugin_id, action_id), exc)
-            return ""
-        for action in tree.findall("Action"):
-            if action.get("id") == action_id:
-                return _clean_name(action.findtext("Name"))
-        return ""
+            listed = read_actions_file(plugin, self._read)
+        except ActionFileUnreadable as exc:  # unreadable, too big, malformed: expected, silent (names stay empty)
+            if exc.unexpected is not None:
+                self._unexpected((plugin_id, action_id), exc.unexpected)
+            return plugin_name, ""
+        info = listed.actions.get(action_id)
+        return plugin_name, info.name if info is not None else ""
 
 
 class IndigoReader:
@@ -349,8 +399,9 @@ class IndigoWorld(IndigoReader):
 class IndigoResolver:
     """`reference_validation.Resolver` against Indigo."""
 
-    def __init__(self, indigo):
+    def __init__(self, indigo, read_file: Optional[Callable] = None):
         self._indigo = indigo
+        self._read = read_file  # for the tests; None is `_read_capped`, looked up each time
 
     def _get(self, collection, key: int, kind: str, build):
         try:
@@ -374,8 +425,19 @@ class IndigoResolver:
     def get_action_group_name(self, action_group_id: int) -> str:
         return self._get(self._indigo.actionGroups, action_group_id, "action group", lambda group: group.name)
 
+    def read_plugin_actions(self, plugin_id: str) -> ActionFile:
+        """What the plugin's own Actions.xml lists (plugin_action_check). Raises `ActionFileUnreadable` when Indigo
+        cannot say which plugin it is or the file cannot be read: that is not "the action does not exist"."""
+        try:
+            plugin = self._indigo.server.getPlugin(plugin_id)
+        except Exception as exc:
+            raise ActionFileUnreadable(f"asking Indigo about the plugin failed ({_what(exc)})",
+                                      unexpected=exc) from exc
+        return read_actions_file(plugin, self._read or _read_capped)
+
     def check_plugin_action(self, plugin_id: str, action_id: str) -> None:
-        """Checks the plugin only: the docs give no way to list another plugin's action ids.
+        """Checks the plugin only; the action id and fields are checked by `read_plugin_actions` and
+        plugin_action_check.
 
         A plugin that is installed but not enabled is `LookupFailed`, not "not found": its actions cannot be
         checked, and it may simply not have started yet.
