@@ -19,5 +19,6 @@ An Accepted ADR is never edited; a new ADR supersedes it.
 * [ADR-0011](0011-run-history-is-kept-per-rule-and-merges-only-close-identical-runs.md) - The run history is kept per rule and merges only runs that are close together and identical (accepted; amends the run-history details of ADR-0006)
 * [ADR-0012](0012-unless-and-list-comparisons-say-not-these-directly.md) - `unless` and the list comparisons say "not these" directly (accepted; adds to the `if` grammar)
 * [ADR-0013](0013-no-hard-approval-gate-the-plugins-own-sentence-is-the-check.md) - No hard approval gate; the plugin's own sentence is the check (accepted; decides the later option named in ADR-0004, ADR-0009 and ADR-0010)
+* [ADR-0014](0014-a-rule-names-its-notification-action-directly.md) - A rule names its notification action directly; plugin actions are checked against the other plugin's action file (accepted; amends the M5 list in ADR-0013)
 
 <!-- adrlogstop -->

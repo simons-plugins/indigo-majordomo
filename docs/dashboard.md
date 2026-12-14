@@ -123,6 +123,8 @@ name.
 - An action id the plugin does not list reads the same as an `Actions.xml` that could not be read:
   `run action <id> of <Plugin>`.
 - Runs already in the history keep the words they were recorded with.
+- The same guarded reader of `Actions.xml` (size cap, inside the plugin's folder, no DOCTYPE, ENTITY or NUL) also
+  serves the check of a plugin action step when a rule is validated, applied or rolled back (ADR-0014).
 
 ### The switch
 

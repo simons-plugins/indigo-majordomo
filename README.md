@@ -80,7 +80,7 @@ readable so that you can check what it wrote.
 - turn a device on or off, toggle it, dim it, set a heating or cooling target
 - set a variable
 - run an action group, or any other plugin's action
-- wait, write to the Indigo event log, and notify (to the event log for now)
+- wait, write to the Indigo event log, and notify (to the event log; a notification to a phone or by email is a plugin action step, checked against the other plugin's own action file when a rule is validated or applied)
 
 **An assistant can ask it** (seven read-only requests, and three that write)
 
@@ -146,7 +146,7 @@ readable so that you can check what it wrote.
 
 In this order:
 
-1. **More notification routes**.
+1. **The device policy checked when a rule runs**, not only when it is applied (see the decision record, ADR-0009).
 
 Not planned: a visual rule editor, and creating or editing Indigo's own triggers
 and schedules. Majordomo does its own watching and leaves yours alone.
