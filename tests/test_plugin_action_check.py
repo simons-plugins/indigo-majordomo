@@ -900,3 +900,22 @@ def test_the_first_of_two_actions_with_one_id_is_used(loaded, indigo, tmp_path):
     reply = validate(loaded, indigo, step("dup", props={"one": 1, "two": 2}))
     assert [w["path"] for w in reply["warnings"]] == [AT + ".props.two"]
     assert "It declares: 'one'. A plugin" in reply["warnings"][0]["message"]
+
+
+def test_the_closest_field_search_stops_once_no_more_warnings_will_be_listed(loaded, indigo, tmp_path, monkeypatch):
+    import plugin_action_check
+    import agent_actions
+    assert plugin_action_check.MAX_HINTED == agent_actions.MAX_WARNINGS  # one limit, held in two modules
+    install(indigo, tmp_path, XML)
+    real, calls = plugin_action_check.difflib.get_close_matches, []
+
+    def counting(*args, **kwargs):
+        calls.append(args[0])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(plugin_action_check.difflib, "get_close_matches", counting)
+    reply = validate(loaded, indigo, step("sendNote", props={f"titel{i:02d}": 1 for i in range(30)}))
+    assert len(reply["warnings"]) == 21 and reply["warnings"][-1]["kind"] == "more_warnings"
+    assert calls == [f"titel{i:02d}" for i in range(20)]
+    assert all("The closest is 'title'." in w["message"] for w in reply["warnings"][:20])
+

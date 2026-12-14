@@ -27,6 +27,9 @@ VALUES_NOT_CHECKED = ("the values of a plugin action's props, and which of its f
                       "Indigo's files do not say")
 
 
+MAX_HINTED = 20  # warnings given a closest-field hint; agent_actions lists no more than this many
+
+
 @dataclass(frozen=True)
 class ActionInfo:
     name: str
@@ -212,7 +215,9 @@ def _review_found(review: ActionReview, here: str, action: dict, info: ActionInf
         for name in props:
             if name in info.fields:
                 continue
-            close = difflib.get_close_matches(name, list(info.fields), n=1)
+            # Only the first MAX_HINTED warnings of a reply are listed, so the search is not run for the rest.
+            close = (difflib.get_close_matches(name, list(info.fields), n=1)
+                     if len(review.warnings) < MAX_HINTED else [])
             hint = f" The closest is {_quoted(close[0])}." if close else ""
             review.warnings.append(Problem(
                 f"{here}.props.{name}",
