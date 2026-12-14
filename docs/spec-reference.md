@@ -222,7 +222,7 @@ How it is evaluated:
 | set a cooling target | `device`, `cool_setpoint`: whole number (a current limit, see below) |
 | set a variable | `variable`, `set`: string |
 | run an action group | `action_group`: reference |
-| run a plugin's action | `plugin_action`: `{"plugin_id": str, "action_id": str, "device"?: reference, "props"?: object}`. `props` must be what an `indigo.Dict` accepts: booleans, numbers, strings, and lists or objects of those (nested), never `null`; keys are ASCII with no spaces, start with a letter and do not start with `xml`. Look the action up first, with the MCP Lite tool `list_plugin_actions`, which lists a plugin's actions and their field names: a wrong `action_id` is refused, a prop name the action does not declare is a warning, and prop values are not checked |
+| run a plugin's action | `plugin_action`: `{"plugin_id": str, "action_id": str, "device"?: reference, "props"?: object}`. `props` must be what an `indigo.Dict` accepts: booleans, numbers, strings, and lists or objects of those (nested), never `null`; keys are ASCII with no spaces, start with a letter and do not start with `xml`. Look the action up first (if the MCP Lite plugin is installed, its tool `list_plugin_actions` lists a plugin's actions and their field names): a wrong `action_id` is refused, a prop name the action does not declare is a warning, and prop values are not checked |
 | wait | `delay`: duration |
 | write to the event log | `log`: non-empty string |
 | write a message to the log | `notify`: `{"message": non-empty str, "title"?: str, "via"?: route name, or non-empty list of route names}`; the only route is `log` |

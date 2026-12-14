@@ -119,7 +119,8 @@ def read_actions_file(plugin, read: Callable = _read_capped) -> ActionFile:
     """The one safe reader of another plugin's `Contents/Server Plugin/Actions.xml`, for the names lookup and the
     check of a plugin action step. Only a file that resolves inside the plugin's folder is read, at most
     MAX_ACTIONS_BYTES of it, and not one with a DOCTYPE, an ENTITY or a NUL (which would hide one in a wide
-    encoding). Only the root's own `<Action>` children count, and when two share an id the first wins.
+    encoding). Only the root's own `<Action>` children count, a separator (no Name and no CallbackMethod) is not
+    an action, and when two share an id the first wins.
 
     Returns an `ActionFile`, or raises `ActionFileUnreadable` with the reason in plain words; `unexpected` is set
     when the failure was none of the expected ones."""
@@ -157,6 +158,8 @@ def read_actions_file(plugin, read: Callable = _read_capped) -> ActionFile:
     actions: dict = {}
     for action in tree.findall("Action"):
         action_id = action.get("id")
+        if action.find("Name") is None and action.find("CallbackMethod") is None:
+            continue  # an `<Action>` with neither is a separator in the plugin's action menu, not an action
         if action_id is not None and action_id not in actions:
             actions[action_id] = _action_info(action)
     return ActionFile(plugin_name, actions)
@@ -425,7 +428,8 @@ class IndigoResolver:
         try:
             plugin = self._indigo.server.getPlugin(plugin_id)
         except Exception as exc:
-            raise ActionFileUnreadable(f"asking Indigo about the plugin failed ({_what(exc)})") from exc
+            raise ActionFileUnreadable(f"asking Indigo about the plugin failed ({_what(exc)})",
+                                      unexpected=exc) from exc
         return read_actions_file(plugin, self._read or _read_capped)
 
     def check_plugin_action(self, plugin_id: str, action_id: str) -> None:

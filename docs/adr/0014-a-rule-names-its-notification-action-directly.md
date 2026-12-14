@@ -43,8 +43,8 @@ How should a rule send a notification, and how can a wrong action id or field na
 
 ## Decision Outcome
 
-Chosen option: "C". Notify routes are not built. `notify` stays as it is (route `log` only, `via` has one value), and a
-notification to a phone or by email is a `plugin_action` step for the plugin that sends it.
+Chosen option: "C". Notify routes are not built. `notify` stays as it is (the only route is `log`; the format still
+accepts a list), and a notification to a phone or by email is a `plugin_action` step for the plugin that sends it.
 
 `validate`, `apply` and `rollback` check each `plugin_action` step against the other plugin's
 `Contents/Server Plugin/Actions.xml`, after the existing check that the plugin is installed and enabled has passed (a
@@ -67,7 +67,11 @@ plugin that is not installed or not enabled keeps its existing problem, and its 
 Warnings are a new list, `warnings`, in the replies of `validate`, `apply` and `rollback` (always present, `[]` when
 none; each item has `path`, `kind` and `message`, like a problem). A warning never blocks and never changes `valid`,
 `ok`, `written` or `sentence`. When a successful reply has one, its `note` gains a sentence telling the agent to read
-`warnings` and tell the person before the rule is switched on. `explain`, `list` and `get` are unchanged.
+`warnings` and tell the person; the note's wording is true whether or not the rule is already running. The
+list holds at most 20 warnings, then one item of kind `more_warnings` saying how many were left out, and the note
+gives the true count. `explain` given a spec runs the same check: it refuses a wrong action id as `validate` does and
+carries `warnings` too (for a loaded rule, which is not reviewed, `[]`). `list`, `get` and loading a file from disk are
+unchanged.
 
 Why a prop is only a warning: a plugin may read a prop it does not declare. This plugin's own actions take `spec` and
 `id` with only a label in their ConfigUI. A refusal would block a working rule; a warning still tells the agent, and
@@ -78,6 +82,13 @@ plugin's actions"): a size cap, a path that must stay inside the plugin's folder
 the root's own `Action` children. There is one reader for both uses, so the guards cannot drift apart. The names lookup
 keeps its contract (it never raises, its cache and its lifetimes are unchanged). The check can tell a file that was
 read and parsed from one that could not be, and never turns the second into "action not found" or into "fine".
+
+Details that matter to the check: an `<Action>` with neither a `Name` nor a `CallbackMethod` is a separator in the
+plugin's action menu, not an action, so it is refused, never suggested and never listed; when two actions share an id
+the first is used (Indigo's own choice is not documented); ids and field names in messages are quoted exactly, and a
+listed id that differs from the asked one only in spaces or in upper and lower case is said to; and each step is
+reviewed on its own, so one that fails unexpectedly is logged and gets its own `notChecked` entry while what the other
+steps found is kept. A file that could not be read in an unexpected way is logged at warning level, once per call.
 
 Loading a spec file from disk is unchanged (the action is not checked on load), and so is the engine at run time.
 
@@ -91,11 +102,17 @@ field check described here replaces it. M5 is now this check, and the device pol
 * Good, because every case that could not be checked is a visible `notChecked` entry.
 * Good, because no new setting, device or object is added.
 * Bad, because prop values, and which fields an action needs, are still not checked: Indigo's files do not say.
-* Bad, because a plugin that builds its fields dynamically, or declares none, gets no prop check.
+* Bad, because a plugin that declares none gets no prop check, and one whose declared ConfigUI is replaced at run
+  time can get a false `unknown_prop` warning (it is only a warning for that reason).
+* Bad, because warnings are advisory, and the rule may already be running when they are read (the start setting is
+  on, the changed-file setting is "keep", or the text was identical to what is loaded).
+* Bad, because only 20 warnings are listed; the rest are counted in a `more_warnings` item and the note.
+* Bad, because the action name shown in `sentence` comes from the names lookup's cache and can lag a plugin update by
+  up to ten minutes. It is display only, never the verdict: the check reads the file afresh.
 * Bad, because the check trusts a file on disk, which can differ from what a running plugin accepts until it restarts.
 * Bad, because the rule is tied to one plugin and must be rewritten to change destination. Accepted: that is the point.
-* Bad, because the `notify` step stays log-only and `via` has one value, so the step type says less than its name
-  suggests.
+* Bad, because the `notify` step stays log-only (the only route is `log`; the format still accepts a list), so the
+  step type says less than its name suggests.
 * Neutral, because routes can still be added by a later ADR if rules turn out to repeat one action many times.
 
 ### Confirmation
@@ -104,9 +121,15 @@ field check described here replaces it. M5 is now this check, and the device pol
   `rollback`, with exact messages; each way the file cannot be read (missing folder, no folder path, missing file, too
   big, not XML, DOCTYPE, NUL, a link out of the folder, an I/O error, an unexpected exception) not refused and a
   `notChecked` entry with its reason; a file with no actions; an unknown prop and a missing device as warnings that
-  leave `valid`, the write and `sentence` alone and add the sentence to `note`; an action with no declared fields;
+  leave `valid`, the write and `sentence` alone and lead `note` with the count; an action with no declared fields;
   a disabled or uninstalled plugin keeping its old problem with its file never read; `warnings` present on every reply
-  shape of the three actions; `explain` and the spec loader unchanged.
+  shape of the three actions.
+* The same file pins: a separator refused, never suggested or listed, and a file of only separators not a refusal;
+  quoted ids and the spaces and case sentences; the cap of 20 with `more_warnings` and the true count in the note;
+  one step's unexpected failure kept apart from the others (and logged with its rule, path, plugin and action); an
+  unexpected read failure logged once per call and an expected one not logged; `explain` of a spec carrying
+  `warnings` and refusing a wrong id, and of a loaded rule carrying `[]`; and a spec file with a wrong id still
+  loading.
 * The existing tests of the names lookup pass unchanged.
 
 ## Pros and Cons of the Options

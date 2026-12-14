@@ -27,20 +27,30 @@ XML = """<?xml version="1.0"?>
       <Field id="message" type="textfield"><Label>Message</Label></Field>
     </ConfigUI>
   </Action>
-  <Action id="sendMail"><Name>Send Mail</Name></Action>
-  <Action id="pauseDevice" deviceFilter="self"><Name>Pause</Name></Action>
-  <Action id="onlyLabel"><Name>Only a label</Name>
+  <Action id="sep1"/>
+  <Action id="sendMail"><Name>Send Mail</Name><CallbackMethod>m</CallbackMethod></Action>
+  <Action id="pauseDevice" deviceFilter="self"><Name>Pause</Name><CallbackMethod>p</CallbackMethod></Action>
+  <Action id="onlyLabel"><Name>Only a label</Name><CallbackMethod>l</CallbackMethod>
     <ConfigUI><Field id="note" type="label"><Label>Nothing to set.</Label></Field></ConfigUI>
   </Action>
-  <Action id="withDevice" deviceFilter="self"><Name>With device</Name>
+  <Action id="withDevice" deviceFilter="self"><Name>With device</Name><CallbackMethod>w</CallbackMethod>
     <ConfigUI><Field id="level" type="textfield"/></ConfigUI></Action>
 </Actions>
 """
 ROOM = {"id": 5, "name": "Lamp"}
 VALUES = ("the values of a plugin action's props, and which of its fields it needs, are not checked: Indigo's files "
           "do not say")
-WARN_NOTE = ("`warnings` lists what the plugin could not confirm about a plugin action step: read it and tell the "
-             "person before the rule is switched on.")
+
+
+def warn_note(count):
+    what = "1 warning" if count == 1 else f"{count} warnings"
+    return (f"{what} in `warnings`: the plugin could not confirm something about a plugin action step. "
+            f"Read {'it' if count == 1 else 'them'} and tell the person; the rule may already be running.")
+
+
+WARN_NOTE = warn_note(1)
+LOOKUP = ("Correct action_id and try again (if the MCP Lite plugin is installed, its tool list_plugin_actions lists a "
+          "plugin's actions and field names)")
 SHOW = agent_actions.SHOW_SENTENCE
 ACTIONS = ("validate", "apply", "rollback")
 
@@ -66,9 +76,8 @@ AT = "then[0].plugin_action"
 
 # -- a wrong action id is refused ----------------------------------------------------------------------------------
 
-NOT_FOUND = ("plugin 'com.example.messenger' (Messenger) lists no action 'sendNot'. Closest ids it lists: sendNote. "
-             "Look the action up (the MCP Lite tool list_plugin_actions lists a plugin's actions and field names), "
-             "correct action_id and try again")
+NOT_FOUND = ("plugin 'com.example.messenger' (Messenger) lists no action 'sendNot'. The closest id it lists is "
+             "'sendNote'. " + LOOKUP)
 
 
 def test_validate_refuses_a_wrong_action_id_and_says_what_is_close(loaded, indigo, tmp_path):
@@ -84,9 +93,8 @@ def test_a_wrong_id_with_nothing_close_lists_ten_ids_and_how_many_more(loaded, i
     install(indigo, tmp_path, f"<Actions>{many}</Actions>")
     reply = validate(loaded, indigo, step("zzzz"))
     assert reply["problems"][0]["message"] == (
-        "plugin 'com.example.messenger' (Messenger) lists no action 'zzzz'. It lists: act0, act1, act2, act3, act4, "
-        "act5, act6, act7, act8, act9 and 3 more. Look the action up (the MCP Lite tool list_plugin_actions lists a "
-        "plugin's actions and field names), correct action_id and try again")
+        "plugin 'com.example.messenger' (Messenger) lists no action 'zzzz'. It lists: 'act0', 'act1', 'act2', 'act3', "
+        "'act4', 'act5', 'act6', 'act7', 'act8', 'act9' and 3 more. " + LOOKUP)
 
 
 def test_a_wrong_id_names_the_plugin_by_id_only_when_its_display_name_is_unknown(loaded, indigo, tmp_path):
@@ -124,7 +132,7 @@ def test_rollback_refuses_a_version_whose_action_id_is_wrong_now(loaded, indigo,
     reply = assert_envelope(call(loaded, indigo, "rollback", id="viaplugin", number=1), False)
     assert reply["written"] is False
     assert [(p["path"], p["kind"]) for p in reply["problems"]] == [(AT + ".action_id", "not_found")]
-    assert "Closest ids it lists: sendNotice." in reply["problems"][0]["message"]
+    assert "The closest id it lists is 'sendNotice'." in reply["problems"][0]["message"]
 
 
 def test_a_right_action_id_passes_with_no_problem_and_no_warning(loaded, indigo, tmp_path):
@@ -280,10 +288,10 @@ def test_a_misspelt_prop_is_a_warning_and_the_rule_is_still_valid_with_its_sente
     assert reply["warnings"] == [{
         "path": AT + ".props.titel", "kind": "unknown_prop",
         "message": "prop 'titel' is not one of the fields action 'sendNote' declares. The closest is 'title'. It "
-                   "declares: title, message. A plugin drops a prop it does not read, so check the spelling; it is "
-                   "a warning because a plugin may read a prop it does not declare"}]
+                   "declares: 'title', 'message'. A plugin ignores a prop it does not read, so check the spelling; "
+                   "it is a warning because a plugin may read a prop it does not declare"}]
     assert reply["sentence"] == 'When variable v changes, it will run "Send Note" (Messenger) with 2 settings.'
-    assert reply["note"] == SHOW + " " + WARN_NOTE
+    assert reply["note"] == WARN_NOTE + " " + SHOW
     assert only(reply["notChecked"], AT + ".props") == [{"path": AT + ".props", "reason": VALUES}]
 
 
@@ -291,9 +299,9 @@ def test_an_unknown_prop_with_nothing_close_lists_the_declared_fields_only(loade
     install(indigo, tmp_path, XML)
     reply = validate(loaded, indigo, step("sendNote", props={"zzz": 1}))
     assert reply["warnings"][0]["message"] == (
-        "prop 'zzz' is not one of the fields action 'sendNote' declares. It declares: title, message. A plugin drops "
-        "a prop it does not read, so check the spelling; it is a warning because a plugin may read a prop it does "
-        "not declare")
+        "prop 'zzz' is not one of the fields action 'sendNote' declares. It declares: 'title', 'message'. A plugin "
+        "ignores a prop it does not read, so check the spelling; it is a warning because a plugin may read a prop it "
+        "does not declare")
 
 
 def test_declared_fields_are_capped_at_twenty(loaded, indigo, tmp_path):
@@ -301,7 +309,7 @@ def test_declared_fields_are_capped_at_twenty(loaded, indigo, tmp_path):
     install(indigo, tmp_path, f'<Actions><Action id="a"><Name>A</Name><ConfigUI>{fields}</ConfigUI></Action></Actions>')
     reply = validate(loaded, indigo, step("a", props={"zzz": 1}))
     message = reply["warnings"][0]["message"]
-    assert message.count("f") >= 20 and "f19" in message and "f20" not in message and "and 5 more" in message
+    assert "'f19'" in message and "'f20'" not in message and "and 5 more" in message
 
 
 def test_labels_and_separators_are_not_input_fields(loaded, indigo, tmp_path):
@@ -338,7 +346,7 @@ def test_an_action_set_up_on_a_device_warns_when_the_step_names_none(loaded, ind
         "path": AT, "kind": "needs_device",
         "message": "this action is set up on a device (filter 'self') and the step names none; name the device in "
                    "`device`"}]
-    assert reply["note"] == SHOW + " " + WARN_NOTE
+    assert reply["note"] == WARN_NOTE + " " + SHOW
 
 
 def test_no_warning_when_the_step_names_the_device(loaded, indigo, tmp_path):
@@ -402,7 +410,7 @@ def test_an_applied_rule_with_a_warning_is_written_and_keeps_its_sentence(loaded
     assert reply["written"] is True and reply["valid"] is True and reply["problems"] == []
     assert [w["kind"] for w in reply["warnings"]] == ["unknown_prop"]
     assert reply["sentence"] == 'When variable v changes, it will run "Send Note" (Messenger) with 1 setting.'
-    assert reply["note"].endswith(SHOW + " " + WARN_NOTE)
+    assert reply["note"].startswith(WARN_NOTE + " warned.json is written.") and reply["note"].endswith(SHOW)
     assert "warned.json" in files(loaded)
 
 
@@ -412,7 +420,8 @@ def test_rollback_to_a_version_with_a_warning_reports_it(loaded, indigo, tmp_pat
     settle(loaded, clock)
     reply = assert_envelope(call(loaded, indigo, "rollback", id="viaplugin", number=1), True)
     assert [w["kind"] for w in reply["warnings"]] == ["unknown_prop"]
-    assert reply["note"].endswith(SHOW + " " + WARN_NOTE)
+    assert reply["note"].startswith(WARN_NOTE + " The text of version 1 was put through the same checks as apply.")
+    assert reply["note"].endswith(SHOW)
 
 
 def test_an_identical_text_no_op_still_reports_its_warnings(loaded, indigo, tmp_path, clock):
@@ -439,7 +448,7 @@ def test_a_warning_is_added_when_the_sentence_is_missing_too(loaded, indigo, tmp
 
     monkeypatch.setattr(agent_actions, "clipped_lead", cannot)
     reply = validate(loaded, indigo, step("sendNote", props={"titel": "x"}))
-    assert reply["sentence"] == "" and reply["note"] == agent_actions.NO_SENTENCE + " " + WARN_NOTE
+    assert reply["sentence"] == "" and reply["note"] == WARN_NOTE + " " + agent_actions.NO_SENTENCE
 
 
 def test_warnings_on_a_refused_spec_are_still_shown(loaded, indigo, tmp_path):
@@ -454,10 +463,33 @@ def test_warnings_on_a_refused_spec_are_still_shown(loaded, indigo, tmp_path):
 # -- explain and the spec loader are not changed ----------------------------------------------------------------------
 
 
-def test_explain_has_no_warnings_key(loaded, indigo, tmp_path):
+def test_explain_of_a_spec_carries_the_warnings_and_has_no_note(loaded, indigo, tmp_path):
     install(indigo, tmp_path, XML)
     reply = assert_envelope(call(loaded, indigo, "explain", spec=spec_of(step("sendNote", props={"titel": "x"}))), True)
-    assert "warnings" not in reply
+    assert [(w["path"], w["kind"]) for w in reply["warnings"]] == [(AT + ".props.titel", "unknown_prop")]
+    assert "note" not in reply
+
+
+def test_explain_of_a_spec_with_a_wrong_action_id_is_refused_and_still_has_warnings(loaded, indigo, tmp_path):
+    install(indigo, tmp_path, XML)
+    reply = assert_envelope(call(loaded, indigo, "explain", spec=spec_of(
+        step("sendNote", props={"titel": "x"}), step("sendNot"))), False)
+    assert [p["path"] for p in reply["problems"]] == ["then[1].plugin_action.action_id"]
+    assert [w["kind"] for w in reply["warnings"]] == ["unknown_prop"]
+
+
+def test_explain_of_a_loaded_rule_has_an_empty_warnings_list_because_it_is_not_reviewed(loaded, indigo, tmp_path,
+                                                                                         clock):
+    install(indigo, tmp_path, XML)
+    write_spec(loaded, "viaplugin", variable_spec("viaplugin", then=[step("sendNote", props={"titel": "x"})]))
+    settle(loaded, clock)
+    reply = assert_envelope(call(loaded, indigo, "explain", id="viaplugin"), True)
+    assert reply["warnings"] == []
+
+
+def test_every_explain_failure_carries_warnings(loaded, indigo):
+    reply = assert_envelope(call(loaded, indigo, "explain"), False)
+    assert reply["warnings"] == []
 
 
 def test_a_spec_file_with_a_wrong_action_id_still_loads(loaded, indigo, tmp_path, clock):
@@ -465,3 +497,204 @@ def test_a_spec_file_with_a_wrong_action_id_still_loads(loaded, indigo, tmp_path
     write_spec(loaded, "viaplugin", variable_spec("viaplugin", then=[step("sendNot")]))
     settle(loaded, clock)
     assert "viaplugin" in [a["id"] for a in call(loaded, indigo, "list")["automations"]]
+
+
+# -- a separator is not an action -----------------------------------------------------------------------------------
+
+
+def test_a_separator_is_not_an_action_and_a_step_naming_it_is_refused(loaded, indigo, tmp_path):
+    install(indigo, tmp_path, XML)
+    reply = validate(loaded, indigo, step("sep1"))
+    assert reply["valid"] is False
+    message = reply["problems"][0]["message"]
+    assert message.startswith("plugin 'com.example.messenger' (Messenger) lists no action 'sep1'.")
+    assert "'sep1'." in message and "sep1'," not in message
+
+
+def test_a_separator_is_never_suggested_or_listed(loaded, indigo, tmp_path):
+    xml = ('<Actions><Action id="sep1"/><Action id="sep2"/><Action id="real"><Name>R</Name>'
+           '<CallbackMethod>r</CallbackMethod></Action></Actions>')
+    install(indigo, tmp_path, xml)
+    reply = validate(loaded, indigo, step("sep"))
+    assert "'sep1'" not in reply["problems"][0]["message"].split("lists no action 'sep'.")[1]
+    assert "It lists: 'real'." in reply["problems"][0]["message"]
+
+
+def test_a_file_with_only_separators_lists_no_actions_and_is_not_a_refusal(loaded, indigo, tmp_path):
+    install(indigo, tmp_path, '<Actions><Action id="sep1"/><Action id="sep2"/></Actions>')
+    reply = validate(loaded, indigo, step("sep1"))
+    assert reply["valid"] is True and reply["problems"] == []
+    assert only(reply["notChecked"], AT + ".action_id") == [{
+        "path": AT + ".action_id", "reason": "the plugin's Actions.xml lists no actions, so whether action "
+                                             "'sep1' exists is not checked"}]
+
+
+def test_an_action_with_a_callback_but_no_name_is_still_an_action(loaded, indigo, tmp_path):
+    install(indigo, tmp_path, '<Actions><Action id="quiet"><CallbackMethod>q</CallbackMethod></Action></Actions>')
+    assert validate(loaded, indigo, step("quiet"))["problems"] == []
+
+
+def test_the_names_lookup_gives_an_empty_action_name_for_a_separator(indigo, tmp_path):
+    install(indigo, tmp_path, XML)
+    assert indigo_world.PluginActionNames(indigo)(PID, "sep1") == ("Messenger", "")
+
+
+# -- messages ---------------------------------------------------------------------------------------------------------
+
+
+def test_listed_ids_are_quoted_so_a_space_shows(loaded, indigo, tmp_path):
+    install(indigo, tmp_path, '<Actions><Action id=" sendNote"><Name>S</Name><CallbackMethod>s</CallbackMethod>'
+                              '</Action></Actions>')
+    reply = validate(loaded, indigo, step("sendNote"))
+    assert reply["problems"][0]["message"] == (
+        "plugin 'com.example.messenger' (Messenger) lists no action 'sendNote'. The closest id it lists is "
+        "' sendNote'. The id ' sendNote' it lists differs only in spaces. " + LOOKUP)
+
+
+def test_an_id_that_differs_only_in_case_says_so(loaded, indigo, tmp_path):
+    install(indigo, tmp_path, '<Actions><Action id="SendNote"><Name>S</Name><CallbackMethod>s</CallbackMethod>'
+                              '</Action></Actions>')
+    reply = validate(loaded, indigo, step("sendNote"))
+    assert reply["problems"][0]["message"] == (
+        "plugin 'com.example.messenger' (Messenger) lists no action 'sendNote'. The closest id it lists is "
+        "'SendNote'. The id 'SendNote' it lists differs only in upper and lower case. " + LOOKUP)
+
+
+def test_several_close_ids_are_plural(loaded, indigo, tmp_path):
+    many = "".join(f'<Action id="send{n}"><Name>S</Name><CallbackMethod>s</CallbackMethod></Action>' for n in "ab")
+    install(indigo, tmp_path, f"<Actions>{many}</Actions>")
+    message = validate(loaded, indigo, step("sendc"))["problems"][0]["message"]
+    assert "The closest ids it lists are 'sendb', 'senda'." in message
+
+
+# -- the note: warnings first, with the true count ---------------------------------------------------------------
+
+
+def test_the_warning_note_comes_first_with_the_count_in_validate_apply_and_rollback(loaded, indigo, tmp_path, clock):
+    install(indigo, tmp_path, XML)
+    two = step("sendNote", props={"titel": "x", "mesage": "y"})
+    v = assert_envelope(call(loaded, indigo, "validate", spec=spec_of(two)), True)
+    assert v["note"] == warn_note(2) + " " + SHOW
+    a = assert_envelope(call(loaded, indigo, "apply", spec=spec_of(two, rid="two")), True)
+    assert a["note"].startswith(
+        "2 warnings in `warnings`: the plugin could not confirm something about a plugin action step. Read them and "
+        "tell the person; the rule may already be running. two.json is written.")
+    write_spec(loaded, "viaplugin", variable_spec("viaplugin", then=[two]))
+    settle(loaded, clock)
+    r = assert_envelope(call(loaded, indigo, "rollback", id="viaplugin", number=1), True)
+    assert r["note"].startswith(warn_note(2) + " The text of version 1 was put through the same checks as apply.")
+
+
+def test_the_identical_text_no_op_names_the_warning_first_too(loaded, indigo, tmp_path, clock):
+    install(indigo, tmp_path, XML)
+    write_spec(loaded, "viaplugin", variable_spec("viaplugin", then=[step("sendNote", props={"titel": "x"})]))
+    settle(loaded, clock)
+    reply = assert_envelope(call(loaded, indigo, "apply", spec=read(loaded, "viaplugin.json")), True)
+    assert reply["written"] is False and reply["note"].startswith(WARN_NOTE + " The text is identical")
+
+
+def test_the_warning_list_is_capped_at_twenty_and_the_note_has_the_true_total(loaded, indigo, tmp_path):
+    install(indigo, tmp_path, XML)
+    props = {f"p{n:02d}": n for n in range(23)}
+    reply = validate(loaded, indigo, step("sendNote", props=props))
+    assert len(reply["warnings"]) == 21
+    assert [w["kind"] for w in reply["warnings"][:20]] == ["unknown_prop"] * 20
+    assert reply["warnings"][20] == {"path": "then", "kind": "more_warnings",
+                                     "message": "3 more warnings were left out; correct these and validate again "
+                                                "to see them"}
+    assert reply["note"] == warn_note(23) + " " + SHOW
+
+
+def test_exactly_twenty_warnings_have_no_more_item(loaded, indigo, tmp_path):
+    install(indigo, tmp_path, XML)
+    reply = validate(loaded, indigo, step("sendNote", props={f"p{n:02d}": n for n in range(20)}))
+    assert len(reply["warnings"]) == 20 and reply["warnings"][-1]["kind"] == "unknown_prop"
+
+
+# -- one step failing unexpectedly does not discard the others ---------------------------------------------------
+
+
+def test_a_step_whose_review_raises_keeps_what_other_steps_found(loaded, indigo, tmp_path, monkeypatch, caplog):
+    import plugin_action_check
+    install(indigo, tmp_path, XML)
+    real = plugin_action_check._review_found
+
+    def boom(review, here, action, info, props):
+        if action["action_id"] == "sendMail":
+            raise RuntimeError("bad step")
+        return real(review, here, action, info, props)
+
+    monkeypatch.setattr(plugin_action_check, "_review_found", boom)
+    reply = validate(loaded, indigo, step("sendNot"), step("sendMail", props={"a": 1}),
+                     step("sendNote", props={"x": 1}))
+    assert [p["path"] for p in reply["problems"]] == ["then[0].plugin_action.action_id"]
+    assert [w["path"] for w in reply["warnings"]] == ["then[2].plugin_action.props.x"]
+    assert only(reply["notChecked"], "then[1].plugin_action") == [{
+        "path": "then[1].plugin_action", "reason": "this step's action could not be checked: the check failed "
+                                                   "unexpectedly (RuntimeError: bad step)"}]
+    record = next(r for r in caplog.records if r.exc_info and "then[1].plugin_action" in r.getMessage())
+    assert ("rule 'fresh'" in record.getMessage() and "'com.example.messenger'" in record.getMessage()
+            and "'sendMail'" in record.getMessage())
+
+
+def test_a_step_after_a_failing_one_is_still_reviewed(loaded, indigo, tmp_path, monkeypatch):
+    import plugin_action_check
+    install(indigo, tmp_path, XML)
+    real = plugin_action_check._review_found
+
+    def boom(review, here, action, info, props):
+        if action["action_id"] == "sendMail":
+            raise RuntimeError("bad step")
+        return real(review, here, action, info, props)
+
+    monkeypatch.setattr(plugin_action_check, "_review_found", boom)
+    reply = validate(loaded, indigo, step("sendMail", props={"a": 1}), step("sendNote", props={"x": 1}))
+    assert [w["path"] for w in reply["warnings"]] == ["then[1].plugin_action.props.x"]
+    assert reply["valid"] is True
+
+
+# -- an unexpected unreadable file is logged, an expected one is not -------------------------------------------------
+
+
+def warnings_logged(caplog):
+    import logging
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and "Actions.xml" in r.getMessage()]
+
+
+def test_an_unexpected_read_failure_is_logged_once_per_call_naming_the_plugin(loaded, indigo, tmp_path, monkeypatch,
+                                                                              caplog):
+    install(indigo, tmp_path, XML)
+
+    def broken(path):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(indigo_world, "_read_capped", broken)
+    validate(loaded, indigo, step("sendNote"), step("sendMail"))
+    assert warnings_logged(caplog) == [
+        "plugin 'com.example.messenger': its Actions.xml could not be read, so its actions were not checked "
+        "(RuntimeError: boom)"]
+
+
+def test_an_unexpected_failure_of_asking_indigo_is_logged(loaded, indigo, tmp_path, monkeypatch, caplog):
+    install(indigo, tmp_path, XML)
+    real = indigo.server.getPlugin
+    calls = []
+
+    def flaky(plugin_id):
+        calls.append(plugin_id)
+        if len(calls) > 1:
+            raise RuntimeError("server busy")
+        return real(plugin_id)
+
+    monkeypatch.setattr(indigo.server, "getPlugin", flaky)
+    validate(loaded, indigo, step("sendNote"))
+    assert len(warnings_logged(caplog)) == 1 and "server busy" in warnings_logged(caplog)[0]
+
+
+@pytest.mark.parametrize("make", [lambda f, x: x.unlink(), lambda f, x: x.write_text("not xml <"),
+                                  lambda f, x: setattr(f, "pluginFolderPath", None)])
+def test_an_expected_unreadable_file_is_not_logged(loaded, indigo, tmp_path, caplog, make):
+    fake, xml = install(indigo, tmp_path, XML)
+    make(fake, xml)
+    validate(loaded, indigo, step("sendNote"))
+    assert warnings_logged(caplog) == []
