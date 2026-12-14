@@ -498,9 +498,12 @@ def test_validate_says_a_plugin_actions_id_and_props_were_not_checked(loaded, in
     reply = assert_envelope(call(loaded, indigo, "validate", spec=json.dumps(spec)), True)
     assert reply["valid"] is True and reply["referencesChecked"] is True
     assert [n["path"] for n in reply["notChecked"]] == ["then[1].plugin_action.action_id",
+                                                        "then[1].plugin_action.props",
                                                         "then[1].plugin_action.props"]
     assert all(set(n) == {"path", "reason"} and n["reason"] for n in reply["notChecked"])
-    assert "only the plugin is checked" in reply["notChecked"][0]["reason"]
+    assert reply["notChecked"][0]["reason"] == (
+        "the plugin's Actions.xml could not be read (the plugin reports no folder for its files), so whether action "
+        "'noSuchAction' exists is not checked")
 
 
 def test_validate_a_spec_with_nothing_skipped_has_an_empty_not_checked(loaded, indigo):
