@@ -140,8 +140,11 @@ def read_actions_file(plugin, read: Callable = _read_capped) -> ActionFile:
         if os.path.commonpath([root, path]) != root:
             raise ActionFileUnreadable("it is not inside the plugin's own folder")  # a link out is not followed
         data = read(path)
-        if b"<!DOCTYPE" in data or b"<!ENTITY" in data or b"\x00" in data:
-            raise ActionFileUnreadable("it declares a DOCTYPE or an entity, or holds a NUL, and is not read")
+        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+            raise ActionFileUnreadable("it declares a DOCTYPE or an entity, and is not read")
+        if b"\x00" in data:  # a wide encoding such as UTF-16, which would also hide a declaration from the check above
+            raise ActionFileUnreadable("it holds a NUL byte (it may be in a wide encoding such as UTF-16), and is "
+                                       "not read")
         tree = ET.fromstring(data)
     except ActionFileUnreadable:
         raise
