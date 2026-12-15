@@ -20,5 +20,6 @@ An Accepted ADR is never edited; a new ADR supersedes it.
 * [ADR-0012](0012-unless-and-list-comparisons-say-not-these-directly.md) - `unless` and the list comparisons say "not these" directly (accepted; adds to the `if` grammar)
 * [ADR-0013](0013-no-hard-approval-gate-the-plugins-own-sentence-is-the-check.md) - No hard approval gate; the plugin's own sentence is the check (accepted; decides the later option named in ADR-0004, ADR-0009 and ADR-0010)
 * [ADR-0014](0014-a-rule-names-its-notification-action-directly.md) - A rule names its notification action directly; plugin actions are checked against the other plugin's action file (accepted; amends the M5 list in ADR-0013)
+* [ADR-0015](0015-one-http-action-for-clients-that-are-not-plugins.md) - One HTTP action gives clients that are not plugins the same ten operations (proposed; answers the two objections to a handler in ADR-0006 and ADR-0010, which stand for the dashboard)
 
 <!-- adrlogstop -->
