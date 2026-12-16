@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import threading
 
 import pytest
@@ -34,6 +35,8 @@ def remove(plugin, indigo, clock, **kwargs):
     box = {}
     thread = threading.Thread(target=lambda: box.update(reply=call(plugin, indigo, "remove_devices", **kwargs)))
     thread.start()
+    while thread.is_alive() and plugin._control.empty():  # the request is queued before the loop runs a cycle
+        thread.join(0.001)
     for _ in range(200):
         if not thread.is_alive():
             break
@@ -200,7 +203,7 @@ def test_a_device_that_will_not_delete_is_reported_failed_and_does_not_stop_the_
 def test_the_menu_item_and_the_action_run_the_same_function(loaded, indigo, clock, monkeypatch):
     seen = []
     real = loaded._devices.remove_gone
-    monkeypatch.setattr(loaded._devices, "remove_gone", lambda now, only=None: seen.append(only) or real(now, only))
+    monkeypatch.setattr(loaded._devices, "remove_gone", lambda now, only=None, agent=False: seen.append(only) or real(now, only, agent))
     gone(loaded, clock, "a", "123")
     loaded.menuRemoveGoneDevices()
     advance(loaded, clock, 1)
@@ -249,3 +252,146 @@ def test_before_the_plugin_has_started_it_is_a_failed_call(plugin, indigo):
 def test_the_delete_reply_says_the_device_can_be_removed_with_this_action(loaded, indigo):
     note = assert_envelope(call(loaded, indigo, "delete", id="a"), True)["note"]
     assert "remove_devices" in note and "Remove Devices of Deleted Automations" in note
+
+
+# -- a rule brought back before the plugin has scanned again (review of PR 28, item 1) ------------------------------------
+
+
+def write_back(plugin, indigo, clock, how):
+    """Bring rule `a` back the way an agent or a person can, between two scans, so the store has not seen the file."""
+    if how == "rollback":
+        assert_envelope(call(plugin, indigo, "rollback", id="a", number=1), True)
+    elif how == "apply":
+        assert_envelope(call(plugin, indigo, "apply", spec=json.dumps(variable_spec("a"))), True)
+    else:
+        write_spec(plugin, "a", variable_spec("a"))
+    assert os.path.isfile(os.path.join(plugin.store.folder, "a.json"))
+    assert plugin.store.file_state("a.json") == "absent"  # the store's memory is still the old scan
+
+
+@pytest.mark.parametrize("target", [None, "a"])
+@pytest.mark.parametrize("how", ["rollback", "apply", "hand"])
+def test_a_rule_written_back_before_the_next_scan_keeps_its_device(loaded, indigo, clock, how, target):
+    keep = device_of(indigo, "a").id
+    gone(loaded, clock, "a")
+    write_back(loaded, indigo, clock, how)
+    indigo.fail["device.delete"] = RuntimeError("must not be called")
+    reply = remove(loaded, indigo, clock, **({} if target is None else {"id": target}))
+    assert deletes(indigo) == [], reply
+    assert reply["removed"] == [] and device_of(indigo, "a").id == keep and "a" in ledger(loaded)
+    if target:
+        assert_envelope(reply, False)
+        assert "still exists" in reply["error"]
+    else:
+        assert_envelope(reply, True)
+
+
+def test_the_menu_item_also_keeps_the_device_of_a_rule_written_back_before_the_next_scan(loaded, indigo, clock):
+    gone(loaded, clock, "a")
+    write_back(loaded, indigo, clock, "hand")
+    loaded.menuRemoveGoneDevices()
+    loaded._cycle()  # the request is handled first in the pass, before any scan
+    assert deletes(indigo) == [] and device_of(indigo, "a") is not None
+
+
+@pytest.mark.parametrize("target", [None, "a"])
+def test_a_file_that_cannot_be_looked_at_is_not_removed_and_is_reported_failed_with_the_reason(
+        loaded, indigo, clock, monkeypatch, target):
+    gone(loaded, clock, "a")
+    real = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if str(path).endswith("a.json"):
+            raise PermissionError(13, "Permission denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr("automation_devices.os.lstat", lstat)
+    indigo.fail["device.delete"] = RuntimeError("must not be called")
+    reply = assert_envelope(remove(loaded, indigo, clock, **({} if target is None else {"id": target})), False)
+    assert deletes(indigo) == [] and reply["removed"] == [] and device_of(indigo, "a") is not None
+    assert [f["id"] for f in reply["failed"]] == ["a"] and "Permission denied" in reply["failed"][0]["error"]
+    assert "a" in ledger(loaded)
+
+
+# -- the folder was recreated empty (item 2) ---------------------------------------------------------------------------
+
+
+def lose_the_folder(plugin, clock):
+    shutil.rmtree(plugin.store.folder)
+    settle(plugin, clock)  # the store makes the folder again, empty, and every file is then absent
+    advance(plugin, clock, 1, 3)
+    assert os.path.isdir(plugin.store.folder) and plugin.store.loaded() == {}
+
+
+@pytest.mark.parametrize("target", [None, "a"])
+def test_after_the_folder_was_recreated_empty_the_action_refuses_and_deletes_nothing(loaded, indigo, clock, target):
+    lose_the_folder(loaded, clock)
+    indigo.fail["device.delete"] = RuntimeError("must not be called")
+    reply = assert_envelope(remove(loaded, indigo, clock, **({} if target is None else {"id": target})), False)
+    assert "recreated" in reply["error"] and "menu item" in reply["error"]
+    assert deletes(indigo) == [] and reply["removed"] == []
+    assert device_of(indigo, "a") is not None and device_of(indigo, "123") is not None
+
+
+def test_after_the_folder_was_recreated_empty_the_menu_item_still_removes_and_warns_first(loaded, indigo, clock, caplog):
+    lose_the_folder(loaded, clock)
+    loaded.menuRemoveGoneDevices()
+    advance(loaded, clock, 1)
+    assert device_of(indigo, "a") is None and device_of(indigo, "123") is None
+    warned = [r.getMessage() for r in caplog.records if "recreated" in r.getMessage()]
+    assert any("2 devices" in m for m in warned), warned
+
+
+# -- the ways it can go wrong part way (items 3, 4, 5, 7) --------------------------------------------------------------
+
+
+def test_a_request_the_loop_started_but_has_not_finished_says_to_call_again(monkeypatch):
+    monkeypatch.setattr(agent_actions, "REMOVE_RUN_WAIT", 0.05)
+    request = agent_actions.LoopRequest("a", claim_wait=0.05)
+    release = threading.Event()
+    threading.Thread(target=lambda: request.run(lambda: release.wait(5))).start()
+    try:
+        with pytest.raises(TimeoutError) as caught:
+            request.wait()
+    finally:
+        release.set()
+    text = str(caught.value)
+    assert "Call remove_devices again" in text and "still left over" in text and "list" not in text
+
+
+def test_an_unexpected_error_part_way_says_some_devices_may_be_gone_and_returns_promptly(loaded, indigo, clock):
+    gone(loaded, clock, "a", "123")
+    real_remove = loaded._devices.remove_gone
+
+    def remove_gone(now, only=None, agent=False):
+        result = real_remove(now, only, agent)
+        raise ValueError("boom after the first deletion")
+
+    loaded._devices.remove_gone = remove_gone
+    try:
+        reply = remove(loaded, indigo, clock)
+    except ValueError:
+        pytest.fail("the loop's own error escaped")
+    assert_envelope(reply, False)
+    assert "may already have been removed" in reply["error"] and "Call remove_devices again" in reply["error"]
+    assert "internal error" not in reply["error"]
+
+
+def test_a_ledger_that_cannot_be_saved_is_said_in_the_reply_and_the_removal_still_counts(loaded, indigo, clock,
+                                                                                      monkeypatch, caplog):
+    gone(loaded, clock, "a")
+    monkeypatch.setattr(loaded._devices.ledger, "save", lambda: False)
+    reply = assert_envelope(remove(loaded, indigo, clock), True)
+    assert [r["id"] for r in reply["removed"]] == ["a"] and device_of(indigo, "a") is None
+    assert "could not be saved" in reply["note"] and "retried" in reply["note"]
+    assert "could not be saved" in caplog.text
+
+
+def test_the_menu_item_refuses_while_the_devices_are_not_yet_known(loaded, indigo, clock, caplog):
+    gone(loaded, clock, "a")
+    loaded._devices.discovery_ok = False
+    loaded.menuRemoveGoneDevices()
+    loaded._cycle()
+    assert deletes(indigo) == [] and device_of(indigo, "a") is not None
+    assert "has not yet read" in caplog.text and "nothing was removed" in caplog.text
+

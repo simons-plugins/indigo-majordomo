@@ -313,7 +313,8 @@ class LoopRequest:
                                        "nothing was removed")
             if not self._done.wait(self._run_wait):
                 raise TimeoutError("the plugin's loop started the request but has not finished it, so what was "
-                                   "removed is not known; call the list action and look at the Indigo event log")
+                                   "removed is not known. Call remove_devices again: it removes only what is still "
+                                   "left over and reports it. See also the Indigo event log")
         if self._error is not None:
             raise self._error
         return self._result
@@ -976,29 +977,33 @@ class AgentActions:
         if only is not None and not ID_RE.fullmatch(only):
             raise CallError(f"{only!r} is not a valid automation id (lower-case letters and digits, single dashes "
                             "between words); pass the id of a deleted automation, or no id for all of them")
-        if self._remove_on_loop is None:
-            raise CallError("the plugin cannot remove devices just now (it is not fully started; see the Indigo "
-                            "event log), so nothing was removed")
         try:
             outcome = self._remove_on_loop(only)
         except TimeoutError as exc:
             raise CallError(str(exc)) from None
+        except Exception as exc:  # the loop's own failure, part way: some devices may already be gone
+            self._log.exception("agent action 'remove_devices' failed on the loop")
+            raise CallError(f"the plugin failed part way ({type(exc).__name__}: {exc}), so some devices may already "
+                            "have been removed. Call remove_devices again: it removes only what is still left over "
+                            "and reports it. See the Indigo event log") from None
         removed, failed, forgotten = outcome["removed"], outcome["failed"], outcome["forgotten"]
         payload = {"id": only or "", "removedCount": len(removed), "removed": removed, "failedCount": len(failed),
                    "failed": failed, "forgottenCount": len(forgotten), "forgotten": forgotten, "note": ""}
         if outcome["refused"]:
             raise CallError(outcome["refused"], dict(payload, note=""))
         note = REMOVE_NOTE if removed else ""
+        unsaved = (" The plugin's own record of these automations could not be saved just now and is retried on a "
+                   "later pass; the devices are removed regardless.") if outcome["ledger_unsaved"] else ""
         if failed:
             raise CallError(f"{len(failed)} of {len(failed) + len(removed)} devices could not be removed (see "
                             "`failed`, with the reason for each) and are still there; the others were removed (see "
-                            "`removed`)", dict(payload, note=note))
+                            "`removed`)", dict(payload, note=note + unsaved))
         if not removed and not forgotten:
             note = "No device belongs to an automation whose file is gone, so nothing was removed."
         elif forgotten and not removed:
             note = ("The automations in `forgotten` had no device left (it was deleted by hand); the plugin dropped "
                     "its record of them.")
-        return dict(payload, note=note)
+        return dict(payload, note=note + unsaved)
 
 
 class _Once:

@@ -31,6 +31,8 @@ Yes, through a `remove_devices` action that runs the menu item's own code.
 * The action and the menu item share one function, so they cannot drift. It refuses, and removes nothing, when the plugin
   cannot tell which devices are leftovers (still loading, the folder unreadable, the devices not yet known). Both got that
   guard with this decision; the menu item had only the still-loading one.
+* A rule is gone only if its file is also absent from the disk at the moment of removal (a file written back since the last
+  scan keeps its device), and an agent's call is refused after the plugin recreated a missing automations folder empty.
 * `delete` itself still leaves the device. A rule deleted and then written again under the same id keeps the same device
   and anything that refers to it; removing it is a separate, later act.
 * The device policy of ADR-0009 is about what a rule may *control*, and does not apply: the only device this removes is the

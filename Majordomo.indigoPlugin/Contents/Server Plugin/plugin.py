@@ -523,7 +523,7 @@ class Plugin(indigo.PluginBase):
                 elif key == "recreate":
                     self._devices.recreate_missing(stamp)
                 elif key == "remove_request":
-                    value.run(lambda: self._devices.remove_gone(stamp, value.only))
+                    value.run(lambda: self._devices.remove_gone(stamp, value.only, agent=True))
                 else:
                     self._devices.remove_gone(stamp)
             except Exception as exc:  # this event is lost; the others are not

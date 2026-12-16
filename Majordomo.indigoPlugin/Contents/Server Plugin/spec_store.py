@@ -60,6 +60,7 @@ class SpecStore:
         there)."""
         self.folder = folder
         self.folder_error: Optional[str] = None
+        self.folder_recreated = False  # the folder went missing during this run and was made again, empty
         self.first_scan_complete = False  # set once a scan has left no seen file waiting to be processed
         self._engine = engine
         self._resolver = resolver
@@ -181,6 +182,7 @@ class SpecStore:
             return
         try:
             os.makedirs(self.folder, exist_ok=True)
+            self.folder_recreated = True
         except OSError as exc:
             self._problems.failed("folder", f"the automations folder {self.folder} is missing and could not be "
                                             f"created again: {exc}", self._now, exc)

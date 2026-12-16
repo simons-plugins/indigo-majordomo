@@ -570,6 +570,22 @@ devices). Prop `id` (optional): a rule id. With no `id` it removes every leftove
 * **Nothing to remove** with no `id` is `ok: true` with empty lists.
 * **A device that Indigo will not delete** is in `failed` with the reason, is still there, and does not stop the others.
   The call is then `ok: false`, so an agent that reads only `ok` does not assume it all worked; `removed` lists what did go.
+* **A rule written back since the plugin last scanned keeps its device.** The plugin looks at the disk at the moment of
+  removal, not only at what it loaded: a file that has come back (`apply`, `rollback` or a person) since the last scan, up
+  to five seconds, means the rule exists and its device stays. A file that cannot be looked at (a permissions error, say)
+  is not assumed gone: that rule's device is not removed and it is in `failed` with the reason. Between that look and the
+  deletion there remains a window of a few milliseconds; the plugin does not take the lock `apply` writes under, because
+  the loop must never wait on another thread's disk write.
+* **A folder that was recreated empty is refused.** If the plugin found the automations folder missing during this run and
+  made it again, every rule looks deleted, and it cannot tell them from rules whose files were lost with the folder. The
+  action then refuses, with or without an `id`, and says so; a person can use the menu item if the removal is intended (the
+  menu item logs a warning first, saying how many devices it is removing).
+* **If the plugin's own record cannot be saved** after the devices were removed, the removals still stand and `note` says the
+  record could not be saved and is retried on a later pass.
+* **If it fails part way** (an unexpected error in the plugin), the reply is `ok: false` and says some devices may already
+  have been removed. Call `remove_devices` again: it removes only what is still left over and reports it. The same is the
+  advice when the reply says the plugin started the request but did not finish it (more than 60 seconds), or when the loop
+  did not take the request at all (20 seconds; then nothing was removed).
 * **What refers to the device is not checked.** Neither this action nor the menu item asks Indigo what uses a device
   before deleting it. A trigger, control page, schedule, action group or other plugin that used it will refer to nothing, and
   `note` says so. `delete` keeps the device so that a rule written again under the same id comes back to the same one; run
