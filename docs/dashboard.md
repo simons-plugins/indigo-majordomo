@@ -24,9 +24,10 @@ documentation); the page is never put in the `public` folder, which is open to a
 - the plugin's problem messages, which can include file paths on the Indigo Mac;
 - the reasons given for each kept version of a rule, and the lines that changed between versions (the values of plugin
   action settings are shown like any other line, ADR-0015);
-- each rule's spec file as loaded, **with the values of plugin action settings shown** (they are what the rule's author
-  typed into the rule, and `get` returns the same text). A plugin's own credentials belong in that plugin's
-  configuration, not in an action's settings, so do not put a secret in a rule.
+- each rule's spec file as loaded, in the data file, **with the values of plugin action settings shown** (they are what
+  the rule's author typed into the rule, and `get` returns the same text; the page itself shows the diffs, the sentence
+  and the Does lines, which carry them too). A plugin's own credentials belong in that plugin's configuration, not in an
+  action's settings, so do not put a secret in a rule.
 
 Do not expose the Web Assets folder, or an Indigo Reflector that points at it, to people you would not show that to.
 
@@ -52,15 +53,18 @@ reload keeps it and back and forward work.
     the diff. It compares the loaded rule with the version that last ran, when the history knows it (runs record the
     version they used, from this build on), else with the previous kept version (the plugin does not record which
     version was last switched on, and the page says so), else, for a brand-new rule, shows the whole rule as new. A
-    changed plugin action setting is an ordinary changed line in the diff, with its real values, and the page says "no
-    change to the rule itself" only for a change in layout alone;
+    changed plugin action setting is an ordinary changed line in the diff, with its real values (a line longer than 200
+    characters is cut around the first place its old and new forms differ, and a pair that still reads the same says
+    so), and the page says "no change to the rule itself" only for a change in layout alone;
   - the **lead sentence**: one generated sentence saying when the rule acts and what it does, built only from the
     rule's own starts, conditions and steps, never from its description. It names every step in order and never merges
     or moves a delay. A step that runs another plugin's action ends with its settings by name and value, in the spec's order
-    (`with title 'Tumble dryer', body 'The tumble dryer has finished.', playSound true`); a long value is cut at 200
-    characters, and a list or object is shown as compact JSON. A rule whose run mode is `restart` or `queue` ends with one more sentence
-    (`If it fires again while still running, it starts over.` or `... the new run waits its turn.`). It is cut at 1000
-    characters, the last being `…`. The write actions reply with the same sentence (see
+    in brackets (`with settings (title 'Tumble dryer', body 'The tumble dryer has finished.', playSound true)`). A text
+    value is cut at 120 characters (ending `…'`), a list or object is shown as compact JSON, and one step's list stops
+    at about 300 characters with `, and N more settings`, so a later step is never pushed out. A rule whose run mode is `restart` or `queue` ends with one more sentence
+    (`If it fires again while still running, it starts over.` or `... the new run waits its turn.`). It is kept to 1000
+    characters: when it would be longer, the steps that control something are kept first and the rest are counted
+    (`and 3 more steps`). The write actions reply with the same sentence (see
     [agent-actions.md](agent-actions.md));
   - the **Author's note**, the rule's own `description` text, kept apart and labelled "Written by the rule's author. The plugin
     does not check it.";

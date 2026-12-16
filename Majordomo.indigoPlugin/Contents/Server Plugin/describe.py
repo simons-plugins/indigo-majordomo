@@ -45,26 +45,50 @@ def _names_of(names, plugin_id: str, action_id: str) -> tuple:
         return "", ""
 
 
+SETTING_VALUE_MAX = 120  # characters of one setting's value in a sentence
+SETTINGS_BUDGET = 300  # characters of one step's settings list; the rest are counted, so later steps still fit
+
+
+def _cut(text: str, limit: int, close: str = "") -> str:
+    """`text` cut to `limit` characters ending `…` (then `close`, the quote that keeps it reading as a clipped value)."""
+    return text if len(text) <= limit else text[:limit - 1 - len(close)] + "\u2026" + close
+
+
 def _setting_value(value: Any) -> str:
     """One plugin action setting's value as the sentence states it: text quoted, true/false, numbers as they are, a
-    list or object as compact JSON. Clipped, so one long value cannot blow the sentence up."""
+    list or object as compact JSON. A long one ends `…` (a text keeps its closing quote)."""
     if isinstance(value, (dict, list)):
         try:
-            return _clip(json.dumps(value, separators=(",", ":"), ensure_ascii=False))
+            return _cut(json.dumps(value, separators=(",", ":"), ensure_ascii=False), SETTING_VALUE_MAX)
         except (TypeError, ValueError):
-            return _clip(repr(value))
+            return _cut(repr(value), SETTING_VALUE_MAX)
     if value is None:
         return "null"
-    return _clip(repr(value)) if isinstance(value, str) else _value(value)
+    if isinstance(value, str):
+        shown = repr(value)
+        return _cut(shown, SETTING_VALUE_MAX, shown[0])
+    return _cut(_value(value), SETTING_VALUE_MAX)
 
 
 def _settings(props: Any) -> str:
-    """` with title 'x', body 'y'`: a plugin action's settings by name, in the spec's order, or the empty string."""
+    """` with settings (title 'x', body 'y')`: a plugin action's settings by name, in the spec's order, in brackets so
+    they cannot be read as the next step. They stop at SETTINGS_BUDGET characters and the rest are counted
+    (`, and 3 more settings`), so one step cannot push the steps after it out of the sentence."""
     if not props:
         return ""
     if not isinstance(props, dict):  # validation refuses this; say what is there rather than a count of it
-        return f" with settings {_setting_value(props)}"
-    return " with " + ", ".join(f"{k} {_setting_value(v)}" for k, v in props.items())
+        return f" with settings ({_setting_value(props)})"
+    items = [f"{k} {_setting_value(v)}" for k, v in props.items()]
+    kept, used = [], 0
+    for item in items:
+        cost = len(item) + (2 if kept else 0)
+        if kept and used + cost > SETTINGS_BUDGET:
+            break
+        kept.append(item)
+        used += cost
+    left = len(items) - len(kept)
+    more = f", and {left} more setting{'s' if left != 1 else ''}" if left else ""
+    return f" with settings ({', '.join(kept)}{more})"
 
 
 def describe_step(step: dict, brief: bool = False, names=None, settings: bool = False) -> tuple:
@@ -386,17 +410,22 @@ _MODE_SENTENCE = {"restart": " If it fires again while still running, it starts 
                   "queue": " If it fires again while still running, the new run waits its turn."}
 
 
-def lead(spec: dict, names=None) -> str:
+def lead(spec: dict, names=None, limit: int = 0) -> str:
     """The dashboard's opening sentence for a rule, from its starts, conditions and steps only (never its
-    `description`), with no length cap. Example: `At 09:00 on weekdays, it will turn off Kitchen lights and Hall
+    `description`), with no length cap unless `limit` is given (then steps that control something are kept first and
+    the rest counted). Example: `At 09:00 on weekdays, it will turn off Kitchen lights and Hall
     lights.` Raises when the spec cannot be described (the caller says so instead of showing nothing)."""
-    steps = _join_steps([p[0] for p in _step_phrases(spec["then"], names, settings=True)])
-    return f"{_head(spec)}, it will {steps}." + _MODE_SENTENCE.get(spec.get("mode"), "")
+    phrases = _step_phrases(spec["then"], names, settings=True)
+    steps = _join_steps([p[0] for p in phrases])
+    start, end = f"{_head(spec)}, it will ", "." + _MODE_SENTENCE.get(spec.get("mode"), "")
+    if limit and len(start) + len(steps) + len(end) > limit:  # too long: keep the steps that control something first
+        steps = _fit_steps(phrases, max(limit - len(start) - len(end), 0))
+    return f"{start}{steps}{end}"
 
 
 def clipped_lead(spec: dict, names=None) -> str:
     """`lead`, cut to MAX_LEAD characters (the last one `…`): the one text the dashboard and the write replies share."""
-    text = lead(spec, names)
+    text = lead(spec, names, MAX_LEAD)
     return text if len(text) <= MAX_LEAD else text[:MAX_LEAD - 1] + "\u2026"
 
 

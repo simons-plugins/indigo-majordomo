@@ -683,3 +683,28 @@ def test_a_run_seen_going_keeps_its_version_when_the_rule_is_removed_and_ingeste
     never_seen = trace(minute=5)
     h.ingest("r", "R", [never_seen], None, aware_for)
     assert "spec_version" not in h.records[-1]
+
+
+# -- review round: a changed line longer than the diff shows ----------------------------------------------------------
+
+
+def test_a_value_that_changes_only_past_the_line_limit_still_shows_what_changed():
+    url = "https://hooks.example.invalid/" + "a" * 200
+    old = {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"url": url + "OLD"}}}
+    new = {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"url": url + "NEW"}}}
+    block = dashboard_detail._diff_block(text_of(spec_of(then=[old])), text_of(spec_of(then=[new])), 1)
+    minus = [l for l in block["diff"] if l.startswith("-") and "OLD" in l]
+    plus = [l for l in block["diff"] if l.startswith("+") and "NEW" in l]
+    assert len(minus) == len(plus) == 1 and "NEW" not in minus[0] and "OLD" not in plus[0]
+    assert len(minus[0]) <= dashboard_detail.MAX_DIFF_TEXT + 2 and "\u2026" in minus[0]
+
+
+def test_a_short_changed_value_is_rendered_exactly_as_it_was():
+    lines, capped = dashboard_detail.diff_lines(['  "k": "a"'], ['  "k": "b"'])
+    assert lines == ['@@ -1 +1 @@', '-  "k": "a"', '+  "k": "b"'] and capped == 0
+
+
+def test_a_clipped_pair_that_still_reads_identically_says_so():
+    pair = ["-" + "x" * 199 + "\u2026", "+" + "x" * 199 + "\u2026"]
+    assert "get" in dashboard_detail._identical_pair_note(pair)
+    assert dashboard_detail._identical_pair_note(["-a", "+b"]) == ""

@@ -983,7 +983,7 @@
     "only_if": [],
     "steps": [
      "turn on Porch light",
-     "run action send of plugin com.example.messenger with webhook_url 'https://hooks.example.invalid/abc123', phone '+440000000000'"
+     "run action send of plugin com.example.messenger with settings (webhook_url 'https://hooks.example.invalid/abc123', phone '+440000000000')"
     ],
     "when": [
      "at 18:00"
@@ -1071,7 +1071,7 @@
     "result": "ok",
     "when": "2026-12-05T15:42:00+00:00"
    },
-   "lead": "At 18:00, it will turn on Porch light and run action send of plugin com.example.messenger with webhook_url 'https://hooks.example.invalid/abc123', phone '+440000000000'.",
+   "lead": "At 18:00, it will turn on Porch light and run action send of plugin com.example.messenger with settings (webhook_url 'https://hooks.example.invalid/abc123', phone '+440000000000').",
    "name": "Waiting demo",
    "others": [
     {

@@ -36,12 +36,13 @@ No. The values are shown, on the dashboard and in the sentence.
 
 What changes:
 
-* The spec shown on a rule's page, and every diff (history and what changed in a waiting rule), carry the real values.
+* The spec in the data file, and every diff the page shows (history and what changed in a waiting rule), carry the real values.
   A changed setting is an ordinary changed line. The special note for a change "only in hidden settings" is gone; the
   data file's `spec_note` stays, and is empty unless there is no spec to show.
 * The sentence (`validate`, `apply`, `rollback`, and the page's lead) and `explain` state a plugin action's settings by
-  name and value, in the spec's order: `with title 'Tumble dryer', playSound true`. Text is quoted, booleans and
-  numbers are plain, a list or object is compact JSON, and each value is cut at 200 characters. The one-line
+  name and value, in the spec's order and in brackets: `with settings (title 'Tumble dryer', playSound true)`. Text is
+  quoted, booleans and numbers are plain, a list or object is compact JSON, a value is cut at 120 characters, and one
+  step's list stops at about 300 characters with `and N more settings`, so no later step is pushed out of the sentence. The one-line
   `summaryLine` keeps the count (`with 2 settings`), because it is limited to 200 characters in all.
 
 ### Consequences

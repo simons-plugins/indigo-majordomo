@@ -56,6 +56,63 @@ def pretty_lines(text: str) -> Optional[list]:
     return json.dumps(spec, indent=2, ensure_ascii=False).splitlines()
 
 
+def _window(old: str, new: str, limit: int) -> tuple:
+    """Two over-long changed lines (their text after the sign) cut to `limit` characters around the first place they
+    differ, both from the same start, so that the difference is on screen. A cut end is marked `…`."""
+    first = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+    start = max(0, first - limit // 4)
+    room = limit - (1 if start else 0)
+
+    def cut(text):
+        part = text[start:]
+        body = part if len(part) <= room else part[:room - 1] + "\u2026"
+        return ("\u2026" if start else "") + body
+
+    return cut(old), cut(new)
+
+
+def _clip_lines(lines: list) -> list:
+    """Each line clipped to MAX_DIFF_TEXT. A removed line and the added line that replaces it (paired in order within a
+    block of `-` lines then `+` lines) are cut around their first difference instead, when clipping from the start
+    would make them read identically (a value that changes only far along the line)."""
+    out = [_clip(line) for line in lines]
+    i = 0
+    while i < len(lines):
+        if not lines[i].startswith("-"):
+            i += 1
+            continue
+        j = i
+        while j < len(lines) and lines[j].startswith("-"):
+            j += 1
+        k = j
+        while k < len(lines) and lines[k].startswith("+"):
+            k += 1
+        for n in range(min(j - i, k - j)):
+            old, new = lines[i + n], lines[j + n]
+            if (len(old) > MAX_DIFF_TEXT or len(new) > MAX_DIFF_TEXT) and out[i + n][1:] == out[j + n][1:]:
+                a, b = _window(old[1:], new[1:], MAX_DIFF_TEXT - 1)
+                out[i + n], out[j + n] = "-" + a, "+" + b
+        i = max(k, i + 1)
+    return out
+
+
+def _identical_pair_note(lines: list) -> str:
+    """A note when a removed line and an added line of the same block read identically as shown (a change that is
+    there but cannot be seen), else the empty string."""
+    removed, added = set(), set()
+    for line in lines + [" "]:
+        if line.startswith("-"):
+            removed.add(line[1:])
+        elif line.startswith("+"):
+            added.add(line[1:])
+        else:
+            if removed & added - {""}:
+                return ("A changed line is longer than can be shown here, and its removed and added forms read the "
+                        "same. Read the full text with the `get` agent action.")
+            removed, added = set(), set()
+    return ""
+
+
 def diff_lines(old: Optional[list], new: list) -> tuple:
     """(lines, how many were left out). Each line starts with `+`, `-` or a space, or is a `@@` hunk marker. With no
     `old` every line is an addition (a new rule). Capped at MAX_DIFF_LINES, each line at MAX_DIFF_TEXT."""
@@ -63,7 +120,7 @@ def diff_lines(old: Optional[list], new: list) -> tuple:
         lines = ["+" + line for line in new]
     else:
         lines = list(difflib.unified_diff(old, new, n=3, lineterm=""))[2:]  # the two header lines are not content
-    kept = [_clip(line) for line in lines[:MAX_DIFF_LINES]]
+    kept = _clip_lines(lines[:MAX_DIFF_LINES])
     return kept, max(0, len(lines) - len(kept))
 
 
@@ -85,6 +142,9 @@ def _diff_block(old_text: Optional[str], new_text: str, against: int) -> dict:
                 "diff_note": f"Version {against} is not JSON, so no changes are shown against it."}
     lines, capped = diff_lines(old, new)
     notes = [f"{capped} more line{'s' if capped != 1 else ''} not shown."] if capped else []
+    same = _identical_pair_note(lines)
+    if same:
+        notes.append(same)
     if old_text is not None:
         if not lines and _same_rule(old_text, new_text):
             notes.append("No change to the rule itself (only its layout in the file).")
