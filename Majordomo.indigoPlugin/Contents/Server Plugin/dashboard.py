@@ -20,7 +20,7 @@ from typing import Optional
 from automation_devices import RUN_OUTCOMES
 from check_verdict import reading_text, unrecorded_verdict, verdict_for
 from check_words import explain_checks, started_by, strip_judged
-from dashboard_detail import NO_STORE, DashboardVersions, other_rules, pending_unavailable, redact_spec
+from dashboard_detail import NO_STORE, DashboardVersions, other_rules, pending_unavailable
 from describe import clipped_lead, describe_step, describe_when, only_if_lines, summarise
 
 DASHBOARD_VERSION = 3  # 3: a verdict sentence and a checks flag on each run, a reading on each check, 20 runs per rule
@@ -401,33 +401,24 @@ def _description(spec: Optional[dict], action_names=None) -> tuple:
         return {
             "when": [_clip(describe_when(i)) for i in spec["when"]][:MAX_DESCRIPTION_ITEMS],
             "only_if": [_clip(line) for line in only_if_lines(spec)][:MAX_DESCRIPTION_ITEMS],
-            "steps": [_clip(describe_step(s, brief=True, names=action_names)[1]) for s in spec["then"]][:MAX_DESCRIPTION_ITEMS],
+            "steps": [_clip(describe_step(s, brief=True, names=action_names, settings=True)[1]) for s in spec["then"]][:MAX_DESCRIPTION_ITEMS],
         }, ""
     except Exception:  # a spec the describer cannot read: say so, the rest of the rule is still shown
         return empty, DESCRIPTION_NOTE
 
 
-SPEC_HIDDEN_NOTE = ("The values of plugin action settings are hidden here. The full file is available through the "
-                    "`get` action.")
-
-
 def _spec_text(text: str) -> tuple:
-    """(the spec file as pretty-printed text, a note). A file that is not JSON is not shown at all, since it might hold
-    settings this page hides."""
+    """(the spec file as pretty-printed text, a note). A file that is not JSON is not shown at all."""
     if not text:
         return "", ""
     try:
         spec = json.loads(text)
     except ValueError:
         return "", "The spec file could not be read as JSON, so it is not shown here."
-    if isinstance(spec, dict):
-        spec, hidden = redact_spec(spec)
-    else:
-        hidden = False
     text = json.dumps(spec, indent=2, ensure_ascii=False)
     if len(text) > MAX_SPEC_CHARS:
         text = text[:MAX_SPEC_CHARS] + "\n… (cut: the file is longer)"
-    return text, SPEC_HIDDEN_NOTE if hidden else ""
+    return text, ""
 
 
 def _parse(text: str) -> Optional[dict]:

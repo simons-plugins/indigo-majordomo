@@ -152,28 +152,75 @@ def names_nest(plugin_id, action_id):
     return "Nest", "Set Mode"
 
 
-@pytest.mark.parametrize("extra, tail", [
-    ({}, ""),
-    ({"props": {}}, ""),
-    ({"props": {"mode": "off"}}, " with 1 setting"),
-    ({"props": {"mode": "heat", "setpoint": 35, "deviceId": 99, "a": 1, "b": 2}}, " with 5 settings"),
-    ({"device": TEMP, "props": {"mode": "off", "x": 1}}, " on Freezer with 2 settings"),
+@pytest.mark.parametrize("extra, count_tail, list_tail", [
+    ({}, "", ""),
+    ({"props": {}}, "", ""),
+    ({"props": {"mode": "off"}}, " with 1 setting", " with mode 'off'"),
+    ({"props": {"mode": "heat", "setpoint": 35, "deviceId": 99, "a": 1, "b": 2}}, " with 5 settings",
+     " with mode 'heat', setpoint 35, deviceId 99, a 1, b 2"),
+    ({"device": TEMP, "props": {"mode": "off", "x": 1}}, " on Freezer with 2 settings",
+     " on Freezer with mode 'off', x 1"),
 ])
-def test_a_plugin_action_says_how_many_settings_it_carries_and_never_their_values(extra, tail):
+def test_a_brief_plugin_action_says_how_many_settings_and_the_full_wording_lists_them(extra, count_tail, list_tail):
     step = {"plugin_action": dict(NEST, **extra)}
-    assert describe_step(step, brief=True, names=names_nest)[1] == f'run "Set Mode" (Nest){tail}'
-    assert describe_step(step, brief=True, names=lambda p, a: ("Nest", ""))[1] == f"run action setMode of Nest{tail}"
-    assert describe_step(step, brief=True)[1] == f"run action setMode of plugin com.nest{tail}"
+    # the one-line summary form (no `settings`) keeps the count, so its length limit is not at risk
+    assert describe_step(step, brief=True, names=names_nest)[1] == f'run "Set Mode" (Nest){count_tail}'
+    assert describe_step(step, brief=True, names=lambda p, a: ("Nest", ""))[1] == f"run action setMode of Nest{count_tail}"
+    assert describe_step(step, brief=True)[1] == f"run action setMode of plugin com.nest{count_tail}"
     assert "heat" not in describe_step(step, brief=True)[1] and "35" not in describe_step(step, brief=True)[1]
+    # the full wording names each setting and its value, in the spec's order
+    assert describe_step(step, brief=True, names=names_nest, settings=True)[1] == f'run "Set Mode" (Nest){list_tail}'
+    assert describe_step(step, brief=True, settings=True)[1] == f"run action setMode of plugin com.nest{list_tail}"
 
 
-def test_the_settings_count_tells_two_calls_apart_in_the_lead_and_the_summary():
+def test_the_lead_lists_the_settings_and_the_summary_line_keeps_the_count():
     from describe import lead
     a = rule([{"time": "20:30"}], [{"plugin_action": dict(NEST, props={"mode": "heat", "setpoint": 35, "d": 99})}])
     b = rule([{"time": "20:30"}], [{"plugin_action": dict(NEST, props={"mode": "off"})}])
-    assert lead(a, names_nest) == 'At 20:30, it will run "Set Mode" (Nest) with 3 settings.'
-    assert lead(b, names_nest) == 'At 20:30, it will run "Set Mode" (Nest) with 1 setting.'
+    assert lead(a, names_nest) == "At 20:30, it will run \"Set Mode\" (Nest) with mode 'heat', setpoint 35, d 99."
+    assert lead(b, names_nest) == "At 20:30, it will run \"Set Mode\" (Nest) with mode 'off'."
     assert summarise(a, names_nest) == 'At 20:30: run "Set Mode" (Nest) with 3 settings.'
+    assert summarise(b, names_nest) == 'At 20:30: run "Set Mode" (Nest) with 1 setting.'
+
+
+def test_the_lead_states_every_kind_of_setting_value():
+    from describe import lead
+    props = {"title": "Tumble dryer", "body": "The tumble dryer has finished.", "targetDevice": "Kitchen phone",
+             "playSound": True, "quiet": False, "volume": 0.5, "count": 3, "tags": ["a", "b"],
+             "extra": {"k": {"j": 1}}, "nothing": None}
+    data = rule([{"time": "20:30"}], [{"plugin_action": dict(NEST, props=props)}])
+    assert lead(data, names_nest) == (
+        "At 20:30, it will run \"Set Mode\" (Nest) with title 'Tumble dryer', body 'The tumble dryer has finished.', "
+        "targetDevice 'Kitchen phone', playSound true, quiet false, volume 0.5, count 3, tags [\"a\",\"b\"], "
+        "extra {\"k\":{\"j\":1}}, nothing null.")
+
+
+def test_one_long_setting_value_is_clipped_so_it_cannot_blow_the_sentence_up():
+    from describe import MAX_LEAD, clipped_lead, lead
+    long_text, long_list = "x" * 5000, list(range(5000))
+    data = rule([{"time": "20:30"}], [{"plugin_action": dict(NEST, props={"body": long_text, "ids": long_list,
+                                                                          "after": "kept"})}])
+    text = lead(data, names_nest)
+    assert "body '" + "x" * 199 + "..., ids" in text and "x" * 200 not in text
+    assert "ids [0,1,2" in text and "..., after 'kept'" in text and len(text) < 600
+    assert len(clipped_lead(data, names_nest)) <= MAX_LEAD
+    assert len(summarise(data, names_nest)) <= MAX_SUMMARY  # the one-liner keeps the count and stays within its limit
+
+
+def test_a_settings_value_that_cannot_be_written_as_json_is_still_stated_never_dropped():
+    from describe import lead
+    weird = {1, 2}  # not JSON; validation refuses it, but the wording must not raise or go quiet
+    data = rule([{"time": "20:30"}], [{"plugin_action": dict(NEST, props={"k": [weird]})}])
+    assert "with k [{" in lead(data, names_nest)
+
+
+def test_the_explain_wording_of_a_plugin_action_lists_its_settings_too():
+    step = {"plugin_action": dict(NEST, props={"mode": "off", "x": 1})}
+    text = describe_step(step, names=names_nest)[1]
+    assert ", with mode 'off', x 1 (Indigo does not say whether it acted)" in text
+    assert "props" not in text
+    bare = describe_step({"plugin_action": dict(NEST)}, names=names_nest)[1]
+    assert bare.endswith("['Set Mode'] (Indigo does not say whether it acted)".replace("'Set Mode'", '"Set Mode"'))
 
 
 def test_delays_are_never_merged_or_moved():

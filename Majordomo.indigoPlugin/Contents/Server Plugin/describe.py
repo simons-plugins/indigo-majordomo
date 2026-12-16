@@ -6,6 +6,7 @@ device, in the `list` and `get` actions and later on the dashboard. No model is 
 the same line.
 """
 
+import json
 from typing import Any
 
 MAX_SUMMARY = 200
@@ -44,10 +45,34 @@ def _names_of(names, plugin_id: str, action_id: str) -> tuple:
         return "", ""
 
 
-def describe_step(step: dict, brief: bool = False, names=None) -> tuple:
+def _setting_value(value: Any) -> str:
+    """One plugin action setting's value as the sentence states it: text quoted, true/false, numbers as they are, a
+    list or object as compact JSON. Clipped, so one long value cannot blow the sentence up."""
+    if isinstance(value, (dict, list)):
+        try:
+            return _clip(json.dumps(value, separators=(",", ":"), ensure_ascii=False))
+        except (TypeError, ValueError):
+            return _clip(repr(value))
+    if value is None:
+        return "null"
+    return _clip(repr(value)) if isinstance(value, str) else _value(value)
+
+
+def _settings(props: Any) -> str:
+    """` with title 'x', body 'y'`: a plugin action's settings by name, in the spec's order, or the empty string."""
+    if not props:
+        return ""
+    if not isinstance(props, dict):  # validation refuses this; say what is there rather than a count of it
+        return f" with settings {_setting_value(props)}"
+    return " with " + ", ".join(f"{k} {_setting_value(v)}" for k, v in props.items())
+
+
+def describe_step(step: dict, brief: bool = False, names=None, settings: bool = False) -> tuple:
     """(kind, a sentence saying what the step does). Nothing is run. `brief` leaves out ids and quotes. `names` is
     an optional `(plugin id, action id) -> (the plugin's display name, the action's name)`, either empty, for a
-    plugin action's step; without it the step is worded with the ids alone."""
+    plugin action's step; without it the step is worded with the ids alone. A plugin action's settings are stated by
+    name and value when not `brief` or when `settings` is set; a brief step without `settings` (the one-line
+    summary, whose length is limited) says only how many there are."""
     if "delay" in step:
         return "delay", (f"wait {step['delay']}" if brief
                          else f"wait {step['delay']}, then carry on with the steps after it")
@@ -66,7 +91,9 @@ def describe_step(step: dict, brief: bool = False, names=None) -> tuple:
         plugin_name, action_name = _names_of(names, a["plugin_id"], a["action_id"])
         if brief:
             on = f" on {_shown_name(a['device'])}" if "device" in a else ""
-            if a.get("props"):  # how many, never the values: they may hold secrets
+            if a.get("props") and settings:
+                on += _settings(a["props"])
+            elif a.get("props"):  # the one-line summary has a length limit: how many, the full sentence lists them
                 on += f" with {len(a['props'])} setting{'s' if len(a['props']) != 1 else ''}"
             if action_name:
                 of = f"({plugin_name})" if plugin_name else f"(plugin {a['plugin_id']})"
@@ -74,7 +101,7 @@ def describe_step(step: dict, brief: bool = False, names=None) -> tuple:
             of = plugin_name if plugin_name else f"plugin {a['plugin_id']}"
             return "plugin_action", f"run action {a['action_id']} of {of}{on}"
         on = f" on device {_name(a['device'], False)}" if "device" in a else ""
-        props = f", with {len(a['props'])} prop{'s' if len(a['props']) != 1 else ''}" if a.get("props") else ""
+        props = "," + _settings(a["props"]) if a.get("props") else ""
         plugin_part = f" [{plugin_name}]" if plugin_name else ""
         action_part = f' ["{action_name}"]' if action_name else ""
         return "plugin_action", (f"ask plugin {a['plugin_id']!r}{plugin_part} to run its action "
@@ -270,7 +297,7 @@ def _join_steps(parts: list) -> str:
     return _join(parts, "and")
 
 
-def _step_phrases(steps: list, names=None) -> list:
+def _step_phrases(steps: list, names=None, settings: bool = False) -> list:
     """[(text, controls, how many steps it stands for)]: the brief step texts, with a run of the same turn on, off or
     toggle written once (`turn off A and B`) and repeated log and notify steps written once (`... (14 times)`), but
     only within the steps between two delays. A delay is always written where it is, never merged.
@@ -288,7 +315,7 @@ def _step_phrases(steps: list, names=None) -> list:
             previous = (step["turn"], [_shown_name(step["device"])])
         else:
             previous = None
-        out.append((describe_step(step, brief=True, names=names)[1], controls, 1, "delay" in step))
+        out.append((describe_step(step, brief=True, names=names, settings=settings)[1], controls, 1, "delay" in step))
     merged: list = []
     barrier = 0  # a delay is never merged, and nothing merges across one: that would move a step past the wait
     for text, controls, n, delay in out:  # repeated harmless steps become one phrase
@@ -363,7 +390,7 @@ def lead(spec: dict, names=None) -> str:
     """The dashboard's opening sentence for a rule, from its starts, conditions and steps only (never its
     `description`), with no length cap. Example: `At 09:00 on weekdays, it will turn off Kitchen lights and Hall
     lights.` Raises when the spec cannot be described (the caller says so instead of showing nothing)."""
-    steps = _join_steps([p[0] for p in _step_phrases(spec["then"], names)])
+    steps = _join_steps([p[0] for p in _step_phrases(spec["then"], names, settings=True)])
     return f"{_head(spec)}, it will {steps}." + _MODE_SENTENCE.get(spec.get("mode"), "")
 
 

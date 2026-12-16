@@ -22,11 +22,11 @@ documentation); the page is never put in the `public` folder, which is open to a
   reasons given for an unknown verdict;
 - the text of notify steps and any error text Indigo or a plugin gave when a step failed;
 - the plugin's problem messages, which can include file paths on the Indigo Mac;
-- the reasons given for each kept version of a rule, and the lines that changed between versions (with the values of
-  plugin action settings hidden, as in the spec file);
-- each rule's spec file as loaded, **with the values of plugin action settings hidden** (every setting name stays,
-  every value is replaced by "…"; the page says so). Webhook addresses, tokens and phone numbers usually sit there. The
-  full file is available through the `get` action.
+- the reasons given for each kept version of a rule, and the lines that changed between versions (the values of plugin
+  action settings are shown like any other line, ADR-0015);
+- each rule's spec file as loaded, **with the values of plugin action settings shown** (they are what the rule's author
+  typed into the rule, and `get` returns the same text). A plugin's own credentials belong in that plugin's
+  configuration, not in an action's settings, so do not put a secret in a rule.
 
 Do not expose the Web Assets folder, or an Indigo Reflector that points at it, to people you would not show that to.
 
@@ -51,14 +51,14 @@ reload keeps it and back and forward work.
   - for a rule that is waiting, **What changed** directly under the status, with **Approve and switch on** directly under
     the diff. It compares the loaded rule with the version that last ran, when the history knows it (runs record the
     version they used, from this build on), else with the previous kept version (the plugin does not record which
-    version was last switched on, and the page says so), else, for a brand-new rule, shows the whole rule as new. Values
-    of plugin action settings are hidden in the diff, as in the spec; when only those values changed the page says that a
-    plugin action's settings changed (and in which step) and points to the `get` agent action, and it says "no change to
-    the rule itself" only for a change in layout alone;
+    version was last switched on, and the page says so), else, for a brand-new rule, shows the whole rule as new. A
+    changed plugin action setting is an ordinary changed line in the diff, with its real values, and the page says "no
+    change to the rule itself" only for a change in layout alone;
   - the **lead sentence**: one generated sentence saying when the rule acts and what it does, built only from the
     rule's own starts, conditions and steps, never from its description. It names every step in order and never merges
-    or moves a delay. A step that runs another plugin's action ends with how many settings it carries (`with 3 settings`,
-    `with 1 setting`; never their values). A rule whose run mode is `restart` or `queue` ends with one more sentence
+    or moves a delay. A step that runs another plugin's action ends with its settings by name and value, in the spec's order
+    (`with title 'Tumble dryer', body 'The tumble dryer has finished.', playSound true`); a long value is cut at 200
+    characters, and a list or object is shown as compact JSON. A rule whose run mode is `restart` or `queue` ends with one more sentence
     (`If it fires again while still running, it starts over.` or `... the new run waits its turn.`). It is cut at 1000
     characters, the last being `…`. The write actions reply with the same sentence (see
     [agent-actions.md](agent-actions.md));
@@ -111,7 +111,8 @@ reload keeps it and back and forward work.
 ### Names of another plugin's actions
 
 A step that runs another plugin's action is shown with display names, as `run "Send Note" (Messenger)` (with
-`with 2 settings` after it when it carries settings; the values are never shown): the action's
+its settings after it when it carries any, as in the lead sentence; a run's card, which is made from the step as run, says only
+how many, `with 2 settings`): the action's
 name read from that plugin's `Actions.xml`, then the plugin's display name. The page and the run records made from now on
 use them; the `list` and `get` summary line, the device's summary and `explain` carry the ids (`explain` adds the names in
 brackets). The ids are in the rule's spec block on the same page, which is where to check them if two plugins share a
@@ -239,7 +240,7 @@ ids are always values, never keys. Times are text with a UTC offset.
 | `history_lost` | null, or `since` and `message` when the run history could not be read (shown for a week) |
 | `plugin_problems` | the plugin's current problems: `key`, `message`, `since` |
 | `recent` | rows, newest first (a row is below). The page shows each rule's own `runs` instead; this is kept for other readers of the file |
-| `rules` | each rule, already ordered: `id`, `name`, `status`, `summary` (one line), `device_id` (the rule's own Indigo device, 0 when it has none: what the switch sends to), `lead` (the generated lead sentence, built only from the spec's starts, conditions and steps; empty when there is no spec or it could not be described), `trigger_summary` (what starts it, one short line), `author_note` (the spec's own `description`, shown apart), `description` (`when`, `only_if`, `steps`: plain-English lines, shown as Starts, Only if and Does) and `description_note` (empty unless a spec could not be described), `others` (other rules naming any of the same devices: `id`, `name`, `status`, `devices`, `summary`) and `others_note` (what that matching does not see, and which rules could not be compared), `current_version` (the kept version with the loaded text, 0 if none) and `current_version_note` (why, when 0), `history` (`versions`: each `number`, `saved_at`, `source`, `reason`, `against` (the version it is compared with, 0 for the first), `diff` (lines starting `+`, `-`, a space or `@@`), `diff_capped` (lines left out) and `diff_note`; and `kept`, `note` and `error`: `error` is non-empty, and `versions` empty, when the kept versions could not be read), `pending_change` (null unless the rule is waiting; else `kind` `last_ran` (against the version recorded as last running), `unchanged` (the loaded text is the one that last ran, so it is waiting because its file was unloaded or failing, not because it changed), `previous`, `new` or `unavailable` (with the reason in `note`: never null for a waiting rule), `from`, `to`, `diff`, `diff_capped`, `note`), `problem` (text, may be empty), `last_run` (the last run that acted: null, or `when` and `result` `ok` or `failed`), `last_check` (the last check that did nothing: null or `when`), `last_failure` (null, or `when` and `outcome`), `tracked_since` (when the plugin first saw the rule), `runs` (rows, newest first: the newest 20 of each of the three kinds the history keeps, mixed by time, so every record kept for the rule is listed), `runs_total` (runs since the rule was first tracked: `runs_kept` plus the runs recorded as dropped; a missed report is not a run), `runs_kept` (runs the kept records stand for, missed reports not counted), `runs_note` (empty, or "N earlier runs are no longer kept." ("1 earlier run is no longer kept."), said only when the history recorded dropping runs to stay within its limits) and `runs_dropped_until` (empty, or when the newest dropped run last ran, as a time with a UTC offset; the page shows it as "..., the latest from 16:00 yesterday."), `spec` (the file as loaded, pretty-printed, plugin action setting values hidden), `spec_note` (that they are hidden, or why there is no spec to show) |
+| `rules` | each rule, already ordered: `id`, `name`, `status`, `summary` (one line), `device_id` (the rule's own Indigo device, 0 when it has none: what the switch sends to), `lead` (the generated lead sentence, built only from the spec's starts, conditions and steps; empty when there is no spec or it could not be described), `trigger_summary` (what starts it, one short line), `author_note` (the spec's own `description`, shown apart), `description` (`when`, `only_if`, `steps`: plain-English lines, shown as Starts, Only if and Does) and `description_note` (empty unless a spec could not be described), `others` (other rules naming any of the same devices: `id`, `name`, `status`, `devices`, `summary`) and `others_note` (what that matching does not see, and which rules could not be compared), `current_version` (the kept version with the loaded text, 0 if none) and `current_version_note` (why, when 0), `history` (`versions`: each `number`, `saved_at`, `source`, `reason`, `against` (the version it is compared with, 0 for the first), `diff` (lines starting `+`, `-`, a space or `@@`), `diff_capped` (lines left out) and `diff_note`; and `kept`, `note` and `error`: `error` is non-empty, and `versions` empty, when the kept versions could not be read), `pending_change` (null unless the rule is waiting; else `kind` `last_ran` (against the version recorded as last running), `unchanged` (the loaded text is the one that last ran, so it is waiting because its file was unloaded or failing, not because it changed), `previous`, `new` or `unavailable` (with the reason in `note`: never null for a waiting rule), `from`, `to`, `diff`, `diff_capped`, `note`), `problem` (text, may be empty), `last_run` (the last run that acted: null, or `when` and `result` `ok` or `failed`), `last_check` (the last check that did nothing: null or `when`), `last_failure` (null, or `when` and `outcome`), `tracked_since` (when the plugin first saw the rule), `runs` (rows, newest first: the newest 20 of each of the three kinds the history keeps, mixed by time, so every record kept for the rule is listed), `runs_total` (runs since the rule was first tracked: `runs_kept` plus the runs recorded as dropped; a missed report is not a run), `runs_kept` (runs the kept records stand for, missed reports not counted), `runs_note` (empty, or "N earlier runs are no longer kept." ("1 earlier run is no longer kept."), said only when the history recorded dropping runs to stay within its limits) and `runs_dropped_until` (empty, or when the newest dropped run last ran, as a time with a UTC offset; the page shows it as "..., the latest from 16:00 yesterday."), `spec` (the file as loaded, pretty-printed, with the plugin action setting values), `spec_note` (empty, or why there is no spec to show) |
 
 A **row** has `id` (the rule, the first time to the second and the outcome; a second row that would have the same id gets `|2`, a third `|3`, in time order, so ids are unique and stay the same between rebuilds), `rule_id`, `rule_name`, `outcome` (the engine's word), `kind` (`ran`,
 `nothing`, `failed` or `attention`), `text` (such as "ran · 2 steps", "checked, did nothing", "failed at step 2"), `when`

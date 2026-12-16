@@ -299,7 +299,7 @@ def test_a_misspelt_prop_is_a_warning_and_the_rule_is_still_valid_with_its_sente
         "message": "prop 'titel' is not one of the fields action 'sendNote' declares. The closest is 'title'. It "
                    "declares: 'title', 'message'. A plugin ignores a prop it does not read, so check the spelling; "
                    "it is a warning because a plugin may read a prop it does not declare"}]
-    assert reply["sentence"] == 'When variable v changes, it will run "Send Note" (Messenger) with 2 settings.'
+    assert reply["sentence"] == ("When variable v changes, it will run \"Send Note\" (Messenger) with titel 'x', message 'y'.")
     assert reply["note"] == WARN_NOTE + " " + SHOW
     assert only(reply["notChecked"], AT + ".props") == [{"path": AT + ".props", "reason": VALUES}]
 
@@ -424,7 +424,7 @@ def test_an_applied_rule_with_a_warning_is_written_and_keeps_its_sentence(loaded
                                                                        rid="warned")), True)
     assert reply["written"] is True and reply["valid"] is True and reply["problems"] == []
     assert [w["kind"] for w in reply["warnings"]] == ["unknown_prop"]
-    assert reply["sentence"] == 'When variable v changes, it will run "Send Note" (Messenger) with 1 setting.'
+    assert reply["sentence"] == "When variable v changes, it will run \"Send Note\" (Messenger) with titel 'x'."
     assert reply["note"].startswith(WARN_NOTE + " warned.json is written.") and reply["note"].endswith(SHOW)
     assert "warned.json" in files(loaded)
 
