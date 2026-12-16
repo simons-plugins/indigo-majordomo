@@ -3,8 +3,8 @@
      do not appear in the Mac client's action menus; they are called with
      indigo.server.getPlugin(plugin_id).executeAction(action_id, props=..., waitUntilDone=True). The label field
      in each ConfigUI is the text an agent reads through a tool such as list_plugin_actions. Only `apply` and
-     `delete` write: each writes or removes one spec file in the automations folder (ADR-0009), and neither commands
-     a device or switches a rule on (`versions` reads the kept copies of the specs the plugin itself writes). Every
+     `delete` write a spec file (ADR-0009), and `remove_devices` removes the Indigo device of a rule whose file is
+     gone (ADR-0016); none commands a device or switches a rule on (`versions` reads the kept copies of the specs the plugin itself writes). Every
      reply is a dict with `ok` and `error`. -->
 <Actions>
     <Action id="spec_reference" uiPath="hidden">
@@ -150,7 +150,20 @@
                 <Label>Automation id:</Label>
             </Field>
             <Field id="delete_help" type="label">
-                <Label>WRITES (removes a file). Prop id (required): an automation id from the list action, or the id of a spec file that did not load. It deletes that spec file and nothing else: the kept versions stay (the versions action lists them), and the rule's Indigo device stays and shows problem until a person runs the plugin's menu item Remove Devices of Deleted Automations. An id that is not loaded and has no file is a failed call, not a success.</Label>
+                <Label>WRITES (removes a file). Prop id (required): an automation id from the list action, or the id of a spec file that did not load. It deletes that spec file and nothing else: the kept versions stay (the versions action lists them), and the rule's Indigo device stays and shows problem until it is removed: with the remove_devices action, or by a person with the plugin's menu item Remove Devices of Deleted Automations. An id that is not loaded and has no file is a failed call, not a success.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="remove_devices" uiPath="hidden">
+        <Name>Remove Devices of Deleted Automations (for agents)</Name>
+        <CallbackMethod>action_remove_devices</CallbackMethod>
+        <ConfigUI>
+            <Field id="id" type="textfield">
+                <Label>Automation id (optional):</Label>
+            </Field>
+            <Field id="remove_devices_help" type="label">
+                <Label>WRITES (deletes Indigo devices). The same as the plugin's menu item Remove Devices of Deleted Automations: it deletes the Indigo device of each automation whose spec file is gone (after the delete action, or a file a person deleted), and forgets that automation. Prop id (optional): only that automation's device. With no id, every such device. It never removes the device of an automation that still exists: an id whose file is still there is a failed call that says to delete it first (the plugin notices a deleted file within about ten seconds, so call again after that), and so is an id with no leftover device. It also refuses, removing nothing, while the plugin cannot tell which devices are leftovers (still loading its files, or the folder or the devices cannot be read). Returns removed (id, deviceId, deviceName), failed (the same with error, for a device Indigo would not delete: ok is then false, the others were still removed), forgotten (an automation whose device was already gone), the counts, and a note. Nothing to remove is ok true with empty lists. It does not check what refers to a device, so a trigger, control page or other plugin that used a removed device will refer to nothing.</Label>
             </Field>
         </ConfigUI>
     </Action>

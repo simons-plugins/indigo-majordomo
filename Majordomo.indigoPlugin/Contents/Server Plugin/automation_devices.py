@@ -817,18 +817,104 @@ class DeviceManager:
                        "recreate missing devices: none were missing")
         self.dirty = True
 
-    def remove_gone(self, now) -> None:
-        """Menu: delete the devices of rules whose spec file is ABSENT, and forget them. Only after the first complete
-        scan, and never for a spec that is present but failing, being checked, or not yet loaded."""
+    def _gone(self, rule: Rule) -> bool:
+        """True when the rule's spec file is ABSENT and the rule is not loaded: nothing is present, failing, being
+        checked or not yet loaded."""
+        return self._store.file_state(f"{rule.auto_id}.json") == "absent" and rule.spec != S_LOADED
+
+    def _cannot_tell(self) -> str:
+        """Why the rules whose spec is gone cannot be told from the others just now, or an empty text. While the
+        first scan is unfinished every rule's file looks absent; while the folder cannot be listed or the devices and
+        the ledger are not known, what is gone is not known either. Never an empty answer in place of these."""
         if not self._store.first_scan_complete:
-            self._log.warning("remove devices of deleted automations: the plugin is still loading its files; "
-                              "nothing was removed. Try again in a few seconds")
-            return
-        removed = 0
-        for rule in list(self.rules.values()):
-            if self._store.file_state(f"{rule.auto_id}.json") != "absent" or rule.spec == S_LOADED:
+            return "the plugin is still loading its files; try again in a few seconds"
+        if self._store.folder_error:
+            return f"the automations folder cannot be read ({self._store.folder_error})"
+        if not self.ready:
+            return ("the plugin has not yet read the Indigo devices and its own device record; try again in a few "
+                    "seconds, and see the Indigo event log if this lasts")
+        return ""
+
+    def _on_disk(self, rule: Rule) -> str:
+        """Whether the rule's file is on the disk AT THIS MOMENT: `present`, `absent`, or the reason it could not be
+        looked at (a text that is neither). The store's `absent` is its memory of its last scan, which is up to five
+        seconds old: a file written back since (`apply`, `rollback`, a person) is not in it yet."""
+        try:
+            os.lstat(os.path.join(self._store.folder, f"{rule.auto_id}.json"))
+        except FileNotFoundError:
+            return "absent"
+        except OSError as exc:
+            return f"{type(exc).__name__}: {exc}"
+        return "present"
+
+    def remove_gone(self, now, only: Optional[str] = None, agent: bool = False) -> dict:
+        """Delete the devices of rules whose spec file is ABSENT, and forget those rules. The one implementation behind
+        the menu item and the `remove_devices` action (loop thread only).
+
+        `agent` is True when the `remove_devices` action asked (nobody is present to confirm): it is then also refused
+        after the store recreated a missing automations folder, empty, because deleted rules cannot be told from lost
+        ones. The menu item (a person is present) goes ahead and logs a warning first.
+
+        `only` is one rule id: just that rule's device, and only if its spec is gone; a rule that still exists, or an id
+        with no leftover, is a refusal. Returns plain data: `refused` (a reason, or "" when it could tell), `removed`
+        (rule id, device id, device name), `failed` (the same and why), `forgotten` (rules that had no device left).
+        A device that cannot be deleted does not stop the others and is not in `removed`. Nothing here checks what
+        refers to a device in Indigo: triggers, control pages and other plugins that used it will refer to nothing."""
+        result = {"refused": "", "removed": [], "failed": [], "forgotten": [], "ledger_unsaved": False}
+        why = self._cannot_tell()
+        if why:
+            result["refused"] = f"{why}; nothing was removed"
+            self._log.warning(f"remove devices of deleted automations: {why}; nothing was removed")
+            return result
+        if agent and self._store.folder_recreated:
+            result["refused"] = ("the automations folder was recreated empty during this run of the plugin, so it cannot "
+                                 "tell rules that were deleted from rules whose files were lost with the folder. "
+                                 "Nothing was removed. If the removal is intended, a person can use the plugin's menu "
+                                 "item Remove Devices of Deleted Automations")
+            self._log.warning(f"remove devices of deleted automations: refused an agent's request: "
+                              f"{result['refused']}")
+            return result
+        if only is not None:
+            rule = self.rules.get(only)
+            if rule is None:
+                result["refused"] = (f"no leftover device belongs to an automation with id {only!r}: the plugin has "
+                                     "no record of it (it may never have had a device, or its device was already "
+                                     "removed). Nothing was removed")
+                return result
+            if not self._gone(rule):
+                result["refused"] = (f"automation {only!r} still exists (its spec file is there or still loading), so "
+                                     "its device was not removed. Use the delete action first; the plugin notices a "
+                                     "deleted file within about ten seconds, so call again after that. Nothing was "
+                                     "removed")
+                return result
+            candidates = [rule]
+        else:
+            candidates = [r for r in list(self.rules.values()) if self._gone(r)]
+        if self._store.folder_recreated and candidates:
+            self._log.warning(f"remove devices of deleted automations: the automations folder was recreated empty "
+                              f"during this run, and {len(candidates)} device{'s' if len(candidates) != 1 else ''} "
+                              f"of automations whose file is not there are being removed")
+        for rule in candidates:
+            disk = self._on_disk(rule)  # the file may have come back since the last scan
+            if disk == "present":
+                if only is not None:
+                    result["refused"] = (f"automation {only!r} still exists: its spec file is on the disk again (it "
+                                         "has not been scanned yet), so its device was not removed. Nothing was "
+                                         "removed")
+                    return result
+                self._log.info(f"the device of {rule.name!r} ({rule.auto_id}) was kept: its file is on the disk again")
+                continue
+            if disk != "absent":
+                self._log.error(f"the device of {rule.name!r} ({rule.auto_id}) was kept: could not look for its "
+                                f"file: {disk}")
+                result["failed"].append({"id": rule.auto_id, "deviceId": rule.dev_id or 0,
+                                         "deviceName": self._device_name(rule.dev_id) if rule.dev_id else "",
+                                         "error": f"could not tell whether its file is gone ({disk}); the device was "
+                                                  "not removed"})
                 continue
             if rule.dev_id is not None:
+                name = self._device_name(rule.dev_id)
+                item = {"id": rule.auto_id, "deviceId": rule.dev_id, "deviceName": name}
                 self._removing.add(rule.dev_id)
                 try:
                     self._ind.device.delete(rule.dev_id)
@@ -836,18 +922,33 @@ class DeviceManager:
                     self._removing.discard(rule.dev_id)
                     self._log.error(f"could not delete the device of {rule.name!r} ({rule.auto_id}): "
                                     f"{type(exc).__name__}: {exc}")
+                    result["failed"].append(dict(item, error=f"{type(exc).__name__}: {exc}"))
                     continue
                 self._by_device.pop(rule.dev_id, None)
+                result["removed"].append(item)
+            else:
+                result["forgotten"].append({"id": rule.auto_id})
             self._drop_problems(rule, now)
             self.rules.pop(rule.auto_id, None)
             self.ledger.rules.pop(rule.auto_id, None)
             if rule.auto_id in self.ledger.upgrade_names:
                 self.ledger.upgrade_names.remove(rule.auto_id)  # its upgrade is over: a new spec of that name is new
-            removed += 1
-        self.ledger.save()
-        self._log.info(f"removed {removed} device{'s' if removed != 1 else ''} of automations whose spec is gone"
-                       if removed else "no device belongs to an automation whose spec is gone")
+        if not self.ledger.save():
+            result["ledger_unsaved"] = True
+            self._log.warning(f"remove devices of deleted automations: the plugin's own record could not be saved "
+                              f"({self.ledger.write_error}); it is retried on a later pass")
+        count = len(result["removed"]) + len(result["forgotten"])
+        self._log.info(f"removed {count} device{'s' if count != 1 else ''} of automations whose spec is gone"
+                       if count else "no device belongs to an automation whose spec is gone")
         self.dirty = True
+        return result
+
+    def _device_name(self, dev_id: int) -> str:
+        """The device's name for a report; a lookup that fails must not stop the removal."""
+        try:
+            return str(self._ind.devices[dev_id].name)
+        except Exception:  # noqa: BLE001 - best effort label only; the removal does not depend on it
+            return "(name unavailable)"
 
     # -- keeping everything in step -----------------------------------------------------------------------------------
 

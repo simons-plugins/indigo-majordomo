@@ -15,7 +15,7 @@ order makes sense, carries it out, and keeps a record of every time it acted.
 
 **Status: early preview, for test users.** It runs real automations today. An
 assistant can read, check, dry-run and explain them, see their earlier versions, and
-save, delete or roll back one. A saved automation that controls devices waits for you to
+save, delete or roll back one, and remove the device of a deleted one. A saved automation that controls devices waits for you to
 switch it on, and an automation that controls a lock, a garage or door controller or a listed alarm
 panel is refused. See [what works today](#what-works-today) and [what is coming](#what-is-coming).
 
@@ -82,7 +82,7 @@ readable so that you can check what it wrote.
 - run an action group, or any other plugin's action
 - wait, write to the Indigo event log, and notify (to the event log; a notification to a phone or by email is a plugin action step, checked against the other plugin's own action file when a rule is validated or applied)
 
-**An assistant can ask it** (seven read-only requests, and three that write)
+**An assistant can ask it** (seven read-only requests, and four that write)
 
 | Request | What it gets back |
 |---|---|
@@ -96,6 +96,7 @@ readable so that you can check what it wrote.
 | Apply a file | Checks it like Validate, then refuses it if a step would control a lock, a garage or door controller, a device Indigo asks you to confirm, or an alarm panel you listed. Only if it passes, writes the file; it never switches the rule on |
 | Roll back | Takes a saved version, including one of a deleted automation, and puts it through the same checks as Apply (a device that is gone, or one the safety list now refuses, stops it). It never switches the rule on |
 | Delete a file | Removes the automation's file and nothing else: the saved versions stay, and its device shows "problem" until you remove it |
+| Remove devices | Deletes the Indigo device of an automation whose file is gone (one, or all of them), the same as the menu item "Remove Devices of Deleted Automations". It never touches the device of an automation that still exists, and it does not check what else in Indigo uses the device |
 
 **A page shows it all, and has one switch**
 

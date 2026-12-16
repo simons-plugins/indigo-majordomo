@@ -21,5 +21,6 @@ An Accepted ADR is never edited; a new ADR supersedes it.
 * [ADR-0013](0013-no-hard-approval-gate-the-plugins-own-sentence-is-the-check.md) - No hard approval gate; the plugin's own sentence is the check (accepted; decides the later option named in ADR-0004, ADR-0009 and ADR-0010)
 * [ADR-0014](0014-a-rule-names-its-notification-action-directly.md) - A rule names its notification action directly; plugin actions are checked against the other plugin's action file (accepted; amends the M5 list in ADR-0013)
 * [ADR-0015](0015-plugin-action-settings-are-shown-not-hidden.md) - Plugin action settings are shown on the dashboard and in the sentence, not hidden (accepted; supersedes the "settings hidden" clause of ADR-0006)
+* [ADR-0016](0016-an-agent-may-remove-the-device-of-a-deleted-rule.md) - An agent may remove the device of a rule that no longer exists, through an action that shares the menu item's code (accepted; amends the `delete` clause of ADR-0009)
 
 <!-- adrlogstop -->

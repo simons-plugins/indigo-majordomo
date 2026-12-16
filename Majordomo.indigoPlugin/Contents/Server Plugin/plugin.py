@@ -19,13 +19,14 @@ import os
 import queue
 import time
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 try:
     import indigo
 except ImportError:  # pragma: no cover - only true outside the Indigo host
     pass
 
-from agent_actions import AgentActions, AppliedTexts, fail_reply, read_spec_reference
+from agent_actions import AgentActions, AppliedTexts, LoopRequest, fail_reply, read_spec_reference
 from agent_snapshot import TraceTexts, build_snapshot
 from automation_devices import DEVICE_TYPE, LEDGER_FILE, DeviceManager, Settings
 from dashboard import build_dashboard, skeleton
@@ -164,7 +165,8 @@ class Plugin(indigo.PluginBase):
                                    self.pluginVersion, clock=lambda: self._clock(),
                                    reader_factory=lambda: IndigoReader(indigo), versions=self._versions,
                                    applied=self._applied, policy_settings=lambda: parse_policy(self.pluginPrefs),
-                                   policy_reader=IndigoPolicyReader(indigo), action_names=self._action_names)
+                                   policy_reader=IndigoPolicyReader(indigo), action_names=self._action_names,
+                                   remove_devices=self._remove_devices_on_loop)
         self._start_dashboard(now)
         indigo.devices.subscribeToChanges()
         indigo.variables.subscribeToChanges()
@@ -386,6 +388,14 @@ class Plugin(indigo.PluginBase):
     def menuRemoveGoneDevices(self):
         self._control_event(("menu", "remove", None))
 
+    def _remove_devices_on_loop(self, only: Optional[str]):
+        """The `remove_devices` action's way in (an Indigo callback thread). The devices belong to the loop, so the
+        request is put on the control queue and the loop does it, through the same `remove_gone` as the menu item;
+        this waits for the answer. Returns remove_gone's dict, or raises TimeoutError (see LoopRequest.wait)."""
+        request = LoopRequest(only)
+        self._control_event(("menu", "remove_request", request))
+        return request.wait()
+
     def _control_event(self, item):
         """Control events (a switch, a deleted device, a menu item) have a queue of their own that is never trimmed."""
         self._control.put(item + (self._clock(), next(self._seq)))
@@ -512,6 +522,8 @@ class Plugin(indigo.PluginBase):
                     self._devices.on_stopped(key, stamp)
                 elif key == "recreate":
                     self._devices.recreate_missing(stamp)
+                elif key == "remove_request":
+                    value.run(lambda: self._devices.remove_gone(stamp, value.only, agent=True))
                 else:
                     self._devices.remove_gone(stamp)
             except Exception as exc:  # this event is lost; the others are not
@@ -574,6 +586,9 @@ class Plugin(indigo.PluginBase):
 
     def action_rollback(self, action, dev=None, callerWaitingForResult=None):
         return self._agent_run("rollback", action)
+
+    def action_remove_devices(self, action, dev=None, callerWaitingForResult=None):
+        return self._agent_run("remove_devices", action)
 
     # -- status file -------------------------------------------------------------
 

@@ -6,6 +6,8 @@ validators and the resolver, which hold no state of their own, and loads or save
 the two that write: they write or remove a spec FILE in the automations folder (an atomic write, under a lock) and
 nothing else. The loop notices the file, loads it, saves its version and makes its device, as it does for a file a
 person edits; `AppliedTexts` is how the loop learns that a version came from `apply` and why (ADR-0009).
+`remove_devices` is the exception that does reach the loop's data: it hands a `LoopRequest` to the loop and waits, and
+the loop does the work with the menu item's own code (ADR-0016); this thread never touches a device.
 
 Return values. Indigo turns an action's return value into XML, so a dict key that is not a valid XML name (an
 automation id such as "123", say) makes the CALLER hang for about five minutes. So:
@@ -49,6 +51,11 @@ NO_SENTENCE = ("The plugin could not put this rule into words (details in the In
                "yourself: tell the person, and have them read the rule on the page or with `explain` before it is "
                "switched on.")
 
+REMOVE_CLAIM_WAIT = 20.0  # seconds the loop has to pick up a remove_devices request before it is withdrawn
+REMOVE_RUN_WAIT = 60.0  # seconds a request the loop has picked up is waited for
+REMOVE_NOTE = ("Triggers, control pages, schedules, action groups or other plugins that referred to a removed device "
+               "now refer to nothing; the plugin did not check for any before removing it.")
+
 _KEY = re.compile(r"[A-Za-z]+")
 _XML_BAD = re.compile("[^\t\n\r\x20-퟿-�\U00010000-\U0010ffff]")
 
@@ -78,6 +85,8 @@ _EMPTY = {
               "problemCount": 0, "problems": [], "warnings": [],
               "notChecked": [], "switch": "", "overwroteUnloaded": False, "note": "", "sentence": ""},
     "delete": {"id": "", "file": "", "deleted": False, "loaded": False, "note": ""},
+    "remove_devices": {"id": "", "removedCount": 0, "removed": [], "failedCount": 0, "failed": [],
+                       "forgottenCount": 0, "forgotten": [], "note": ""},
 }
 _EMPTY["rollback"] = dict(_EMPTY["apply"], fromNumber=0)
 
@@ -260,6 +269,57 @@ class AppliedTexts:
             return sorted(self._items)
 
 
+class LoopRequest:
+    """One piece of work for the plugin's loop, asked for from another thread, with the answer handed back.
+
+    The devices belong to the loop, so an action cannot touch them. It puts a request on the loop's queue and waits.
+    If the loop does not pick it up within `claim_wait` seconds the request is withdrawn, so a loop that is stuck does
+    not remove devices later, after the caller was told nothing was done; a request the loop has already started is
+    waited for (`run_wait`) because it cannot be taken back. `wait` raises TimeoutError in both cases, saying which.
+    """
+
+    def __init__(self, only: Optional[str] = None, claim_wait: Optional[float] = None,
+                 run_wait: Optional[float] = None):
+        self.only = only
+        self._claim_wait = REMOVE_CLAIM_WAIT if claim_wait is None else claim_wait
+        self._run_wait = REMOVE_RUN_WAIT if run_wait is None else run_wait
+        self._lock = threading.Lock()
+        self._state = "waiting"  # waiting, running, withdrawn
+        self._done = threading.Event()
+        self._result = None
+        self._error: Optional[BaseException] = None
+
+    def run(self, work: Callable):
+        """The loop: do `work` unless the request was withdrawn. The answer, or the error, goes to the waiter."""
+        with self._lock:
+            if self._state != "waiting":
+                return
+            self._state = "running"
+        try:
+            self._result = work()
+        except BaseException as exc:  # handed to the waiter; the loop logs it too when it is raised again
+            self._error = exc
+            raise
+        finally:
+            self._done.set()
+
+    def wait(self):
+        """The caller: the work's answer; its error raised; or TimeoutError."""
+        if not self._done.wait(self._claim_wait):
+            with self._lock:
+                if self._state == "waiting":
+                    self._state = "withdrawn"
+                    raise TimeoutError("the plugin's loop did not take the request in time, so it was withdrawn and "
+                                       "nothing was removed")
+            if not self._done.wait(self._run_wait):
+                raise TimeoutError("the plugin's loop started the request but has not finished it, so what was "
+                                   "removed is not known. Call remove_devices again: it removes only what is still "
+                                   "left over and reports it. See also the Indigo event log")
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
 def _file_state(path: str, expected: str) -> str:
     """What is on disk at `path` compared with `expected`: `missing`, `unreadable`, `same` or `different`. The text is
     read as the store reads it (UTF-8, universal newlines) but at most len(expected) + 1 characters, so a huge file is
@@ -298,10 +358,11 @@ class AgentActions:
     def __init__(self, get_snapshot: Callable, resolver, spec_reference: tuple, mono: Callable, logger,
                  plugin_version: str, clock: Optional[Callable] = None, reader_factory: Optional[Callable] = None,
                  versions=None, applied: Optional[AppliedTexts] = None, policy_settings: Optional[Callable] = None,
-                 policy_reader=None, action_names=None):
+                 policy_reader=None, action_names=None, remove_devices: Optional[Callable] = None):
         self._applied = applied if applied is not None else AppliedTexts()
         self._policy_settings = policy_settings  # () -> device_policy.PolicySettings; raises PolicySettingsError
         self._policy_reader = policy_reader  # .device_facts(device_id) -> device_policy.DeviceFacts
+        self._remove_on_loop = remove_devices  # (rule id or None) -> automation_devices.remove_gone's dict, on the loop
         self._files = threading.Lock()  # one apply or delete at a time
         self._action_names = action_names  # describe.describe_step's lookup of a plugin action's names
         self._clock = clock or datetime.now  # naive local wall time
@@ -903,10 +964,46 @@ class AgentActions:
         return {"id": auto_id, "file": name, "deleted": True, "loaded": entry is not None,
                 "note": f"{name} is deleted and nothing else was changed. The rule stops within a few seconds. Its "
                         "kept versions stay (the versions action lists them), and its Indigo device stays and shows "
-                        "problem until a person runs the plugin's menu item Remove Devices of Deleted Automations."
+                        "problem until it is removed: with the remove_devices action (prop id, after the plugin has "
+                        "noticed the deleted file, about ten seconds) or by a person with the plugin's menu item "
+                        "Remove Devices of Deleted Automations."
                         + ("" if entry is not None else " It was not loaded (its file did not load), so no rule "
                                                         "stopped.")}
 
+
+    def _remove_devices(self, props) -> dict:
+        """Remove the Indigo device of a rule whose file is gone. The work is the menu item's, done by the loop."""
+        only = self._optional(props, "id", "the automation id, as given by delete or list")
+        if only is not None and not ID_RE.fullmatch(only):
+            raise CallError(f"{only!r} is not a valid automation id (lower-case letters and digits, single dashes "
+                            "between words); pass the id of a deleted automation, or no id for all of them")
+        try:
+            outcome = self._remove_on_loop(only)
+        except TimeoutError as exc:
+            raise CallError(str(exc)) from None
+        except Exception as exc:  # the loop's own failure, part way: some devices may already be gone
+            self._log.exception("agent action 'remove_devices' failed on the loop")
+            raise CallError(f"the plugin failed part way ({type(exc).__name__}: {exc}), so some devices may already "
+                            "have been removed. Call remove_devices again: it removes only what is still left over "
+                            "and reports it. See the Indigo event log") from None
+        removed, failed, forgotten = outcome["removed"], outcome["failed"], outcome["forgotten"]
+        payload = {"id": only or "", "removedCount": len(removed), "removed": removed, "failedCount": len(failed),
+                   "failed": failed, "forgottenCount": len(forgotten), "forgotten": forgotten, "note": ""}
+        if outcome["refused"]:
+            raise CallError(outcome["refused"], dict(payload, note=""))
+        note = REMOVE_NOTE if removed else ""
+        unsaved = (" The plugin's own record of these automations could not be saved just now and is retried on a "
+                   "later pass; the devices are removed regardless.") if outcome["ledger_unsaved"] else ""
+        if failed:
+            raise CallError(f"{len(failed)} of {len(failed) + len(removed)} devices could not be removed (see "
+                            "`failed`, with the reason for each) and are still there; the others were removed (see "
+                            "`removed`)", dict(payload, note=note + unsaved))
+        if not removed and not forgotten:
+            note = "No device belongs to an automation whose file is gone, so nothing was removed."
+        elif forgotten and not removed:
+            note = ("The automations in `forgotten` had no device left (it was deleted by hand); the plugin dropped "
+                    "its record of them.")
+        return dict(payload, note=note + unsaved)
 
 
 class _Once:
