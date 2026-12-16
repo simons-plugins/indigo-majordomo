@@ -682,24 +682,23 @@ SECRET_SPEC = {"id": "s", "name": "S", "when": [{"time": "07:00"}], "then": [
                                  "list": ["SECRET3"], "n": 42}}}]}
 
 
-def test_plugin_action_settings_are_hidden_everywhere_in_the_file_but_their_names_stay():
+def test_plugin_action_settings_are_shown_with_their_values_on_the_rule_page_and_in_the_file():
     e = entry("s", spec=SECRET_SPEC)
     steps = [{"plugin_action": SECRET_SPEC["then"][0]["plugin_action"]}]
     t = trace("s", "failed", 1, steps=steps)
     t.steps[0]["status"], t.steps[0]["error"] = "failed", "it did not answer"
     doc = build([e], [compact_trace(t.to_dict(), "S", SECRET_SPEC)])
-    text = json.dumps(doc)
-    for secret in ("SECRET1", "SECRET2", "SECRET3", "42,"):
-        assert secret not in text
     rule = doc["rules"][0]
-    for key in ("webhook", "nested", "token", "list", '"n"'):
-        assert key in rule["spec"]
-    assert "hidden" in rule["spec_note"] and "get" in rule["spec_note"]
     shown = json.loads(rule["spec"])["then"][0]["plugin_action"]["props"]
-    assert shown == {"webhook": "…", "nested": {"token": "…"}, "list": ["…"], "n": "…"}
+    assert shown == {"webhook": "https://hooks.example.invalid/SECRET1", "nested": {"token": "SECRET2"},
+                     "list": ["SECRET3"], "n": 42}
+    assert "…" not in rule["spec"] and "hidden" not in rule["spec_note"] and rule["spec_note"] == ""
+    # the rule's description lists them too, so the page's "Does" line says what the step sends
+    assert "webhook 'https://hooks.example.invalid/SECRET1'" in rule["description"]["steps"][0]
+    assert "n 42" in rule["description"]["steps"][0]
 
 
-def test_a_spec_with_no_action_settings_has_no_hidden_note_and_a_spec_that_will_not_parse_is_not_shown_raw():
+def test_a_spec_with_no_action_settings_has_no_note_and_a_spec_that_will_not_parse_is_still_not_shown_raw():
     assert build([entry("r")])["rules"][0]["spec_note"] == ""
     broken = Entry(id="r", name="R", file="r.json", spec_text='{"props": {"k": "SECRET"', switch="on")
     rule = build([broken])["rules"][0]

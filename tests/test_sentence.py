@@ -292,8 +292,9 @@ def test_a_long_sentence_is_the_page_lead_clipped_and_so_equal_to_it(plugin, ind
     assert len(lead(spec)) > MAX_LEAD
     text = json.dumps(spec)
     reply = call(plugin, indigo, "validate", spec=text)
-    assert reply["valid"] is True and len(reply["sentence"]) == MAX_LEAD
-    assert reply["sentence"].endswith("\u2026")
+    assert reply["valid"] is True and len(reply["sentence"]) <= MAX_LEAD
+    # too many steps: the ones that control something are kept first and the rest are counted, not cut blindly
+    assert "turn on Lamp" in reply["sentence"] and " more steps." in reply["sentence"]
     assert_envelope(call(plugin, indigo, "apply", spec=text), True)
     settle(plugin, clock)
     assert reply["sentence"] == plugin._dashboard_document(clock(), True)["rules"][0]["lead"]

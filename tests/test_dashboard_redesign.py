@@ -184,14 +184,15 @@ def test_the_history_lists_versions_newest_first_with_a_diff_against_the_previou
     assert newest["saved_at"].startswith("2026-12-09T09:02") and history["error"] == "" and history["kept"] == 2
 
 
-def test_the_diff_hides_the_values_of_plugin_action_settings(tmp_path):
+def test_the_diff_shows_the_values_of_plugin_action_settings(tmp_path):
     store, versions = make_versions(tmp_path)
-    secret = {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"token": "hunter2"}}}
-    keep(store, spec_of(then=[secret]), 1)
-    secret2 = {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"token": "swordfish"}}}
-    keep(store, spec_of(then=[secret2]), 2)
-    text = json.dumps(rule_of(build([entry(spec_of(then=[secret2]))], versions=versions), "r")["history"])
-    assert "hunter2" not in text and "swordfish" not in text and "token" in text
+    old = {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"token": "hunter2"}}}
+    keep(store, spec_of(then=[old]), 1)
+    new = {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"token": "swordfish"}}}
+    keep(store, spec_of(then=[new]), 2)
+    top = rule_of(build([entry(spec_of(then=[new]))], versions=versions), "r")["history"]["versions"][0]
+    assert '-          "token": "hunter2"' in top["diff"] and '+          "token": "swordfish"' in top["diff"]
+    assert "…" not in json.dumps(top)
 
 
 def test_a_version_that_is_not_json_is_listed_without_a_diff_and_says_why(tmp_path):
@@ -465,12 +466,12 @@ def test_only_waiting_rules_have_a_pending_change(tmp_path):
         assert rule_of(build([entry(spec_of(), switch)], versions=versions), "r")["pending_change"] is None
 
 
-def test_the_pending_diff_hides_plugin_action_values(tmp_path):
+def test_the_pending_diff_shows_plugin_action_values(tmp_path):
     store, versions = make_versions(tmp_path)
-    current = spec_of(then=[{"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"k": "topsecret"}}}])
+    current = spec_of(then=[{"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"k": "visible"}}}])
     keep(store, current, 1)
     change = rule_of(build([entry(current, "waiting")], versions=versions), "r")["pending_change"]
-    assert "topsecret" not in json.dumps(change) and "k" in json.dumps(change)
+    assert '+          "k": "visible"' in change["diff"] and "…" not in json.dumps(change)
 
 
 # -- which version produced each run ---------------------------------------------------------------------------------
@@ -600,45 +601,42 @@ def test_a_failing_listing_is_logged_once_when_the_number_of_a_version_cannot_be
     assert len(said) == 1 and "disk trouble" in said[0] and "'r'" in said[0]
 
 
-# -- a change only in hidden plugin action settings is not "no change" -----------------------------------------------
+# -- a change only in plugin action settings is an ordinary changed line ---------------------------------------------
 
 
 def action_spec(**props):
     return spec_of(then=[{"log": "first"}, {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": props}}])
 
 
-def test_a_change_only_in_hidden_settings_says_so_and_names_the_step_without_the_values_in_the_history(tmp_path):
+def test_a_change_only_in_a_setting_is_an_ordinary_changed_line_not_a_special_note(tmp_path):
     store, versions = make_versions(tmp_path)
     keep(store, action_spec(token="hunter2"), 1)
     keep(store, action_spec(token="swordfish"), 2)
     top = rule_of(build([entry(action_spec(token="swordfish"))], versions=versions), "r")["history"]["versions"][0]
-    assert top["diff"] == [] and "only its layout" not in top["diff_note"]
-    assert "A plugin action's settings changed (step 2)" in top["diff_note"]
-    assert "hidden here" in top["diff_note"] and "`get` agent action" in top["diff_note"]
-    assert "hunter2" not in json.dumps(top) and "swordfish" not in json.dumps(top)
+    assert '-          "token": "hunter2"' in top["diff"] and '+          "token": "swordfish"' in top["diff"]
+    assert top["diff_note"] == "" and "hidden" not in json.dumps(top)
 
 
-def test_a_change_only_in_hidden_settings_says_so_in_what_changed_for_a_waiting_rule(tmp_path):
+def test_a_setting_changed_for_a_waiting_rule_is_in_what_changed(tmp_path):
     store, versions = make_versions(tmp_path)
     keep(store, action_spec(token="hunter2"), 1)
     current = action_spec(token="swordfish")
     keep(store, current, 2)
     change = rule_of(build([entry(current, "waiting")], versions=versions), "r")["pending_change"]
-    assert change["kind"] == "previous" and change["diff"] == []
-    assert "A plugin action's settings changed (step 2)" in change["note"] and "only its layout" not in change["note"]
-    assert "hunter2" not in json.dumps(change) and "swordfish" not in json.dumps(change)
+    assert change["kind"] == "previous" and change["diff"]
+    assert '+          "token": "swordfish"' in change["diff"] and "only its layout" not in change["note"]
+    assert "hidden" not in change["note"]
 
 
-def test_hidden_settings_changing_beside_a_visible_change_is_still_said(tmp_path):
+def test_a_changed_setting_beside_a_visible_change_shows_both(tmp_path):
     store, versions = make_versions(tmp_path)
     keep(store, action_spec(token="hunter2"), 1)
     keep(store, spec_of(name="Renamed", then=action_spec(token="swordfish")["then"]), 2)
     top = rule_of(build([entry(spec_of())], versions=versions), "r")["history"]["versions"][0]
-    assert top["diff"] and "A plugin action's settings changed (step 2)" in top["diff_note"]
-    assert "hunter2" not in json.dumps(top) and "swordfish" not in json.dumps(top)
+    assert '+  "name": "Renamed",' in top["diff"] and '+          "token": "swordfish"' in top["diff"]
 
 
-def test_two_steps_with_changed_hidden_settings_are_both_named(tmp_path):
+def test_a_setting_that_changed_in_two_steps_shows_both_lines(tmp_path):
     def two(a, b):
         act = lambda v: {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"k": v}}}
         return spec_of(then=[act(a), {"log": "x"}, act(b)])
@@ -646,8 +644,9 @@ def test_two_steps_with_changed_hidden_settings_are_both_named(tmp_path):
     store, versions = make_versions(tmp_path)
     keep(store, two("a1", "b1"), 1)
     keep(store, two("a2", "b2"), 2)
-    note = rule_of(build([entry(two("a2", "b2"))], versions=versions), "r")["history"]["versions"][0]["diff_note"]
-    assert "(steps 1 and 3)" in note
+    top = rule_of(build([entry(two("a2", "b2"))], versions=versions), "r")["history"]["versions"][0]
+    shown = [line for line in top["diff"] if line.startswith(("+", "-"))]
+    assert [l[0] + l[1:].strip() for l in shown] == ['-"k": "a1"', '+"k": "a2"', '-"k": "b1"', '+"k": "b2"']
 
 
 def test_a_true_layout_only_change_keeps_the_layout_message(tmp_path):
@@ -684,3 +683,28 @@ def test_a_run_seen_going_keeps_its_version_when_the_rule_is_removed_and_ingeste
     never_seen = trace(minute=5)
     h.ingest("r", "R", [never_seen], None, aware_for)
     assert "spec_version" not in h.records[-1]
+
+
+# -- review round: a changed line longer than the diff shows ----------------------------------------------------------
+
+
+def test_a_value_that_changes_only_past_the_line_limit_still_shows_what_changed():
+    url = "https://hooks.example.invalid/" + "a" * 200
+    old = {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"url": url + "OLD"}}}
+    new = {"plugin_action": {"plugin_id": "p", "action_id": "a", "props": {"url": url + "NEW"}}}
+    block = dashboard_detail._diff_block(text_of(spec_of(then=[old])), text_of(spec_of(then=[new])), 1)
+    minus = [l for l in block["diff"] if l.startswith("-") and "OLD" in l]
+    plus = [l for l in block["diff"] if l.startswith("+") and "NEW" in l]
+    assert len(minus) == len(plus) == 1 and "NEW" not in minus[0] and "OLD" not in plus[0]
+    assert len(minus[0]) <= dashboard_detail.MAX_DIFF_TEXT + 2 and "\u2026" in minus[0]
+
+
+def test_a_short_changed_value_is_rendered_exactly_as_it_was():
+    lines, capped = dashboard_detail.diff_lines(['  "k": "a"'], ['  "k": "b"'])
+    assert lines == ['@@ -1 +1 @@', '-  "k": "a"', '+  "k": "b"'] and capped == 0
+
+
+def test_a_clipped_pair_that_still_reads_identically_says_so():
+    pair = ["-" + "x" * 199 + "\u2026", "+" + "x" * 199 + "\u2026"]
+    assert "get" in dashboard_detail._identical_pair_note(pair)
+    assert dashboard_detail._identical_pair_note(["-a", "+b"]) == ""

@@ -4,8 +4,7 @@ with a diff for each, and what changed in a rule that is waiting to be switched 
 Everything here is built from text the plugin already has. Failing honestly: a listing of kept versions that cannot
 be read is an `error` in the data, never an empty history; a version that is not JSON is listed without a diff and says
 why; a cap on versions or diff lines is said in the data. A diff is made from the spec as the page shows it, with the
-values of plugin action settings hidden (`redact_spec`), because a webhook address or token would otherwise appear in a
-changed line.
+values of plugin action settings shown like any other part of the rule (ADR-0015).
 """
 
 import difflib
@@ -18,7 +17,6 @@ from spec_versions import VersionError
 MAX_VERSIONS = 8  # kept versions published per rule (the plugin keeps 20)
 MAX_DIFF_LINES = 120  # lines of one diff published
 MAX_DIFF_TEXT = 200  # characters of one diff line, one reason
-HIDDEN = "…"
 OTHERS_NOTE = ("Matches devices named directly in rules. It does not see variables, action groups or devices inside "
                "another plugin's action settings.")
 # What reading a listing can raise: a version problem, a bad id, an unreadable folder. Named, never swallowed.
@@ -46,42 +44,73 @@ class Reporter:
             self._say(message)
 
 
-# -- hiding plugin action settings ---------------------------------------------------------------------------------
-
-
-def _hide(value):
-    """The same shape with every value replaced (the keys stay, so the settings can still be seen by name)."""
-    if isinstance(value, dict):
-        return {k: _hide(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_hide(v) for v in value]
-    return HIDDEN
-
-
-def redact_spec(spec: dict) -> tuple:
-    """(a copy of the spec with the values of every plugin action's settings hidden, whether any were)."""
-    out = json.loads(json.dumps(spec))
-    hidden = False
-    for step in out.get("then", []) if isinstance(out.get("then"), list) else []:
-        action = step.get("plugin_action") if isinstance(step, dict) else None
-        if isinstance(action, dict) and action.get("props"):
-            action["props"] = _hide(action["props"])
-            hidden = True
-    return out, hidden
-
-
 # -- diffs -----------------------------------------------------------------------------------------------------------
 
 
 def pretty_lines(text: str) -> Optional[list]:
-    """The spec text as the lines the page shows it (pretty-printed, settings hidden), or None when it is not JSON."""
+    """The spec text as the lines the page shows it (pretty-printed), or None when it is not JSON."""
     try:
         spec = json.loads(text)
     except ValueError:
         return None
-    if isinstance(spec, dict):
-        spec, _hidden = redact_spec(spec)
     return json.dumps(spec, indent=2, ensure_ascii=False).splitlines()
+
+
+def _window(old: str, new: str, limit: int) -> tuple:
+    """Two over-long changed lines (their text after the sign) cut to `limit` characters around the first place they
+    differ, both from the same start, so that the difference is on screen. A cut end is marked `…`."""
+    first = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+    start = max(0, first - limit // 4)
+    room = limit - (1 if start else 0)
+
+    def cut(text):
+        part = text[start:]
+        body = part if len(part) <= room else part[:room - 1] + "\u2026"
+        return ("\u2026" if start else "") + body
+
+    return cut(old), cut(new)
+
+
+def _clip_lines(lines: list) -> list:
+    """Each line clipped to MAX_DIFF_TEXT. A removed line and the added line that replaces it (paired in order within a
+    block of `-` lines then `+` lines) are cut around their first difference instead, when clipping from the start
+    would make them read identically (a value that changes only far along the line)."""
+    out = [_clip(line) for line in lines]
+    i = 0
+    while i < len(lines):
+        if not lines[i].startswith("-"):
+            i += 1
+            continue
+        j = i
+        while j < len(lines) and lines[j].startswith("-"):
+            j += 1
+        k = j
+        while k < len(lines) and lines[k].startswith("+"):
+            k += 1
+        for n in range(min(j - i, k - j)):
+            old, new = lines[i + n], lines[j + n]
+            if (len(old) > MAX_DIFF_TEXT or len(new) > MAX_DIFF_TEXT) and out[i + n][1:] == out[j + n][1:]:
+                a, b = _window(old[1:], new[1:], MAX_DIFF_TEXT - 1)
+                out[i + n], out[j + n] = "-" + a, "+" + b
+        i = max(k, i + 1)
+    return out
+
+
+def _identical_pair_note(lines: list) -> str:
+    """A note when a removed line and an added line of the same block read identically as shown (a change that is
+    there but cannot be seen), else the empty string."""
+    removed, added = set(), set()
+    for line in lines + [" "]:
+        if line.startswith("-"):
+            removed.add(line[1:])
+        elif line.startswith("+"):
+            added.add(line[1:])
+        else:
+            if removed & added - {""}:
+                return ("A changed line is longer than can be shown here, and its removed and added forms read the "
+                        "same. Read the full text with the `get` agent action.")
+            removed, added = set(), set()
+    return ""
 
 
 def diff_lines(old: Optional[list], new: list) -> tuple:
@@ -91,33 +120,8 @@ def diff_lines(old: Optional[list], new: list) -> tuple:
         lines = ["+" + line for line in new]
     else:
         lines = list(difflib.unified_diff(old, new, n=3, lineterm=""))[2:]  # the two header lines are not content
-    kept = [_clip(line) for line in lines[:MAX_DIFF_LINES]]
+    kept = _clip_lines(lines[:MAX_DIFF_LINES])
     return kept, max(0, len(lines) - len(kept))
-
-
-def _hidden_steps(old_text: str, new_text: str) -> list:
-    """The 1-based numbers of the steps whose plugin action settings differ between two texts, compared on the real
-    values (the diff shows them hidden, so it cannot say). Empty when either text is not a spec, or none differ."""
-    try:
-        old, new = json.loads(old_text), json.loads(new_text)
-        old_steps, new_steps = old.get("then"), new.get("then")
-    except (ValueError, AttributeError):
-        return []
-    if not isinstance(old_steps, list) or not isinstance(new_steps, list):
-        return []
-
-    def props(step):
-        action = step.get("plugin_action") if isinstance(step, dict) else None
-        return action.get("props") if isinstance(action, dict) else None
-
-    return [i + 1 for i in range(min(len(old_steps), len(new_steps))) if props(old_steps[i]) != props(new_steps[i])]
-
-
-def _hidden_note(steps: list) -> str:
-    where = "" if not steps else f" (step {steps[0]})" if len(steps) == 1 else \
-        f" (steps {', '.join(str(n) for n in steps[:-1])} and {steps[-1]})"
-    return (f"A plugin action's settings changed{where}. Their values are hidden here, as they are in the rule "
-            "shown; read them with the `get` agent action.")
 
 
 def _same_rule(old_text: str, new_text: str) -> bool:
@@ -138,11 +142,11 @@ def _diff_block(old_text: Optional[str], new_text: str, against: int) -> dict:
                 "diff_note": f"Version {against} is not JSON, so no changes are shown against it."}
     lines, capped = diff_lines(old, new)
     notes = [f"{capped} more line{'s' if capped != 1 else ''} not shown."] if capped else []
+    same = _identical_pair_note(lines)
+    if same:
+        notes.append(same)
     if old_text is not None:
-        hidden = _hidden_steps(old_text, new_text)
-        if hidden:  # the diff cannot show it, and it is a change to what the rule does
-            notes.append(_hidden_note(hidden))
-        elif not lines and _same_rule(old_text, new_text):
+        if not lines and _same_rule(old_text, new_text):
             notes.append("No change to the rule itself (only its layout in the file).")
         elif not lines:
             notes.append("The texts differ, but no changed line can be shown here.")

@@ -983,7 +983,7 @@
     "only_if": [],
     "steps": [
      "turn on Porch light",
-     "run action send of plugin com.example.messenger with 2 settings"
+     "run action send of plugin com.example.messenger with settings (webhook_url 'https://hooks.example.invalid/abc123', phone '+440000000000')"
     ],
     "when": [
      "at 18:00"
@@ -1018,8 +1018,8 @@
        "+        \"plugin_id\": \"com.example.messenger\",",
        "+        \"action_id\": \"send\",",
        "+        \"props\": {",
-       "+          \"webhook_url\": \"…\",",
-       "+          \"phone\": \"…\"",
+       "+          \"webhook_url\": \"https://hooks.example.invalid/abc123\",",
+       "+          \"phone\": \"+440000000000\"",
        "+        }",
        "+      }",
        "     }",
@@ -1071,7 +1071,7 @@
     "result": "ok",
     "when": "2026-12-05T15:42:00+00:00"
    },
-   "lead": "At 18:00, it will turn on Porch light and run action send of plugin com.example.messenger with 2 settings.",
+   "lead": "At 18:00, it will turn on Porch light and run action send of plugin com.example.messenger with settings (webhook_url 'https://hooks.example.invalid/abc123', phone '+440000000000').",
    "name": "Waiting demo",
    "others": [
     {
@@ -1106,8 +1106,8 @@
      "+        \"plugin_id\": \"com.example.messenger\",",
      "+        \"action_id\": \"send\",",
      "+        \"props\": {",
-     "+          \"webhook_url\": \"…\",",
-     "+          \"phone\": \"…\"",
+     "+          \"webhook_url\": \"https://hooks.example.invalid/abc123\",",
+     "+          \"phone\": \"+440000000000\"",
      "+        }",
      "+      }",
      "     }",
@@ -1162,8 +1162,8 @@
    "runs_kept": 1,
    "runs_note": "",
    "runs_total": 1,
-   "spec": "{\n  \"id\": \"waiting-demo\",\n  \"name\": \"Waiting demo\",\n  \"when\": [\n    {\n      \"time\": \"18:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 220,\n        \"name\": \"Porch light\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"plugin_action\": {\n        \"plugin_id\": \"com.example.messenger\",\n        \"action_id\": \"send\",\n        \"props\": {\n          \"webhook_url\": \"…\",\n          \"phone\": \"…\"\n        }\n      }\n    }\n  ]\n}",
-   "spec_note": "The values of plugin action settings are hidden here. The full file is available through the `get` action.",
+   "spec": "{\n  \"id\": \"waiting-demo\",\n  \"name\": \"Waiting demo\",\n  \"when\": [\n    {\n      \"time\": \"18:00\"\n    }\n  ],\n  \"then\": [\n    {\n      \"device\": {\n        \"id\": 220,\n        \"name\": \"Porch light\"\n      },\n      \"turn\": \"on\"\n    },\n    {\n      \"plugin_action\": {\n        \"plugin_id\": \"com.example.messenger\",\n        \"action_id\": \"send\",\n        \"props\": {\n          \"webhook_url\": \"https://hooks.example.invalid/abc123\",\n          \"phone\": \"+440000000000\"\n        }\n      }\n    }\n  ]\n}",
+   "spec_note": "",
    "status": "waiting",
    "summary": "At 18:00: turn on Porch light and run action send of plugin com.example.messenger with 2 settings.",
    "tracked_since": "2026-12-05T09:00:00+00:00",
