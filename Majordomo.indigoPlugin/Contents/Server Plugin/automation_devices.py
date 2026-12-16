@@ -817,18 +817,59 @@ class DeviceManager:
                        "recreate missing devices: none were missing")
         self.dirty = True
 
-    def remove_gone(self, now) -> None:
-        """Menu: delete the devices of rules whose spec file is ABSENT, and forget them. Only after the first complete
-        scan, and never for a spec that is present but failing, being checked, or not yet loaded."""
+    def _gone(self, rule: Rule) -> bool:
+        """True when the rule's spec file is ABSENT and the rule is not loaded: nothing is present, failing, being
+        checked or not yet loaded."""
+        return self._store.file_state(f"{rule.auto_id}.json") == "absent" and rule.spec != S_LOADED
+
+    def _cannot_tell(self) -> str:
+        """Why the rules whose spec is gone cannot be told from the others just now, or an empty text. While the
+        first scan is unfinished every rule's file looks absent; while the folder cannot be listed or the devices and
+        the ledger are not known, what is gone is not known either. Never an empty answer in place of these."""
         if not self._store.first_scan_complete:
-            self._log.warning("remove devices of deleted automations: the plugin is still loading its files; "
-                              "nothing was removed. Try again in a few seconds")
-            return
-        removed = 0
-        for rule in list(self.rules.values()):
-            if self._store.file_state(f"{rule.auto_id}.json") != "absent" or rule.spec == S_LOADED:
-                continue
+            return "the plugin is still loading its files; try again in a few seconds"
+        if self._store.folder_error:
+            return f"the automations folder cannot be read ({self._store.folder_error})"
+        if not self.ready:
+            return ("the plugin has not yet read the Indigo devices and its own device record; try again in a few "
+                    "seconds, and see the Indigo event log if this lasts")
+        return ""
+
+    def remove_gone(self, now, only: Optional[str] = None) -> dict:
+        """Delete the devices of rules whose spec file is ABSENT, and forget those rules. The one implementation behind
+        the menu item and the `remove_devices` action (loop thread only).
+
+        `only` is one rule id: just that rule's device, and only if its spec is gone; a rule that still exists, or an id
+        with no leftover, is a refusal. Returns plain data: `refused` (a reason, or "" when it could tell), `removed`
+        (rule id, device id, device name), `failed` (the same and why), `forgotten` (rules that had no device left).
+        A device that cannot be deleted does not stop the others and is not in `removed`. Nothing here checks what
+        refers to a device in Indigo: triggers, control pages and other plugins that used it will refer to nothing."""
+        result = {"refused": "", "removed": [], "failed": [], "forgotten": []}
+        why = self._cannot_tell()
+        if why:
+            result["refused"] = f"{why}; nothing was removed"
+            self._log.warning(f"remove devices of deleted automations: {why}; nothing was removed")
+            return result
+        if only is not None:
+            rule = self.rules.get(only)
+            if rule is None:
+                result["refused"] = (f"no leftover device belongs to an automation with id {only!r}: the plugin has "
+                                     "no record of it (it may never have had a device, or its device was already "
+                                     "removed). Nothing was removed")
+                return result
+            if not self._gone(rule):
+                result["refused"] = (f"automation {only!r} still exists (its spec file is there or still loading), so "
+                                     "its device was not removed. Use the delete action first; the plugin notices a "
+                                     "deleted file within about ten seconds, so call again after that. Nothing was "
+                                     "removed")
+                return result
+            candidates = [rule]
+        else:
+            candidates = [r for r in list(self.rules.values()) if self._gone(r)]
+        for rule in candidates:
             if rule.dev_id is not None:
+                name = self._device_name(rule.dev_id)
+                item = {"id": rule.auto_id, "deviceId": rule.dev_id, "deviceName": name}
                 self._removing.add(rule.dev_id)
                 try:
                     self._ind.device.delete(rule.dev_id)
@@ -836,18 +877,30 @@ class DeviceManager:
                     self._removing.discard(rule.dev_id)
                     self._log.error(f"could not delete the device of {rule.name!r} ({rule.auto_id}): "
                                     f"{type(exc).__name__}: {exc}")
+                    result["failed"].append(dict(item, error=f"{type(exc).__name__}: {exc}"))
                     continue
                 self._by_device.pop(rule.dev_id, None)
+                result["removed"].append(item)
+            else:
+                result["forgotten"].append({"id": rule.auto_id})
             self._drop_problems(rule, now)
             self.rules.pop(rule.auto_id, None)
             self.ledger.rules.pop(rule.auto_id, None)
             if rule.auto_id in self.ledger.upgrade_names:
                 self.ledger.upgrade_names.remove(rule.auto_id)  # its upgrade is over: a new spec of that name is new
-            removed += 1
         self.ledger.save()
-        self._log.info(f"removed {removed} device{'s' if removed != 1 else ''} of automations whose spec is gone"
-                       if removed else "no device belongs to an automation whose spec is gone")
+        count = len(result["removed"]) + len(result["forgotten"])
+        self._log.info(f"removed {count} device{'s' if count != 1 else ''} of automations whose spec is gone"
+                       if count else "no device belongs to an automation whose spec is gone")
         self.dirty = True
+        return result
+
+    def _device_name(self, dev_id: int) -> str:
+        """The device's name for a report; a lookup that fails must not stop the removal."""
+        try:
+            return str(self._ind.devices[dev_id].name)
+        except Exception:  # noqa: BLE001 - best effort label only; the removal does not depend on it
+            return "(name unavailable)"
 
     # -- keeping everything in step -----------------------------------------------------------------------------------
 

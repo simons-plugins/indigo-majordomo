@@ -1,9 +1,10 @@
 # Agent actions
 
-Ten plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
-before it writes one, dry-run an automation, see the earlier versions the plugin has kept of it, and save, delete or
-roll back one. Seven are read-only. Only `apply`, `delete` and `rollback` write, and each writes or removes one spec
-file in the automations folder (nothing else); none commands a device. There is no `enable` action and none is
+Eleven plugin actions let an AI agent, or any other plugin, discover what Majordomo has loaded, check a spec
+before it writes one, dry-run an automation, see the earlier versions the plugin has kept of it, save, delete or
+roll back one, and remove the Indigo device of a rule that was deleted. Seven are read-only. `apply`, `delete` and
+`rollback` write or remove one spec file in the automations folder (nothing else), and `remove_devices` deletes the
+Indigo device of a rule whose file is gone; none commands a device. There is no `enable` action and none is
 planned: a rule is switched on and off through its Indigo device, which is its only switch, and neither `apply` nor
 `rollback` switches a rule on.
 
@@ -541,14 +542,56 @@ refusal for a text that no longer validates still names the version).
 
 Prop `id` (required): an automation id from `list`, or the id of a spec file that did not load. Removes the spec
 file the rule was loaded from and nothing else (it first checks that the file is inside the automations folder). The kept versions stay (`versions` still lists them), and the rule's Indigo device stays and shows
-`problem`, exactly as when a person deletes the file, until a person runs the plugin's menu item Remove Devices of Deleted
-Automations. The rule stops within a few seconds. An id that is not loaded and has no file is `ok: false` and lists the
+`problem`, exactly as when a person deletes the file, until it is removed: with the [`remove_devices`](#remove_devices)
+action, or by a person with the plugin's menu item Remove Devices of Deleted Automations. The rule stops within a few seconds. An id that is not loaded and has no file is `ok: false` and lists the
 loaded ids, never a success; so is a file that could not be removed, or one that was already gone. Keys: `id`, `file`,
 `deleted`, `loaded` (the rule was running, not only a file that did not load) and `note`.
 
 ```json
 {"ok": true, "error": "", "id": "porch", "file": "porch.json", "deleted": true, "loaded": true,
  "note": "porch.json is deleted and nothing else was changed. ..."}
+```
+
+## `remove_devices`
+
+Removes the Indigo device of a rule whose file is gone, which `delete` leaves behind (a person's menu item Remove Devices
+of Deleted Automations does the same, with the same code, [ADR-0016](adr/0016-an-agent-may-remove-the-device-of-a-deleted-rule.md)).
+It also forgets the rule in the plugin's own record, so a new file of that name is a new automation. Writes (it deletes
+devices). Prop `id` (optional): a rule id. With no `id` it removes every leftover device; with one, only that rule's.
+
+* **It never removes the device of a rule that still exists.** A rule exists while its file is there, even a file that does
+  not load, or one the plugin has not finished reading. An `id` whose file is still there is `ok: false` and says to `delete`
+  it first. The plugin notices a deleted file within about ten seconds, so a call straight after `delete` can say the rule still
+  exists: call again after a few seconds. An `id` with no leftover (no record of it, or its device was already removed) is
+  `ok: false`, never a quiet success.
+* **It refuses, and removes nothing, while it cannot tell which devices are leftovers**: the plugin is still loading its
+  files (every rule would look deleted), the automations folder cannot be read, or the plugin has not yet read the Indigo
+  devices and its own device record. This is `ok: false` with the reason, never an empty list. The menu item has the same refusal.
+* **Nothing to remove** with no `id` is `ok: true` with empty lists.
+* **A device that Indigo will not delete** is in `failed` with the reason, is still there, and does not stop the others.
+  The call is then `ok: false`, so an agent that reads only `ok` does not assume it all worked; `removed` lists what did go.
+* **What refers to the device is not checked.** Neither this action nor the menu item asks Indigo what uses a device
+  before deleting it. A trigger, control page, schedule, action group or other plugin that used it will refer to nothing, and
+  `note` says so. `delete` keeps the device so that a rule written again under the same id comes back to the same one; run
+  this only when the rule is not coming back.
+* **The device policy of [ADR-0009](adr/0009-device-policy-at-the-apply-boundary.md) does not apply**: it refuses specs that
+  would *control* a denied device, and this removes only the plugin's own automation device of a rule that is gone. It
+  cannot reach any other device.
+
+Keys, after `ok` and `error`: `id` (the id asked for, empty without one), `removedCount`, `removed`, `failedCount`,
+`failed`, `forgottenCount`, `forgotten` and `note`. Each `removed` item is `id` (the rule), `deviceId` and `deviceName`;
+each `failed` item is the same with `error`; `forgotten` lists rules (`id`) that had no device left, so nothing was
+deleted for them. On a refusal the lists are empty.
+
+```json
+{"ok": true, "error": "", "id": "", "removedCount": 1, "removed": [{"id": "porch", "deviceId": 4711,
+ "deviceName": "Rule: Porch"}], "failedCount": 0, "failed": [], "forgottenCount": 0, "forgotten": [],
+ "note": "Triggers, control pages, schedules, action groups or other plugins that referred to a removed device now refer to nothing; ..."}
+```
+
+```json
+{"ok": false, "error": "automation 'porch' still exists (its spec file is there or still loading), so its device was not removed. Use the delete action first; ... Nothing was removed",
+ "id": "porch", "removedCount": 0, "removed": [], "failedCount": 0, "failed": [], "forgottenCount": 0, "forgotten": [], "note": ""}
 ```
 
 ## Threads
@@ -566,6 +609,11 @@ file), run the same pure validators and resolver as `validate`, and the device p
 properties through a reader that has no way to command anything. They hold a lock, so two calls do not interleave. Before
 `apply` writes, it records the text and reason in a small thread-safe holder; the loop reads it when it loads the file, to
 mark the version as coming from `apply`, and matches by id and exact text so a hand edit is never labelled as an agent's.
+
+`remove_devices` is the one action that reaches the loop's data, and it does so by asking: it puts a request on the loop's
+own queue and waits for the answer (20 seconds for the loop to pick it up, after which the request is withdrawn and
+nothing is removed; a request the loop has started is waited for up to 60 seconds more). The loop does the work with
+the menu item's function, so the devices are only ever touched by the loop.
 
 `versions` is the one read-only action that reads the disk: it lists and reads the kept version files directly. It calls neither
 the engine nor the store and makes no Indigo call. Only the loop writes those files, and it writes each whole and

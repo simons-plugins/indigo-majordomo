@@ -124,7 +124,7 @@ everywhere.
 | being checked | present | does not run (it is not loaded); the intent is kept | `problem`; it comes back as it was when it loads |
 | failing, or absent | present | does not run; the intent is cleared | `problem` and off; when the spec loads again it is `waiting`; a person cannot switch it on (an off is accepted) |
 | a file that never settles (it changes before every scan, for more than 6 scans) | present | not loaded; counted as being checked | `problem` (it does not keep showing `on`); a persistent problem names the file |
-| absent | present | - | the menu item "Remove Devices of Deleted Automations" deletes the device |
+| absent | present | - | the menu item "Remove Devices of Deleted Automations", or the `remove_devices` agent action, deletes the device |
 | any | several devices for one rule | the one in the ledger is used; **a device with another id is never adopted when the ledger names one**, even if that one is gone (a stray copy cannot bring back a rule a person stopped) | the others get an error state saying they are duplicates and are reported until deleted |
 | any, the plugin has just started and the files have not all been loaded yet | present | nothing is decided about the spec yet | the device is left exactly as it was; nothing is written to it until the rule's spec state is known |
 
@@ -247,7 +247,10 @@ folder is listed before any name is recorded: a listing that fails is tried agai
 * **A removed or failing spec file** does not delete its device (triggers or control pages may refer to it): the device is
   marked `problem` and off, including when that is already so at start. Remove Devices of Deleted Automations deletes only
   the devices whose spec file is **absent**, only after the first complete scan, and never one whose spec is present but
-  failing or still loading.
+  failing or still loading. It refuses, and removes nothing, while it cannot tell what is gone (the plugin is still loading,
+  the automations folder cannot be read, or the devices and the ledger are not yet known). The `remove_devices` agent action
+  ([agent-actions.md](agent-actions.md#remove_devices)) does the same with the same code, for one rule or all, for an agent
+  that cannot reach the Mac client. Neither checks what else in Indigo refers to the device.
 
 ### The device policy
 
